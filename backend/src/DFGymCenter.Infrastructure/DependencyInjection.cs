@@ -1,5 +1,6 @@
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Domain.Interfaces;
+using DFGymCenter.Infrastructure.BackgroundJobs;
 using DFGymCenter.Infrastructure.Persistence.Context;
 using DFGymCenter.Infrastructure.Persistence.Seed;
 using DFGymCenter.Infrastructure.Repositories;
@@ -50,6 +51,8 @@ public static class DependencyInjection
         services.AddScoped<IMetricTypeRepository, MetricTypeRepository>();
         services.AddScoped<IMeasurementValueRepository, MeasurementValueRepository>();
         services.AddScoped<IGymNewsRepository, GymNewsRepository>();
+
+        services.AddSingleton<IGymMaintenanceRunner, GymMaintenanceRunner>();
 
         return services;
     }

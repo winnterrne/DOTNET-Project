@@ -1,3 +1,4 @@
+using DFGymCenter.API.BackgroundJobs;
 using DFGymCenter.API.Extensions;
 using DFGymCenter.API.Middlewares;
 using DFGymCenter.Application;
@@ -9,6 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 // 1. Đăng ký các tầng kiến trúc Clean Architecture vào IoC Container
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
+builder.Services.AddHostedService<GymMaintenanceHostedService>();
 
 // 2. Cấu hình JWT Authentication & Role-based Authorization
 builder.Services
