@@ -382,6 +382,33 @@ public class AppDbContextInitialiser
                         SettingValue = "4",
                         DataType = "INT",
                         Description = "Số giờ tối đa tự động check-out nếu hội viên quên quét ra"
+                    },
+                    new SystemSetting
+                    {
+                        BranchId = firstBranch.Id,
+                        UpdatedBy = adminUser.Id,
+                        SettingKey = "WAITLIST_CUTOFF_HOURS",
+                        SettingValue = "2",
+                        DataType = "INT",
+                        Description = "Số giờ trước buổi học để đóng danh sách chờ và chuyển sang EXPIRED"
+                    },
+                    new SystemSetting
+                    {
+                        BranchId = firstBranch.Id,
+                        UpdatedBy = adminUser.Id,
+                        SettingKey = "REMINDER_BEFORE_HOURS",
+                        SettingValue = "2",
+                        DataType = "INT",
+                        Description = "Số giờ trước buổi học/tập PT để gửi thông báo nhắc lịch cho Hội viên và HLV"
+                    },
+                    new SystemSetting
+                    {
+                        BranchId = firstBranch.Id,
+                        UpdatedBy = adminUser.Id,
+                        SettingKey = "CLASS_GENERATE_WEEKS_AHEAD",
+                        SettingValue = "4",
+                        DataType = "INT",
+                        Description = "Số tuần tự động sinh trước lịch buổi học (ClassSession)"
                     }
                 );
             }

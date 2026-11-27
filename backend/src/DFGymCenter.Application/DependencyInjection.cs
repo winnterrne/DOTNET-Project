@@ -11,6 +11,10 @@ public static class DependencyInjection
         services.AddScoped<IBranchService, BranchService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IMemberCardService, MemberCardService>();
+        services.AddScoped<IGymClassService, GymClassService>();
+        services.AddScoped<IClassBookingService, ClassBookingService>();
+        services.AddScoped<IPTBookingService, PTBookingService>();
+        services.AddScoped<IBackgroundJobService, BackgroundJobService>();
 
         return services;
     }

@@ -28,6 +28,7 @@ import {
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
 import { Avatar, Badge, Empty, Modal, PageHead, Stars, Tabs, ConfirmModal, Progress } from '../../components/ui';
+import { WaitlistWarning } from '../../components/bookings';
 import { cbLabel, ptbLabel } from '../../components/labels';
 import { addDays, todayStr, fmtTime, fmtDate, WEEKDAYS, parseDate, fmtDateTime, hoursUntil, fmtWeekday } from '../../utils';
 import type { ClassSession } from '../../types';
@@ -708,15 +709,21 @@ function SessionModal({ session: s, onClose, onBook }: { session: ClassSession; 
         <Progress value={(cnt / c.capacity) * 100} color={full ? 'linear-gradient(90deg,#dc2626,#ea580c)' : undefined} />
       </div>
       {mine?.status === 'waitlist' && (
-        <div className="card mt16" style={{ background: 'rgba(217, 119, 6, 0.08)' }}>
-          <div className="row">
-            <ListOrdered size={18} color="var(--amber)" />
-            <b>Bạn ở vị trí #{wl.findIndex((b) => b.id === mine.id) + 1} trong danh sách chờ</b>
+        <div className="col gap8 mt16">
+          <div className="card" style={{ background: 'rgba(217, 119, 6, 0.08)' }}>
+            <div className="row">
+              <ListOrdered size={18} color="var(--amber)" />
+              <b>Bạn ở vị trí #{wl.findIndex((b) => b.id === mine.id) + 1} trong danh sách chờ</b>
+            </div>
+            <div className="small muted mt8">
+              Thứ tự dựa trên mức ưu tiên gói và thời điểm đăng ký. Hệ thống tự xếp chỗ khi có người hủy.
+            </div>
           </div>
-          <div className="small muted mt8">
-            Thứ tự dựa trên mức ưu tiên gói và thời điểm đăng ký. Hệ thống tự xếp chỗ khi có người hủy; nếu đến{' '}
-            {db.settings.waitlistCutoffHours} giờ trước giờ học vẫn chưa có chỗ, bạn sẽ được thông báo chọn lớp khác.
-          </div>
+          <WaitlistWarning
+            sessionStartAt={s.startAt}
+            cutoffHours={db.settings.waitlistCutoffHours}
+            position={wl.findIndex((b) => b.id === mine.id) + 1}
+          />
         </div>
       )}
       <div className="row mt24" style={{ justifyContent: 'flex-end' }}>

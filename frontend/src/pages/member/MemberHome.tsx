@@ -5,6 +5,7 @@ import { CalendarDays, Dumbbell, QrCode, Flame, Timer, CreditCard, ArrowRight, S
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
 import { Badge, StatCard, Empty, Progress } from '../../components/ui';
+import { WaitlistWarning } from '../../components/bookings';
 import { mStatusLabel, cbLabel, ptbLabel } from '../../components/labels';
 import { fmtDate, fmtTime, diffDays, todayStr, fmtWeekday } from '../../utils';
 
@@ -44,9 +45,9 @@ export function MemberHome() {
   const events = [
     ...upcomingClass.map(({ b, s }) => {
       const c = L.classById(db, s.classId)!;
-      return { at: s.startAt, title: c.name, sub: `${s.room} · ${L.branchById(db, c.branchId)?.name}`, badge: cbLabel[b.status], color: c.color };
+      return { at: s.startAt, title: c.name, sub: `${s.room} · ${L.branchById(db, c.branchId)?.name}`, badge: cbLabel[b.status], color: c.color, isWaitlist: b.status === 'waitlist' };
     }),
-    ...upcomingPT.map((b) => ({ at: b.startAt, title: `PT 1-kèm-1 · ${L.userById(db, b.trainerId)?.fullName}`, sub: L.branchById(db, b.branchId)?.name ?? '', badge: ptbLabel[b.status], color: '#00d1b2' })),
+    ...upcomingPT.map((b) => ({ at: b.startAt, title: `PT 1-kèm-1 · ${L.userById(db, b.trainerId)?.fullName}`, sub: L.branchById(db, b.branchId)?.name ?? '', badge: ptbLabel[b.status], color: '#00d1b2', isWaitlist: false })),
   ].sort((a, b) => a.at.localeCompare(b.at));
 
   return (
@@ -111,6 +112,11 @@ export function MemberHome() {
                   <div className="grow" style={{ minWidth: 0 }}>
                     <div className="bold">{e.title}</div>
                     <div className="small muted">{fmtWeekday(e.at)} · {fmtTime(e.at)} · {e.sub}</div>
+                    {e.isWaitlist && (
+                      <div className="mt8">
+                        <WaitlistWarning sessionStartAt={e.at} compact />
+                      </div>
+                    )}
                   </div>
                   <Badge color={e.badge[1]}>{e.badge[0]}</Badge>
                 </div>

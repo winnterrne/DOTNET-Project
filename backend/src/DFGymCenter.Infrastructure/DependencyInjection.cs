@@ -1,5 +1,6 @@
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Domain.Interfaces;
+using DFGymCenter.Infrastructure.BackgroundJobs;
 using DFGymCenter.Infrastructure.Persistence.Context;
 using DFGymCenter.Infrastructure.Persistence.Seed;
 using DFGymCenter.Infrastructure.Repositories;
@@ -23,6 +24,7 @@ public static class DependencyInjection
         services.AddScoped<IApplicationDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<AppDbContextInitialiser>();
         services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<INotificationService, NotificationService>();
 
         // Đăng ký Unit of Work và Repositories từ tầng Domain
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -36,7 +38,9 @@ public static class DependencyInjection
         services.AddScoped<IMembershipPlanRepository, MembershipPlanRepository>();
         services.AddScoped<IMembershipRepository, MembershipRepository>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IWaitlistRepository, WaitlistRepository>();
         services.AddScoped<IGymClassRepository, GymClassRepository>();
+        services.AddScoped<ISessionRepository, SessionRepository>();
         services.AddScoped<ICheckinRepository, CheckinRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
@@ -50,6 +54,11 @@ public static class DependencyInjection
         services.AddScoped<IMetricTypeRepository, MetricTypeRepository>();
         services.AddScoped<IMeasurementValueRepository, MeasurementValueRepository>();
         services.AddScoped<IGymNewsRepository, GymNewsRepository>();
+
+        // Đăng ký Background Jobs (IHostedService)
+        services.AddHostedService<WaitlistCutoffBackgroundService>();
+        services.AddHostedService<BookingReminderBackgroundService>();
+        services.AddHostedService<WeeklySessionGeneratorBackgroundService>();
 
         return services;
     }
