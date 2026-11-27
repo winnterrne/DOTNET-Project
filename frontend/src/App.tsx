@@ -14,6 +14,7 @@ import { MemberHome } from './pages/member/MemberHome';
 import { MemberMemberships } from './pages/member/MemberMemberships';
 import { MemberClasses, MemberPT, MemberBookings } from './pages/member/MemberBooking';
 import { MemberProfile, MemberProgress, MemberCard, MemberPayments, MemberEquipment } from './pages/member/MemberMisc';
+import { MemberNutritionAI } from './pages/member/MemberNutritionAI';
 import { GymRules } from './pages/member/GymRules';
 
 // Trainer
@@ -25,6 +26,12 @@ import {
   TrainerReviews,
   TrainerProfile,
 } from './pages/trainer/TrainerPages';
+
+// Trainers & Trainer Dashboard Modules
+import { TrainersListPage } from './pages/trainers/TrainersListPage';
+import { TrainerDetailPage } from './pages/trainers/TrainerDetailPage';
+import { TrainerDashboardSchedulePage } from './pages/trainer-dashboard/TrainerDashboardSchedulePage';
+import { TrainerDashboardProfilePage } from './pages/trainer-dashboard/TrainerDashboardProfilePage';
 
 // Receptionist
 import {
@@ -72,6 +79,7 @@ export default function App() {
             <Route path="pt" element={<MemberPT />} />
             <Route path="bookings" element={<MemberBookings />} />
             <Route path="progress" element={<MemberProgress />} />
+            <Route path="nutrition-ai" element={<MemberNutritionAI />} />
             <Route path="memberships" element={<MemberMemberships />} />
             <Route path="payments" element={<MemberPayments />} />
             <Route path="equipment" element={<MemberEquipment />} />
@@ -119,6 +127,12 @@ export default function App() {
             <Route path="/account" element={<AccountPage />} />
             <Route path="/profile" element={<AccountPage />} />
             <Route path="/rules" element={<GymRules />} />
+            {/* Trainers Directory for Members */}
+            <Route path="/trainers" element={<TrainersListPage />} />
+            <Route path="/trainers/:id" element={<TrainerDetailPage />} />
+            {/* Trainer Dashboard dedicated routes */}
+            <Route path="/trainer-dashboard/schedule" element={<TrainerDashboardSchedulePage />} />
+            <Route path="/trainer-dashboard/profile" element={<TrainerDashboardProfilePage />} />
           </Route>
 
           {/* Fallback */}

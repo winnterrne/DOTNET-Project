@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace DFGymCenter.Infrastructure.Persistence.Migrations
 {
     /// <inheritdoc />
-    public partial class InitialCreate_28Entities : Migration
+    public partial class InitialCreatePostgreSql : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -15,20 +15,20 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Branches",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    BranchName = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    District = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Address = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
-                    Phone = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false),
-                    Open_Time = table.Column<TimeSpan>(type: "time", nullable: false),
-                    Close_Time = table.Column<TimeSpan>(type: "time", nullable: false),
-                    OperatingHours = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false, defaultValue: "ACTIVE"),
-                    IsActive = table.Column<bool>(type: "bit", nullable: false, defaultValue: true),
-                    CreatedAt = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
-                    CreatedBy = table.Column<string>(type: "nvarchar(max)", nullable: true),
-                    UpdatedBy = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    BranchName = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    District = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Address = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: false),
+                    Phone = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
+                    Open_Time = table.Column<TimeSpan>(type: "interval", nullable: false),
+                    Close_Time = table.Column<TimeSpan>(type: "interval", nullable: false),
+                    OperatingHours = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false, defaultValue: "ACTIVE"),
+                    IsActive = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
+                    CreatedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<string>(type: "text", nullable: true),
+                    UpdatedBy = table.Column<string>(type: "text", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -39,17 +39,17 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Membership_Plans",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Name = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    Duration_Days = table.Column<int>(type: "int", nullable: false),
-                    Price = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
-                    Priority_Level = table.Column<int>(type: "int", nullable: false),
-                    Max_Bookings_Per_Month = table.Column<int>(type: "int", nullable: false),
-                    Max_Freeze_Times = table.Column<int>(type: "int", nullable: false),
-                    Max_Freeze_Days = table.Column<int>(type: "int", nullable: false),
-                    Is_All_Branches = table.Column<bool>(type: "bit", nullable: false),
-                    Plan_Type = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Pt_Sessions = table.Column<int>(type: "int", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    Duration_Days = table.Column<int>(type: "integer", nullable: false),
+                    Price = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
+                    Priority_Level = table.Column<int>(type: "integer", nullable: false),
+                    Max_Bookings_Per_Month = table.Column<int>(type: "integer", nullable: false),
+                    Max_Freeze_Times = table.Column<int>(type: "integer", nullable: false),
+                    Max_Freeze_Days = table.Column<int>(type: "integer", nullable: false),
+                    Is_All_Branches = table.Column<bool>(type: "boolean", nullable: false),
+                    Plan_Type = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Pt_Sessions = table.Column<int>(type: "integer", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -60,11 +60,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Metric_Types",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Code = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Name = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Unit = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Is_Active = table.Column<bool>(type: "bit", nullable: false, defaultValue: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Code = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Name = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Unit = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Is_Active = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true)
                 },
                 constraints: table =>
                 {
@@ -75,18 +75,18 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Users",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Email = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    UserName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    FullName = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    Password_Hash = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
-                    Phone = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: true),
-                    Role = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false, defaultValue: "Active"),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    UpdatedAt = table.Column<DateTime>(type: "datetime2", nullable: true),
-                    CreatedBy = table.Column<string>(type: "nvarchar(max)", nullable: true),
-                    UpdatedBy = table.Column<string>(type: "nvarchar(max)", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Email = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    UserName = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    FullName = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    Password_Hash = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    Phone = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true),
+                    Role = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false, defaultValue: "Active"),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    UpdatedAt = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    CreatedBy = table.Column<string>(type: "text", nullable: true),
+                    UpdatedBy = table.Column<string>(type: "text", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -97,11 +97,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Equipment",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Name = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    Type = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    Type = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false)
                 },
                 constraints: table =>
                 {
@@ -118,8 +118,8 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Plan_Branches",
                 columns: table => new
                 {
-                    Plan_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false)
+                    Plan_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -142,15 +142,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Gym_Rules",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Created_By = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Title = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
-                    Content = table.Column<string>(type: "nvarchar(2000)", maxLength: 2000, nullable: false),
-                    Category = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Is_Active = table.Column<bool>(type: "bit", nullable: false, defaultValue: true),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Updated_At = table.Column<DateTime>(type: "datetime2", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Created_By = table.Column<Guid>(type: "uuid", nullable: true),
+                    Title = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    Content = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: false),
+                    Category = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Is_Active = table.Column<bool>(type: "boolean", nullable: false, defaultValue: true),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Updated_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -173,11 +173,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Members",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    User_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Address = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
-                    DateOfBirth = table.Column<DateTime>(type: "datetime2", nullable: true),
-                    Gender = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    User_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Address = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: true),
+                    DateOfBirth = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    Gender = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: true)
                 },
                 constraints: table =>
                 {
@@ -194,15 +194,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Notifications",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    User_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Type = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Title = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: false),
-                    Content = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
-                    Is_Read = table.Column<bool>(type: "bit", nullable: false, defaultValue: false),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Ref_Type = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: true),
-                    Ref_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    User_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Type = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Title = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
+                    Content = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    Is_Read = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Ref_Type = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: true),
+                    Ref_Id = table.Column<Guid>(type: "uuid", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -219,10 +219,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Staff",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    User_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Position = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    User_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Position = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false)
                 },
                 constraints: table =>
                 {
@@ -245,14 +245,14 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "System_Settings",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Updated_By = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Setting_Key = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Setting_Value = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
-                    Data_Type = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Description = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
-                    Updated_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Updated_By = table.Column<Guid>(type: "uuid", nullable: true),
+                    Setting_Key = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Setting_Value = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    Data_Type = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Description = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Updated_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -275,12 +275,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Trainers",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    User_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Specialty = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
-                    Experience_Years = table.Column<int>(type: "int", nullable: false, defaultValue: 0),
-                    Bio = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    User_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Specialty = table.Column<string>(type: "character varying(255)", maxLength: 255, nullable: true),
+                    Experience_Years = table.Column<int>(type: "integer", nullable: false, defaultValue: 0),
+                    Bio = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true)
                 },
                 constraints: table =>
                 {
@@ -303,11 +303,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Body_Measurements",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Measured_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Is_Initial = table.Column<bool>(type: "bit", nullable: false, defaultValue: false),
-                    Note = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Measured_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Is_Initial = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false),
+                    Note = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true)
                 },
                 constraints: table =>
                 {
@@ -324,10 +324,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Member_Cards",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Card_Code = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false, defaultValue: "ACTIVE")
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Card_Code = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false, defaultValue: "ACTIVE")
                 },
                 constraints: table =>
                 {
@@ -344,15 +344,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Memberships",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Plan_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Renewed_From_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Start_Date = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    End_Date = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Remaining_Sessions = table.Column<int>(type: "int", nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Plan_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Renewed_From_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Start_Date = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    End_Date = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Remaining_Sessions = table.Column<int>(type: "integer", nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -386,13 +386,13 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Equipment_Issues",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Equipment_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Reported_By = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Handled_By = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Description = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Equipment_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Reported_By = table.Column<Guid>(type: "uuid", nullable: false),
+                    Handled_By = table.Column<Guid>(type: "uuid", nullable: true),
+                    Description = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -421,15 +421,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Classes",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Trainer_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Name = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: false),
-                    Room = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Capacity = table.Column<int>(type: "int", nullable: false),
-                    Day_Of_Week = table.Column<int>(type: "int", nullable: false),
-                    Start_Time = table.Column<TimeSpan>(type: "time", nullable: false),
-                    End_Time = table.Column<TimeSpan>(type: "time", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Trainer_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Name = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: false),
+                    Room = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Capacity = table.Column<int>(type: "integer", nullable: false),
+                    Day_Of_Week = table.Column<int>(type: "integer", nullable: false),
+                    Start_Time = table.Column<TimeSpan>(type: "interval", nullable: false),
+                    End_Time = table.Column<TimeSpan>(type: "interval", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -452,11 +452,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Trainer_Availabilities",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Trainer_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Start_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    End_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Is_Booked = table.Column<bool>(type: "bit", nullable: false, defaultValue: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Trainer_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Start_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    End_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Is_Booked = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
                 },
                 constraints: table =>
                 {
@@ -473,10 +473,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Measurement_Values",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Measurement_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Metric_Type_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Value = table.Column<decimal>(type: "decimal(10,2)", precision: 10, scale: 2, nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Measurement_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Metric_Type_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Value = table.Column<decimal>(type: "numeric(10,2)", precision: 10, scale: 2, nullable: false)
                 },
                 constraints: table =>
                 {
@@ -499,18 +499,18 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Nutrition_Plans",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Measurement_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Goal = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-                    Activity_Level = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Dietary_Notes = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
-                    Daily_Calories = table.Column<int>(type: "int", nullable: false),
-                    Protein_G = table.Column<int>(type: "int", nullable: false),
-                    Carb_G = table.Column<int>(type: "int", nullable: false),
-                    Fat_G = table.Column<int>(type: "int", nullable: false),
-                    Meal_Suggestion = table.Column<string>(type: "nvarchar(2000)", maxLength: 2000, nullable: true),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Measurement_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Goal = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    Activity_Level = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Dietary_Notes = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    Daily_Calories = table.Column<int>(type: "integer", nullable: false),
+                    Protein_G = table.Column<int>(type: "integer", nullable: false),
+                    Carb_G = table.Column<int>(type: "integer", nullable: false),
+                    Fat_G = table.Column<int>(type: "integer", nullable: false),
+                    Meal_Suggestion = table.Column<string>(type: "character varying(2000)", maxLength: 2000, nullable: true),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -533,15 +533,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Freeze_Requests",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Membership_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Handled_By = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    From_Date = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    To_Date = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Days = table.Column<int>(type: "int", nullable: false),
-                    Reason = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Membership_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Handled_By = table.Column<Guid>(type: "uuid", nullable: true),
+                    From_Date = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    To_Date = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Days = table.Column<int>(type: "integer", nullable: false),
+                    Reason = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -564,14 +564,14 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Payments",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Membership_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Amount = table.Column<decimal>(type: "decimal(18,2)", precision: 18, scale: 2, nullable: false),
-                    Method = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Gateway_Txn_Code = table.Column<string>(type: "nvarchar(150)", maxLength: 150, nullable: true),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Paid_At = table.Column<DateTime>(type: "datetime2", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Membership_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Amount = table.Column<decimal>(type: "numeric(18,2)", precision: 18, scale: 2, nullable: false),
+                    Method = table.Column<string>(type: "character varying(50)", maxLength: 50, nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Gateway_Txn_Code = table.Column<string>(type: "character varying(150)", maxLength: 150, nullable: true),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Paid_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -588,12 +588,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Equipment_Issues_Logs",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Issue_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Staff_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Note = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: false),
-                    Status_After = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Issue_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Staff_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Note = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: false),
+                    Status_After = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -616,13 +616,13 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Class_Sessions",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Class_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Trainer_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Session_Date = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Start_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    End_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Class_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Trainer_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Session_Date = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Start_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    End_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false)
                 },
                 constraints: table =>
                 {
@@ -645,15 +645,15 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Bookings",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Membership_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Type = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Class_Session_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Availability_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Cancelled_At = table.Column<DateTime>(type: "datetime2", nullable: true)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Membership_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Type = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Class_Session_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Availability_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Cancelled_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -688,12 +688,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Waitlist_Entries",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Class_Session_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Priority_Level = table.Column<int>(type: "int", nullable: false),
-                    Registered_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Status = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Class_Session_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Priority_Level = table.Column<int>(type: "integer", nullable: false),
+                    Registered_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Status = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false)
                 },
                 constraints: table =>
                 {
@@ -716,17 +716,17 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Checkins",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Branch_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Card_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Booking_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Recorded_By = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Method = table.Column<string>(type: "nvarchar(30)", maxLength: 30, nullable: false),
-                    Note = table.Column<string>(type: "nvarchar(500)", maxLength: 500, nullable: true),
-                    Check_In_At = table.Column<DateTime>(type: "datetime2", nullable: false),
-                    Check_Out_At = table.Column<DateTime>(type: "datetime2", nullable: true),
-                    Is_Auto_Checkout = table.Column<bool>(type: "bit", nullable: false, defaultValue: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Branch_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Card_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Booking_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Recorded_By = table.Column<Guid>(type: "uuid", nullable: true),
+                    Method = table.Column<string>(type: "character varying(30)", maxLength: 30, nullable: false),
+                    Note = table.Column<string>(type: "character varying(500)", maxLength: 500, nullable: true),
+                    Check_In_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false),
+                    Check_Out_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: true),
+                    Is_Auto_Checkout = table.Column<bool>(type: "boolean", nullable: false, defaultValue: false)
                 },
                 constraints: table =>
                 {
@@ -767,14 +767,14 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "Reviews",
                 columns: table => new
                 {
-                    Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Member_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-                    Booking_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Trainer_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Class_Id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
-                    Rating = table.Column<int>(type: "int", nullable: false),
-                    Comment = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
-                    Created_At = table.Column<DateTime>(type: "datetime2", nullable: false)
+                    Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Member_Id = table.Column<Guid>(type: "uuid", nullable: false),
+                    Booking_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Trainer_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Class_Id = table.Column<Guid>(type: "uuid", nullable: true),
+                    Rating = table.Column<int>(type: "integer", nullable: false),
+                    Comment = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    Created_At = table.Column<DateTime>(type: "timestamp without time zone", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -839,8 +839,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "IX_Checkins_Booking_Id",
                 table: "Checkins",
                 column: "Booking_Id",
-                unique: true,
-                filter: "[Booking_Id] IS NOT NULL");
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Checkins_Branch_Id",
@@ -1014,8 +1013,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                 name: "IX_Reviews_Booking_Id",
                 table: "Reviews",
                 column: "Booking_Id",
-                unique: true,
-                filter: "[Booking_Id] IS NOT NULL");
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Reviews_Class_Id",

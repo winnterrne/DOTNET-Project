@@ -1,12 +1,26 @@
 using DFGymCenter.API.Extensions;
 using DFGymCenter.API.Middlewares;
+using DFGymCenter.API.Services;
 using DFGymCenter.Application;
+using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 
+AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
+
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Đăng ký các tầng kiến trúc Clean Architecture vào IoC Container
+// 1. Đăng ký cấu hình quy tắc nghiệp vụ & các tầng Clean Architecture vào IoC Container
+var businessRules = new BusinessRuleOptions();
+builder.Configuration.GetSection(BusinessRuleOptions.SectionName).Bind(businessRules);
+builder.Services.AddSingleton(businessRules);
+
+var geminiOptions = new GeminiOptions();
+builder.Configuration.GetSection(GeminiOptions.SectionName).Bind(geminiOptions);
+builder.Services.AddSingleton(geminiOptions);
+
+builder.Services.AddHttpClient();
+builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient());
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
 
@@ -24,6 +38,8 @@ builder.Services.AddAuthorization();
 // 3. Cấu hình Controllers & OpenAPI
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+builder.Services.AddHostedService<WaitlistCutoffBackgroundService>();
+builder.Services.AddHostedService<PtBookingTimeoutBackgroundService>();
 
 // 4. Cấu hình CORS cho Frontend React (Vite / Next.js)
 builder.Services.AddCors(options =>
