@@ -1,3 +1,4 @@
+using DFGymCenter.API.BackgroundJobs;
 using DFGymCenter.API.Extensions;
 using DFGymCenter.API.Middlewares;
 using DFGymCenter.API.Services;
@@ -23,6 +24,7 @@ builder.Services.AddHttpClient();
 builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient());
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
+builder.Services.AddHostedService<GymMaintenanceHostedService>();
 
 // 2. Cấu hình JWT Authentication & Role-based Authorization
 builder.Services
