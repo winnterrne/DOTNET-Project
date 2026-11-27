@@ -39,6 +39,35 @@ public class NotificationService : INotificationService
         await _context.SaveChangesAsync(ct);
     }
 
+    public async Task SendBatchAsync(
+        IEnumerable<Guid> userIds,
+        string type,
+        string title,
+        string content,
+        string? refType = null,
+        Guid? refId = null,
+        CancellationToken ct = default)
+    {
+        var distinctUsers = userIds.Distinct().ToList();
+        if (distinctUsers.Count == 0) return;
+
+        var now = DateTime.UtcNow;
+        var notifications = distinctUsers.Select(uid => new Notification
+        {
+            UserId = uid,
+            Type = type,
+            Title = title,
+            Content = content,
+            IsRead = false,
+            CreatedAt = now,
+            RefType = refType,
+            RefId = refId
+        });
+
+        _context.Notifications.AddRange(notifications);
+        await _context.SaveChangesAsync(ct);
+    }
+
     public async Task<bool> ExistsRecentAsync(
         Guid userId,
         string type,

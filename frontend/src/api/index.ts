@@ -9,5 +9,6 @@ export * from './membershipPlansApi';
 export * from './membershipsApi';
 export * from './paymentsApi';
 export * from './systemSettingsApi';
+export * from './gymRulesApi';
 export * from './checkinsApi';
 export * from './memberCard.service';

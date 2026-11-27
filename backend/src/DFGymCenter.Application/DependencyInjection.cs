@@ -14,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISystemSettingService, SystemSettingService>();
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IGymRuleService, GymRuleService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IMemberCardService, MemberCardService>();
 
