@@ -9,6 +9,8 @@ public static class DependencyInjection
     public static IServiceCollection AddApplicationServices(this IServiceCollection services)
     {
         services.AddScoped<IBranchService, BranchService>();
+        services.AddScoped<IMembershipPlanService, MembershipPlanService>();
+        services.AddScoped<IMembershipService, MembershipService>();
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IMemberCardService, MemberCardService>();
 

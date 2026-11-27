@@ -2,6 +2,7 @@ using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs.Branch;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
+using DFGymCenter.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 
 namespace DFGymCenter.Application.Services.Implementations;
@@ -67,6 +68,33 @@ public class BranchService : IBranchService
         };
 
         _context.Branches.Add(branch);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return new BranchDto(
+            branch.Id,
+            branch.Name,
+            branch.District,
+            branch.Address,
+            branch.PhoneNumber,
+            branch.OperatingHours,
+            branch.IsActive
+        );
+    }
+
+    public async Task<BranchDto> UpdateBranchAsync(Guid id, UpdateBranchDto dto, CancellationToken cancellationToken = default)
+    {
+        var branch = await _context.Branches.FirstOrDefaultAsync(b => b.Id == id, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {id}");
+
+        branch.Name = dto.Name;
+        branch.District = dto.District;
+        branch.Address = dto.Address;
+        branch.PhoneNumber = dto.PhoneNumber;
+        branch.OperatingHours = dto.OperatingHours;
+        branch.IsActive = dto.IsActive;
+        branch.Status = dto.IsActive ? "ACTIVE" : "INACTIVE";
+        branch.UpdatedAt = DateTime.UtcNow;
+
         await _context.SaveChangesAsync(cancellationToken);
 
         return new BranchDto(
