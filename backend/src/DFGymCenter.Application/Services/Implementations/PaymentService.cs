@@ -9,6 +9,8 @@ using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 
+using INotificationService = DFGymCenter.Application.Services.Interfaces.INotificationService;
+
 namespace DFGymCenter.Application.Services.Implementations;
 
 public class PaymentService : IPaymentService

@@ -40,7 +40,6 @@ builder.Services.AddAuthorization();
 // 3. Cấu hình Controllers & OpenAPI
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-builder.Services.AddHostedService<WaitlistCutoffBackgroundService>();
 builder.Services.AddHostedService<PtBookingTimeoutBackgroundService>();
 
 // 4. Cấu hình CORS cho Frontend React (Vite / Next.js)

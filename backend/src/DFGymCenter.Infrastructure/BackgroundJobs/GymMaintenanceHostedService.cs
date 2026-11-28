@@ -5,6 +5,7 @@ using DFGymCenter.Domain.Interfaces;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using INotificationService = DFGymCenter.Application.Services.Interfaces.INotificationService;
 
 namespace DFGymCenter.Infrastructure.BackgroundJobs;
 

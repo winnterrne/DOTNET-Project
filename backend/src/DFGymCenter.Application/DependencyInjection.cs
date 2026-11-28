@@ -20,7 +20,10 @@ public static class DependencyInjection
         services.AddScoped<ITrainerService, TrainerService>();
         services.AddScoped<IGymClassService, GymClassService>();
         services.AddScoped<IClassBookingService, ClassBookingService>();
+        services.AddScoped<IClassAttendanceService, ClassAttendanceService>();
         services.AddScoped<IPersonalTrainerService, PersonalTrainerService>();
+        services.AddScoped<IPTBookingService, PTBookingService>();
+        services.AddScoped<IBackgroundJobService, BackgroundJobService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<INutritionService, NutritionService>();
 

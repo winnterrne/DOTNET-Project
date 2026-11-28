@@ -20,7 +20,14 @@ public class GymClassRepository : GenericRepository<GymClass>, IGymClassReposito
 
     public async Task<IReadOnlyList<GymClass>> GetAllWithDetailsAsync(
         Guid? branchId = null,
-        Guid? trainerId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return await GetAllWithDetailsAsync(branchId, null, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<GymClass>> GetAllWithDetailsAsync(
+        Guid? branchId,
+        Guid? trainerId,
         CancellationToken cancellationToken = default)
     {
         var query = QueryWithDetails().AsNoTracking();

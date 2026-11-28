@@ -14,39 +14,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
     {
     }
 
-    public async Task<Booking?> FindEligibleBookingForCheckinAsync(
-        Guid memberId,
-        Guid branchId,
-        DateTime checkInUtc,
-        CancellationToken cancellationToken = default)
-    {
-        var earlyWindow = checkInUtc.AddMinutes(60);
-
-        return await _context.Bookings
-            .Include(b => b.ClassSession)
-                .ThenInclude(cs => cs!.GymClass)
-            .Include(b => b.Availability)
-                .ThenInclude(a => a!.Trainer)
-            .Where(b => b.MemberId == memberId && b.Status == BookingStatus.Confirmed)
-            .Where(b =>
-                (b.Type == BookingType.Class
-                    && b.ClassSession != null
-                    && b.ClassSession.GymClass.BranchId == branchId
-                    && b.ClassSession.StartAt <= earlyWindow
-                    && b.ClassSession.EndAt >= checkInUtc)
-                ||
-                (b.Type == BookingType.PersonalTrainer
-                    && b.Availability != null
-                    && b.Availability.Trainer.BranchId == branchId
-                    && b.Availability.StartAt <= earlyWindow
-                    && b.Availability.EndAt >= checkInUtc))
-            .OrderBy(b => b.ClassSession != null ? b.ClassSession.StartAt : b.Availability!.StartAt)
-            .FirstOrDefaultAsync(cancellationToken);
-    }
-
-    public async Task<Booking?> GetByIdWithDetailsAsync(
-        Guid id,
-        CancellationToken cancellationToken = default)
+    public async Task<Booking?> GetByIdWithDetailsAsync(Guid id, CancellationToken cancellationToken = default)
     {
         return await _context.Bookings
             .Include(b => b.Member)
@@ -72,11 +40,15 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
 
     public async Task<IReadOnlyList<Booking>> GetByMemberIdWithDetailsAsync(
         Guid memberId,
-        BookingType? type = null,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Bookings
-            .AsNoTrackingWithIdentityResolution()
+            .Include(b => b.Member)
+                .ThenInclude(m => m.User)
+            .Include(b => b.Membership)
+                .ThenInclude(ms => ms.Plan)
             .Include(b => b.ClassSession)
                 .ThenInclude(cs => cs!.GymClass)
                     .ThenInclude(gc => gc.Branch)
@@ -89,6 +61,35 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
             .Include(b => b.Availability)
                 .ThenInclude(a => a!.Trainer)
                     .ThenInclude(t => t.Branch)
+            .Where(b => b.MemberId == memberId)
+            .AsNoTracking();
+
+        if (fromDate.HasValue)
+        {
+            query = query.Where(b => (b.ClassSession != null && b.ClassSession.StartAt >= fromDate.Value)
+                                  || (b.Availability != null && b.Availability.StartAt >= fromDate.Value));
+        }
+
+        if (toDate.HasValue)
+        {
+            query = query.Where(b => (b.ClassSession != null && b.ClassSession.StartAt <= toDate.Value)
+                                  || (b.Availability != null && b.Availability.StartAt <= toDate.Value));
+        }
+
+        return await query.ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Booking>> GetByMemberIdWithDetailsAsync(
+        Guid memberId,
+        BookingType? type,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Bookings
+            .AsNoTrackingWithIdentityResolution()
+            .Include(b => b.ClassSession).ThenInclude(cs => cs!.GymClass).ThenInclude(gc => gc.Branch)
+            .Include(b => b.ClassSession).ThenInclude(cs => cs!.Trainer).ThenInclude(t => t.User)
+            .Include(b => b.Availability).ThenInclude(a => a!.Trainer).ThenInclude(t => t.User)
+            .Include(b => b.Availability).ThenInclude(a => a!.Trainer).ThenInclude(t => t.Branch)
             .Include(b => b.Checkin)
             .Include(b => b.Review)
             .Where(b => b.MemberId == memberId);
@@ -96,9 +97,63 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
         if (type.HasValue)
             query = query.Where(b => b.Type == type.Value);
 
-        return await query
-            .OrderByDescending(b => b.CreatedAt)
-            .ToListAsync(cancellationToken);
+        return await query.OrderByDescending(b => b.CreatedAt).ToListAsync(cancellationToken);
+    }
+
+    public async Task<int> CountConfirmedBySessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Bookings
+            .Where(b => b.ClassSessionId == sessionId && b.Status == BookingStatus.Confirmed)
+            .CountAsync(cancellationToken);
+    }
+
+    public async Task<int> CountConfirmedBookingsInMonthAsync(Guid memberId, int year, int month, CancellationToken cancellationToken = default)
+    {
+        var startOfMonth = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var endOfMonth = startOfMonth.AddMonths(1);
+
+        return await _context.Bookings
+            .Where(b => b.MemberId == memberId
+                     && (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended)
+                     && ((b.ClassSession != null && b.ClassSession.StartAt >= startOfMonth && b.ClassSession.StartAt < endOfMonth)
+                      || (b.Availability != null && b.Availability.StartAt >= startOfMonth && b.Availability.StartAt < endOfMonth)))
+            .CountAsync(cancellationToken);
+    }
+
+    public async Task<bool> HasActiveBookingForSessionAsync(Guid memberId, Guid sessionId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Bookings
+            .AnyAsync(b => b.MemberId == memberId
+                        && b.ClassSessionId == sessionId
+                        && (b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending), cancellationToken);
+    }
+
+    public async Task<Booking?> FindEligibleBookingForCheckinAsync(
+        Guid memberId,
+        Guid branchId,
+        DateTime checkInUtc,
+        CancellationToken cancellationToken = default)
+    {
+        var earlyWindow = checkInUtc.AddMinutes(60);
+
+        return await _context.Bookings
+            .Include(b => b.ClassSession).ThenInclude(cs => cs!.GymClass)
+            .Include(b => b.Availability).ThenInclude(a => a!.Trainer)
+            .Where(b => b.MemberId == memberId && b.Status == BookingStatus.Confirmed)
+            .Where(b =>
+                (b.Type == BookingType.Class
+                    && b.ClassSession != null
+                    && b.ClassSession.GymClass.BranchId == branchId
+                    && b.ClassSession.StartAt <= earlyWindow
+                    && b.ClassSession.EndAt >= checkInUtc)
+                ||
+                (b.Type == BookingType.PersonalTrainer
+                    && b.Availability != null
+                    && b.Availability.Trainer.BranchId == branchId
+                    && b.Availability.StartAt <= earlyWindow
+                    && b.Availability.EndAt >= checkInUtc))
+            .OrderBy(b => b.ClassSession != null ? b.ClassSession.StartAt : b.Availability!.StartAt)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     public async Task<IReadOnlyList<Booking>> GetByClassSessionIdWithDetailsAsync(
@@ -106,10 +161,8 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
         CancellationToken cancellationToken = default)
     {
         return await _context.Bookings
-            .Include(b => b.Member)
-                .ThenInclude(m => m.User)
-            .Include(b => b.Member)
-                .ThenInclude(m => m.MemberCards)
+            .Include(b => b.Member).ThenInclude(m => m.User)
+            .Include(b => b.Member).ThenInclude(m => m.MemberCards)
             .Include(b => b.Checkin)
             .Include(b => b.Review)
             .Where(b => b.ClassSessionId == classSessionId)

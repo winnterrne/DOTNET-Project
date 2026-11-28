@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { Avatar, Badge } from './ui';
+import { NotificationBanner } from './common';
 import { roleLabel } from './labels';
 import { timeAgo } from '../utils';
 import type { Role, Notification } from '../types';
@@ -229,6 +230,7 @@ export function Layout({ role }: { role: Role }) {
           </div>
         </header>
         <main className="content" key={loc.pathname}>
+          <NotificationBanner />
           <Outlet />
         </main>
       </div>

@@ -3,16 +3,18 @@ import { AppProvider, useApp } from './store/AppContext';
 import { Toasts } from './components/ui';
 import { Layout, SharedLayout, homeOf } from './components/Layout';
 
-// Auth & Kiosk
+// Auth & Kiosk & Public Pages
 import { Login, Register } from './pages/Auth';
 import { Kiosk } from './pages/staff/StaffPages';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { AccountPage } from './pages/AccountPage';
+import { ClassesPage } from './pages/ClassesPage';
+import { MySchedulesPage } from './pages/MySchedulesPage';
 
 // Member
 import { MemberHome } from './pages/member/MemberHome';
 import { MemberMemberships } from './pages/member/MemberMemberships';
-import { MemberClasses, MemberPT, MemberBookings } from './pages/member/MemberBooking';
+import { MemberClasses, MemberPT } from './pages/member/MemberBooking';
 import { MemberProfile, MemberProgress, MemberCard, MemberPayments, MemberEquipment } from './pages/member/MemberMisc';
 import { MemberNutritionAI } from './pages/member/MemberNutritionAI';
 import { GymRules } from './pages/member/GymRules';
@@ -65,11 +67,13 @@ export default function App() {
     <AppProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public Routes */}
+          {/* Public & Booking Routes */}
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/kiosk" element={<Kiosk />} />
+          <Route path="/classes" element={<ClassesPage />} />
+          <Route path="/bookings/my-schedules" element={<MySchedulesPage />} />
 
           {/* Member Routes */}
           <Route path="/member" element={<Layout role="member" />}>
@@ -77,7 +81,7 @@ export default function App() {
             <Route path="card" element={<MemberCard />} />
             <Route path="classes" element={<MemberClasses />} />
             <Route path="pt" element={<MemberPT />} />
-            <Route path="bookings" element={<MemberBookings />} />
+            <Route path="bookings" element={<MySchedulesPage />} />
             <Route path="progress" element={<MemberProgress />} />
             <Route path="nutrition-ai" element={<MemberNutritionAI />} />
             <Route path="memberships" element={<MemberMemberships />} />

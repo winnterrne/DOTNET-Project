@@ -3,6 +3,8 @@ using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 
+using INotificationService = DFGymCenter.Application.Services.Interfaces.INotificationService;
+
 namespace DFGymCenter.Application.Services.Implementations;
 
 public class NotificationService : INotificationService

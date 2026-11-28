@@ -14,7 +14,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructureServices(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("DefaultConnection") 
+        var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? "Host=localhost;Port=5432;Database=DFGymCenterDb;Username=postgres;Password=postgres";
 
         services.AddDbContext<AppDbContext>(options =>
@@ -24,6 +24,7 @@ public static class DependencyInjection
         services.AddScoped<IApplicationDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<AppDbContextInitialiser>();
         services.AddScoped<ITokenService, TokenService>();
+        services.AddScoped<INotificationService, NotificationService>();
 
         // Đăng ký Unit of Work và Repositories từ tầng Domain
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -38,9 +39,11 @@ public static class DependencyInjection
         services.AddScoped<IMembershipPlanRepository, MembershipPlanRepository>();
         services.AddScoped<IMembershipRepository, MembershipRepository>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IWaitlistRepository, WaitlistRepository>();
         services.AddScoped<IGymClassRepository, GymClassRepository>();
         services.AddScoped<IClassSessionRepository, ClassSessionRepository>();
         services.AddScoped<IWaitlistEntryRepository, WaitlistEntryRepository>();
+        services.AddScoped<ISessionRepository, SessionRepository>();
         services.AddScoped<ICheckinRepository, CheckinRepository>();
         services.AddScoped<IEquipmentRepository, EquipmentRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
@@ -57,6 +60,11 @@ public static class DependencyInjection
         services.AddScoped<IGymRuleRepository, GymRuleRepository>();
 
         services.AddSingleton<IGymMaintenanceRunner, GymMaintenanceRunner>();
+
+        // Đăng ký Background Jobs (IHostedService)
+        services.AddHostedService<WaitlistCutoffBackgroundService>();
+        services.AddHostedService<BookingReminderBackgroundService>();
+        services.AddHostedService<WeeklySessionGeneratorBackgroundService>();
 
         return services;
     }
