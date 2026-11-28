@@ -28,60 +28,42 @@ public class CheckinService : ICheckinService
     public async Task<CheckinDto> ScanAsync(CheckinScanRequest request, CancellationToken cancellationToken= default)
     {
         if(string.IsNullOrWhiteSpace(request.CardCode)) throw new ValidationException("Card code is required");
-
+        var branchExists = await _context.Branches.AnyAsync(b => b.Id == request.BranchId, cancellationToken);
+        if(!branchExists)
+        {
+            throw new NotFoundException("Không tìm thấy chi nhánh phòng tập");
+        }
         var card = await _cardRepository.GetByCardCodeAsync(request.CardCode.Trim(), cancellationToken);
-
-        if (card == null) throw new NotFoundException ("Member card not found");
-
-        if(!string.Equals(card.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase)) throw new ValidationException("Member card is not active");
-
-        var member = await _context.Members
-            .Include(m => m.User)
-            .FirstOrDefaultAsync(
-                m => m.Id == card.MemberId, cancellationToken
-            );
-
-        if(member == null) throw new NotFoundException("Member profile not found");
-
-        if(member.User.Status != UserStatus.Active) throw new ValidationException("Member account is locked");
-
+        if(card == null)
+        {
+            throw new NotFoundException("Không tìm thấy thẻ hội viên");
+        }
+        if(!string.Equals(card.Status, "ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("Thẻ hội viên chưa được kích hoạt hoặc đã bị khóa");
+        }
+        var member = card.Member;
+        if(member == null || member.User == null)
+        {
+            throw new NotFoundException("Không tìm thấy hồ sơ người dùng của hội viên");
+        }
+        if(member.User.Status != UserStatus.Active)
+        {
+            throw new ValidationException("Tài khoản của hội viên bị khóa");
+        }
         var now = DateTime.Now;
-        // Bỏ qua các lượt quét trùng trong vòng 30s
-        var recent = await _context.Checkins
-            .Include(c => c.Member)
-                .ThenInclude(m => m.User)
-            .Where(c => 
-                c.MemberId == member.Id &&
-                c.BranchId == request.BranchId &&
-                c.CheckInAt >= now.AddSeconds(-30))
-            .OrderByDescending(c => c.CheckInAt)
-            .FirstOrDefaultAsync(cancellationToken);
-        
+        var recent = await _checkinRepository.GetRecentCheckinAsync(member.Id, request.BranchId, now.AddSeconds(-30), cancellationToken);
         if(recent != null) return ToDto(recent);
-        // Nếu có đăng nhập rồi thì scan sẽ là checkout 
-        var openCheckin = await _context.Checkins
-            .Include(c => c.Member)
-                .ThenInclude(m => m.User)
-            .Where(c =>
-                c.MemberId == member.Id &&
-                c.BranchId == request.BranchId &&
-                c.CheckOutAt == null)
-            .OrderByDescending(c => c.CheckInAt)
-            .FirstOrDefaultAsync(cancellationToken);
-        
+        var openCheckin = await _checkinRepository.GetOpenCheckinAsync(member.Id, request.BranchId, cancellationToken);
         if(openCheckin != null)
         {
             openCheckin.CheckOutAt = now;
             openCheckin.IsAutoCheckout = false;
-
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             return ToDto(openCheckin);
         }
-        await ValidateMembershipAsync(
-            member.Id, request.BranchId, now, cancellationToken);
-        var branchExist = await _context.Branches.AnyAsync(b => b.Id == request.BranchId, cancellationToken);
-        if(!branchExist) throw new NotFoundException("Branch not found");
-        var bookingId = await FindClassBookingAsync(member.Id, request.BranchId, now, cancellationToken);
+        await ValidateMembershipAsync(member.Id, request.BranchId, now, cancellationToken);
+        var bookingId = await FindClassBookingAsync(member.Id, request.BranchId,now, cancellationToken);
         var checkin = new Checkin
         {
             MemberId = member.Id,
@@ -94,10 +76,10 @@ public class CheckinService : ICheckinService
         };
         await _checkinRepository.AddAsync(checkin, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-
         checkin.Member = member;
         return ToDto(checkin);
     }
+
     public async Task<CheckinDto> ManualAsync(ManualCheckinRequest request, Guid currentUserId, string currentUserRole, CancellationToken cancellationToken)
     {
         var user = await _context.Users
@@ -114,6 +96,7 @@ public class CheckinService : ICheckinService
                 throw new ValidationException("Staff quản lý checkin ở chi nhánh");
             }
         }
+    
         var member = await _context.Members
             .Include(m => m.User)
             .FirstOrDefaultAsync(
@@ -168,7 +151,7 @@ public class CheckinService : ICheckinService
         return ToDto(checkin);
     }
 
-    public async Task<int> GetOccupanyAsync(Guid branchId, CancellationToken cancellationToken = default)
+    public async Task<int> GetOccupancyAsync(Guid branchId, CancellationToken cancellationToken = default)
     {
         var branchExists = await _context.Branches
             .AnyAsync(b => b.Id == branchId, cancellationToken);
@@ -188,6 +171,12 @@ public class CheckinService : ICheckinService
                 m.EndDate >= today &&
                 m.Plan.PlanType == "MEMBERSHIP")
             .ToListAsync(cancellationToken);
+        if(memberships == null || !memberships.Any())
+        {
+            throw new ValidationException("Hội viên không có gói tập đang hoạt động");
+        
+        }
+        bool hasValidPlanForBranch = false;
             foreach (var membership in memberships)
         {
             var isFrozen = await _context.FreezeRequests
@@ -196,13 +185,22 @@ public class CheckinService : ICheckinService
                     f.Status == FreezeRequestStatus.Approved &&
                     f.FromDate <= today &&
                     f.ToDate >= today, cancellationToken);
+            
             if(isFrozen) continue;
             var canAccessBranch = membership.Plan.IsAllBranches || 
                 await _context.PlanBranches.AnyAsync(pb => 
                     pb.PlanId == membership.PlanId &&
                     pb.BranchId == branchId, cancellationToken);
-            if(canAccessBranch) return;
-            throw new ValidationException("Member does not have a valid membership for this branch today");
+            if(canAccessBranch)
+            {
+                hasValidPlanForBranch = true;
+                break;
+            }
+            if(!hasValidPlanForBranch)
+            {
+                throw new ValidationException("Member does not have a valid membership for this branch today");
+            }
+            
         }
     }
     private async Task<Guid?> FindClassBookingAsync(Guid memberId, Guid branchId, DateTime now, CancellationToken cancellationToken)

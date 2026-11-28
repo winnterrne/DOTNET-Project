@@ -11,17 +11,21 @@ public class CheckinRepository : GenericRepository<Checkin>, ICheckinRepository
     {
         
     }
-    public async Task<Checkin?> GetOpenCheckinAsync(Guid memberId, CancellationToken cancellationToken = default)
+    public async Task<Checkin?> GetOpenCheckinAsync(Guid memberId,Guid branchId, CancellationToken cancellationToken = default)
     {
         return await _context.Checkins
-            .Where(c => c.MemberId == memberId && c.CheckOutAt == null)
+            .Include(c => c.Member)
+                .ThenInclude(m => m.User)
+            .Where(c => c.MemberId == memberId && c.BranchId == branchId && c.CheckOutAt == null)
             .OrderByDescending(c => c.CheckInAt)
             .FirstOrDefaultAsync(cancellationToken);
     }
-    public async Task<Checkin?> GetRecentCheckinAsync(Guid memberId, DateTime since, CancellationToken cancellationToken = default)
+    public async Task<Checkin?> GetRecentCheckinAsync(Guid memberId,Guid branchId, DateTime since, CancellationToken cancellationToken = default)
     {
         return await _context.Checkins
-            .Where(c => c.MemberId == memberId && c.CheckInAt >= since)
+            .Include(c => c.Member)
+                .ThenInclude(m => m.User)
+            .Where(c => c.MemberId == memberId && c.BranchId == branchId && c.CheckInAt >= since)
             .OrderByDescending(c => c.CheckInAt)
             .FirstOrDefaultAsync(cancellationToken);
     }
@@ -35,11 +39,19 @@ public class CheckinRepository : GenericRepository<Checkin>, ICheckinRepository
             .OrderBy(c => c.CheckInAt)
             .ToListAsync(cancellationToken);
     }
-    public async Task<int> CountOpenCheckinByBranchAsync(Guid brandId, CancellationToken cancellationToken = default)
+    public async Task<int> CountOpenCheckinByBranchAsync(Guid branchId, CancellationToken cancellationToken = default)
     {
         return await _context.Checkins.CountAsync(
-            c => c.BranchId == brandId && c.CheckOutAt == null, cancellationToken
+            c => c.BranchId == branchId && c.CheckOutAt == null, cancellationToken
         );
+    }
+    public async Task<IReadOnlyList<Checkin>> GetAutoCheckoutCandidateAsync(Guid branchId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Checkins
+            .Include(c => c.Member)
+                .ThenInclude(m => m.User)
+            .Where(c => c.BranchId == branchId && c.CheckOutAt == null)
+            .ToListAsync(cancellationToken);
     }
     
 }
