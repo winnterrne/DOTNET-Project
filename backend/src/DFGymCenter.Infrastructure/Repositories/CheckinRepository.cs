@@ -30,6 +30,14 @@ public class CheckinRepository : GenericRepository<Checkin>, ICheckinRepository
             .FirstOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<Checkin?> GetOpenCheckinAsync(Guid memberId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Checkins
+            .Where(c => c.MemberId == memberId && c.CheckOutAt == null)
+            .OrderByDescending(c => c.CheckInAt)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     public async Task<Checkin?> GetByIdWithDetailsAsync(
         Guid id,
         CancellationToken cancellationToken = default)
@@ -131,5 +139,31 @@ public class CheckinRepository : GenericRepository<Checkin>, ICheckinRepository
             query = query.Where(c => c.BranchId == branchId.Value);
 
         return await query.ToListAsync(cancellationToken);
+    }
+
+    public async Task<Checkin?> GetRecentCheckinAsync(Guid memberId, DateTime since, CancellationToken cancellationToken = default)
+    {
+        return await _context.Checkins
+            .Where(c => c.MemberId == memberId && c.CheckInAt >= since)
+            .OrderByDescending(c => c.CheckInAt)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Checkin>> GetOpenCheckinByBranchAsync(Guid branchId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Checkins
+            .AsNoTracking()
+            .Include(c => c.Member)
+                .ThenInclude(m => m.User)
+            .Where(c => c.BranchId == branchId && c.CheckOutAt == null)
+            .OrderBy(c => c.CheckInAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<int> CountOpenCheckinByBranchAsync(Guid branchId, CancellationToken cancellationToken = default)
+    {
+        return await _context.Checkins.CountAsync(
+            c => c.BranchId == branchId && c.CheckOutAt == null, cancellationToken
+        );
     }
 }

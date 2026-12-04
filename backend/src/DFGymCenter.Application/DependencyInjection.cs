@@ -26,6 +26,7 @@ public static class DependencyInjection
         services.AddScoped<IBackgroundJobService, BackgroundJobService>();
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<INutritionService, NutritionService>();
+        services.AddScoped<ICheckinService, CheckinService>();
 
         return services;
     }
