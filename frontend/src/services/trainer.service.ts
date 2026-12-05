@@ -15,19 +15,24 @@ export interface TrainerItem {
   fullName: string;
   email: string;
   phone?: string;
+  avatarUrl?: string;
   branchName?: string;
   specialty?: string;
   experienceYears: number;
   bio?: string;
+  certifications?: string;
   averageRating: number;
   reviewCount: number;
   availabilities?: TrainerAvailabilityItem[];
 }
 
 export interface UpdateTrainerProfilePayload {
+  fullName?: string;
+  avatarUrl?: string;
   specialty?: string;
   experienceYears?: number;
   bio?: string;
+  certifications?: string;
   phone?: string;
   branchId?: string;
 }

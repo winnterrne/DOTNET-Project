@@ -4,7 +4,6 @@ import { useApp } from '../../../store/AppContext';
 import { Avatar, Badge, PageHead } from '../../../components/ui';
 import { trainerService } from '../../../services/trainer.service';
 import { branchesApi, type BranchApiDto } from '../../../api/branchesApi';
-import { userService } from '../../../api/user.service';
 
 export function TrainerProfileScreen() {
   const { user, updateCurrentUser, toast } = useApp();
@@ -38,6 +37,7 @@ export function TrainerProfileScreen() {
           bio: p.bio || prev.bio,
           exp: p.experienceYears ?? prev.exp,
           spec: p.specialty || prev.spec,
+          cert: p.certifications ?? prev.cert,
           branches: p.branchId ? [p.branchId] : prev.branches.length ? prev.branches : bList[0]?.id ? [bList[0].id] : [],
         }));
       }
@@ -62,22 +62,16 @@ export function TrainerProfileScreen() {
     try {
       const trimmedName = f.fullName.trim();
       const trimmedPhone = f.phone.trim();
-      await Promise.all([
-        trainerService.updateMyProfile({
-          specialty: f.spec,
-          experienceYears: +f.exp,
-          bio: f.bio,
-          phone: trimmedPhone,
-          branchId: f.branches[0],
-        }),
-        userService.updateMe({
-          fullName: trimmedName || user!.fullName,
-          phone: trimmedPhone,
-          specialty: f.spec,
-          experienceYears: +f.exp,
-          bio: f.bio,
-        }),
-      ]);
+      const trimmedCert = f.cert.trim();
+      await trainerService.updateMyProfile({
+        fullName: trimmedName || user!.fullName,
+        phone: trimmedPhone,
+        specialty: f.spec,
+        experienceYears: +f.exp,
+        bio: f.bio,
+        certifications: trimmedCert,
+        branchId: f.branches[0],
+      });
 
       const branchObj = branchesList.find((b) => b.id === f.branches[0]);
       updateCurrentUser({
@@ -89,7 +83,7 @@ export function TrainerProfileScreen() {
           bio: f.bio,
           experienceYears: +f.exp,
           specialties: f.spec.split(',').map((x) => x.trim()).filter(Boolean),
-          certifications: f.cert.split(',').map((x) => x.trim()).filter(Boolean),
+          certifications: trimmedCert.split(',').map((x) => x.trim()).filter(Boolean),
           branchIds: f.branches,
         },
       });
@@ -105,7 +99,6 @@ export function TrainerProfileScreen() {
     <>
       <PageHead
         title="Hồ sơ chuyên môn"
-        desc="Thông tin hiển thị cho hội viên khi chọn HLV."
         actions={
           <button className="btn ghost sm" onClick={fetchProfile} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới

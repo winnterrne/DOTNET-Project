@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, Clock, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
 import { membershipPlansApi, type PaymentVerificationResultDto } from '../../api/membershipPlansApi';
@@ -17,6 +17,7 @@ export function PaymentReturnPage() {
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<PaymentVerificationResultDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const lastAutoVerifyRef = useRef<string | null>(null);
 
   const verify = useCallback(async () => {
     if (!vnpTxnRef && !zaloTransId) {
@@ -43,8 +44,10 @@ export function PaymentReturnPage() {
   }, [location.search, vnpTxnRef, zaloTransId]);
 
   useEffect(() => {
+    if (lastAutoVerifyRef.current === location.search) return;
+    lastAutoVerifyRef.current = location.search;
     void verify();
-  }, [verify]);
+  }, [location.search, verify]);
 
   const isSuccess = result?.success === true;
   const isPending = result?.status === 'Pending';

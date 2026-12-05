@@ -10,6 +10,8 @@ public interface IFreezeRequestService
 
     Task<IReadOnlyList<FreezeRequestDto>> GetAllFreezeRequestsAsync(
         string? status = null,
+        Guid? branchId = null,
+        Guid? staffUserId = null,
         CancellationToken cancellationToken = default);
 
     Task<FreezeRequestDto> CreateFreezeRequestAsync(

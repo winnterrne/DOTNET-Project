@@ -16,6 +16,12 @@ public record CreateEquipmentDto(
     string Category
 );
 
+public record UpdateEquipmentDto(
+    string Name,
+    string Category,
+    Guid? BranchId = null
+);
+
 public record UpdateEquipmentStatusDto(
     string Status
 );
@@ -24,7 +30,8 @@ public record EquipmentReportUpdateDto(
     DateTime At,
     Guid By,
     string Note,
-    string Status
+    string Status,
+    string ByName = ""
 );
 
 public record EquipmentReportDto(
@@ -35,7 +42,8 @@ public record EquipmentReportDto(
     string Description,
     string Status,
     DateTime CreatedAt,
-    List<EquipmentReportUpdateDto> Updates
+    List<EquipmentReportUpdateDto> Updates,
+    string ReporterName = ""
 );
 
 public record CreateEquipmentReportDto(

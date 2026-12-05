@@ -6,9 +6,9 @@ import { emitAppDataChanged } from '../../api/notificationsApi';
 import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { classesApi, type ApiClassSessionDto } from '../../api/classesApi';
 import { getAuthToken, isApiNetworkError, request } from '../../api/apiClient';
-import type { ApiMemberDto } from '../../api/user.service';
+import { userService, type ApiMemberDto, type ApiMemberDetailDto } from '../../api/user.service';
 import { Link } from 'react-router-dom';
-import { ScanLine, LogIn, LogOut, CheckCircle2, XCircle, Users, Snowflake, Wrench, History, Search, Keyboard, Check, X, Plus, Building2, Download, Zap, ArrowLeft, RefreshCw, Camera, CameraOff, ImageUp } from 'lucide-react';
+import { ScanLine, LogIn, LogOut, CheckCircle2, XCircle, Users, Snowflake, Wrench, History, Search, Keyboard, Check, X, Plus, Building2, Download, Zap, ArrowLeft, RefreshCw, Camera, CameraOff, ImageUp, Pencil, Trash2, Eye } from 'lucide-react';
 import { QrCameraScanner, scanQrFromImageFile } from '../../components/QrCameraScanner';
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
@@ -19,7 +19,7 @@ import type { CheckIn, ReportStatus, EquipmentStatus, Equipment, EquipmentReport
 
 /* ================= Dashboard lễ tân ================= */
 export function StaffHome() {
-  const { db, user } = useApp();
+  const { db, user, toast } = useApp();
   const br = user!.branchId ?? '';
   const today = todayStr();
   const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
@@ -53,6 +53,16 @@ export function StaffHome() {
   useEffect(() => {
     loadDashboard();
   }, [loadDashboard]);
+
+  const handleQuickCheckout = async (checkinId: string) => {
+    try {
+      const r = await checkinsApi.checkOutById(checkinId);
+      toast(r.message || 'Check-out thành công', 'success');
+      await loadDashboard();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
 
   if (apiMode && dash) {
     return (
@@ -88,6 +98,7 @@ export function StaffHome() {
                       <div className="small dim">{c.cardCode || c.memberPhone} · vào lúc {fmtTime(c.checkInAt)}</div>
                     </div>
                     {c.method.toLowerCase() === 'manual' && <Badge color="amber" plain>Thủ công</Badge>}
+                    <button className="btn sm" onClick={() => handleQuickCheckout(c.id)}>Check-out</button>
                   </div>
                 ))}
               </div>
@@ -126,7 +137,7 @@ export function StaffHome() {
   const sessionsToday = db.sessions.filter((s) => s.date === today && L.classById(db, s.classId)?.branchId === br).sort((a, b) => a.startAt.localeCompare(b.startAt));
   return (
     <>
-      <PageHead title={`Quầy lễ tân · ${L.branchById(db, br)?.name}`} desc="Tổng quan vận hành trong ngày." actions={<Link to="/staff/checkin" className="btn primary"><ScanLine size={16} /> Check-in / out</Link>} />
+      <PageHead title={`Quầy lễ tân · ${L.branchById(db, br)?.name}`} actions={<Link to="/staff/checkin" className="btn primary"><ScanLine size={16} /> Check-in / out</Link>} />
       <div className="grid g4 mb16">
         <StatCard icon={<Users size={22} />} label="Đang có mặt" value={<span className="row"><span className="live-dot" /> {present.length}</span>} color="#2ed47a" />
         <StatCard icon={<LogIn size={22} />} label="Lượt check-in hôm nay" value={todayCI.filter((c) => c.result === 'success').length} color="#7c5cff" sub={`${todayCI.filter((c) => c.result === 'denied').length} lượt bị từ chối`} />
@@ -691,7 +702,8 @@ export function CheckinHistory() {
   const [br, setBr] = useState(isAdmin ? 'all' : user!.branchId ?? 'all');
   const [res, setRes] = useState<'all' | 'success' | 'denied'>('all');
   const [method, setMethod] = useState<'all' | 'card' | 'manual' | 'qr'>('all');
-  const [date, setDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [q, setQ] = useState('');
   const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
   const [apiBranches, setApiBranches] = useState<BranchApiDto[]>([]);
@@ -710,7 +722,8 @@ export function CheckinHistory() {
         checkinsApi.getHistory({
           branchId: br === 'all' ? undefined : br,
           method: method === 'all' ? undefined : method,
-          date: date || undefined,
+          fromDate: fromDate || undefined,
+          toDate: toDate || undefined,
           search: q.trim() || undefined,
         }),
       ]);
@@ -723,7 +736,7 @@ export function CheckinHistory() {
     } finally {
       setLoading(false);
     }
-  }, [br, method, date, q, toast]);
+  }, [br, method, fromDate, toDate, q, toast]);
 
   useEffect(() => {
     loadHistory();
@@ -733,6 +746,16 @@ export function CheckinHistory() {
     try {
       const r = await checkinsApi.runAutoCheckout();
       toast(r.message, 'info');
+      await loadHistory();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  const handleCheckoutById = async (id: string) => {
+    try {
+      const r = await checkinsApi.checkOutById(id);
+      toast(r.message || 'Check-out thành công', 'success');
       await loadHistory();
     } catch (err) {
       toast((err as Error).message, 'error');
@@ -790,7 +813,8 @@ export function CheckinHistory() {
             <option value="card">Quét thẻ</option>
             <option value="manual">Thủ công</option>
           </select>
-          <input type="date" className="input" style={{ width: 170 }} value={date} onChange={(e) => setDate(e.target.value)} />
+          <input type="date" className="input" style={{ width: 155 }} title="Từ ngày" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+          <input type="date" className="input" style={{ width: 155 }} title="Đến ngày" value={toDate} onChange={(e) => setToDate(e.target.value)} />
           <div className="input-icon grow" style={{ minWidth: 200 }}>
             <Search size={17} />
             <input className="input" placeholder="Tìm hội viên, SĐT, mã thẻ..." value={q} onChange={(e) => setQ(e.target.value)} />
@@ -816,7 +840,10 @@ export function CheckinHistory() {
                       {c.checkOutAt ? (
                         <>{fmtTime(c.checkOutAt)} {c.isAutoCheckout && <Badge color="gray" plain>Tự động</Badge>}</>
                       ) : (
-                        <Badge color="green">Đang tập</Badge>
+                        <div className="row" style={{ gap: 6 }}>
+                          <Badge color="green">Đang tập</Badge>
+                          <button className="btn sm" onClick={() => handleCheckoutById(c.id)}>Check-out</button>
+                        </div>
                       )}
                     </td>
                     <td>{isManual ? <Badge color="amber" plain>Thủ công</Badge> : <Badge color="blue" plain>{c.method}</Badge>}</td>
@@ -837,7 +864,10 @@ export function CheckinHistory() {
     );
   }
 
-  const list = db.checkins.filter((c) => (br === 'all' || c.branchId === br) && (res === 'all' || c.result === res) && (method === 'all' || c.method === method) && (!date || new Date(c.checkInAt).toLocaleDateString('sv-SE') === date) && (!q || L.userById(db, c.memberId)?.fullName.toLowerCase().includes(q.toLowerCase()) || L.userById(db, c.memberId)?.cardCode?.toLowerCase().includes(q.toLowerCase())));
+  const list = db.checkins.filter((c) => {
+    const dStr = new Date(c.checkInAt).toLocaleDateString('sv-SE');
+    return (br === 'all' || c.branchId === br) && (res === 'all' || c.result === res) && (method === 'all' || c.method === method) && (!fromDate || dStr >= fromDate) && (!toDate || dStr <= toDate) && (!q || L.userById(db, c.memberId)?.fullName.toLowerCase().includes(q.toLowerCase()) || L.userById(db, c.memberId)?.cardCode?.toLowerCase().includes(q.toLowerCase()));
+  });
   const exportCsv = () => {
     const rows = [['Hội viên', 'Mã thẻ', 'Chi nhánh', 'Vào', 'Ra', 'Hình thức', 'Kết quả', 'Lý do', 'Nhân viên']].concat(
       list.map((c) => [L.userById(db, c.memberId)?.fullName ?? '', L.userById(db, c.memberId)?.cardCode ?? '', L.branchById(db, c.branchId)?.name ?? '', fmtDateTime(c.checkInAt), fmtDateTime(c.checkOutAt), c.method, c.result, c.denyReason ?? c.reason ?? '', L.userById(db, c.staffId)?.fullName ?? '']),
@@ -855,7 +885,8 @@ export function CheckinHistory() {
         {isAdmin && <select className="input" style={{ width: 200 }} value={br} onChange={(e) => setBr(e.target.value)}><option value="all">Tất cả chi nhánh</option>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
         <select className="input" style={{ width: 160 }} value={res} onChange={(e) => setRes(e.target.value as typeof res)}><option value="all">Mọi kết quả</option><option value="success">Hợp lệ</option><option value="denied">Bị từ chối</option></select>
         <select className="input" style={{ width: 160 }} value={method} onChange={(e) => setMethod(e.target.value as typeof method)}><option value="all">Mọi hình thức</option><option value="card">Quét thẻ</option><option value="manual">Thủ công</option></select>
-        <input type="date" className="input" style={{ width: 170 }} value={date} onChange={(e) => setDate(e.target.value)} />
+        <input type="date" className="input" style={{ width: 155 }} title="Từ ngày" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
+        <input type="date" className="input" style={{ width: 155 }} title="Đến ngày" value={toDate} onChange={(e) => setToDate(e.target.value)} />
         <div className="input-icon grow" style={{ minWidth: 200 }}><Search size={17} /><input className="input" placeholder="Tìm hội viên..." value={q} onChange={(e) => setQ(e.target.value)} /></div>
       </div>
       <div className="table-wrap">
@@ -887,9 +918,12 @@ export function CheckinHistory() {
 /* ================= Freeze ================= */
 export function StaffFreeze() {
   const { db, user, act, toast } = useApp();
+  const isAdmin = user!.role === 'admin';
+  const [br, setBr] = useState(isAdmin ? 'all' : user!.branchId ?? 'all');
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [reject, setReject] = useState<string | null>(null);
   const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
+  const [apiBranches, setApiBranches] = useState<BranchApiDto[]>([]);
   const [apiList, setApiList] = useState<ApiFreezeRequestDto[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
@@ -900,7 +934,11 @@ export function StaffFreeze() {
     }
     setLoading(true);
     try {
-      const data = await membershipPlansApi.getAllFreezeRequests();
+      const [brList, data] = await Promise.all([
+        isAdmin ? branchesApi.getAll().catch(() => [] as BranchApiDto[]) : Promise.resolve([] as BranchApiDto[]),
+        membershipPlansApi.getAllFreezeRequests(undefined, br === 'all' ? undefined : br),
+      ]);
+      if (isAdmin) setApiBranches(brList);
       setApiList(data);
       setApiMode(true);
     } catch (err) {
@@ -909,7 +947,7 @@ export function StaffFreeze() {
     } finally {
       setLoading(false);
     }
-  }, [toast]);
+  }, [br, isAdmin, toast]);
 
   useEffect(() => {
     loadFreezes();
@@ -938,11 +976,18 @@ export function StaffFreeze() {
       <>
         <PageHead
           title="Yêu cầu tạm ngưng (freeze)"
-          desc="Kiểm tra điều kiện gói và xử lý yêu cầu của hội viên."
           actions={
-            <button className="btn sm" onClick={loadFreezes} disabled={loading}>
-              <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
-            </button>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {isAdmin && (
+                <select className="input" style={{ width: 200 }} value={br} onChange={(e) => setBr(e.target.value)}>
+                  <option value="all">Tất cả chi nhánh</option>
+                  {apiBranches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
+              )}
+              <button className="btn sm" onClick={loadFreezes} disabled={loading}>
+                <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
+              </button>
+            </div>
           }
         />
         <Tabs
@@ -971,7 +1016,7 @@ export function StaffFreeze() {
                     <Badge color={badge[1]}>{badge[0]}</Badge>
                   </div>
                   <div className="mt16">
-                    <div className="kv"><span>Gói</span><span>{f.planName} (HSD {fmtDate(f.planEndDate.slice(0, 10))})</span></div>
+                    <div className="kv"><span>Gói</span><span>{f.planName}{f.branchName ? ` · ${f.branchName}` : ''} (HSD {fmtDate(f.planEndDate.slice(0, 10))})</span></div>
                     <div className="kv"><span>Khoảng tạm ngưng</span><span>{fmtDate(f.fromDate.slice(0, 10))} → {fmtDate(f.toDate.slice(0, 10))} ({f.days} ngày)</span></div>
                     <div className="kv"><span>Đã dùng</span><span>{f.freezeCountUsed}/{f.maxFreezeTimes} lần · {f.freezeDaysUsed}/{f.maxFreezeDays} ngày</span></div>
                     {stLower === 'pending' && (
@@ -982,7 +1027,13 @@ export function StaffFreeze() {
                     )}
                     <div className="kv"><span>Lý do</span><span>{f.reason}</span></div>
                     {stLower !== 'pending' && (
-                      <div className="kv"><span>Xử lý bởi</span><span>{f.handledByName || 'Nhân viên lễ tân'}</span></div>
+                      <>
+                        <div className="kv">
+                          <span>Xử lý bởi</span>
+                          <span>{f.handledByName || 'Nhân viên lễ tân'}{f.handledAt ? ` · ${fmtDateTime(f.handledAt)}` : ''}</span>
+                        </div>
+                        {f.note && <div className="kv"><span>Ghi chú xử lý</span><span>{f.note}</span></div>}
+                      </>
                     )}
                   </div>
                   {stLower === 'pending' && (
@@ -1020,7 +1071,7 @@ export function StaffFreeze() {
   const list = db.freezeRequests.filter((f) => (tab === 'pending' ? f.status === 'pending' : f.status !== 'pending'));
   return (
     <>
-      <PageHead title="Yêu cầu tạm ngưng (freeze)" desc="Kiểm tra điều kiện gói và xử lý yêu cầu của hội viên." />
+      <PageHead title="Yêu cầu tạm ngưng (freeze)" />
       <Tabs value={tab} onChange={setTab} tabs={[{ id: 'pending', label: 'Chờ duyệt', count: db.freezeRequests.filter((f) => f.status === 'pending').length }, { id: 'done', label: 'Đã xử lý' }]} />
       {list.length === 0 ? <div className="card"><Empty text="Không có yêu cầu" icon={<Snowflake size={40} />} /></div> : (
         <div className="grid g2">
@@ -1068,8 +1119,44 @@ const getReportInfo = (status: string): [string, BadgeColor] =>
 
 const ALL_EQ_STATUSES: EquipmentStatus[] = ['active', 'broken', 'repairing', 'retired'];
 
+const getEquipmentTransitionRule = (
+  eq: Equipment,
+  target: EquipmentStatus,
+  activeIssueCount: number,
+): { allowed: boolean; reason?: string } => {
+  if (target === eq.status) return { allowed: false, reason: 'Trạng thái hiện tại' };
+  if (eq.status === 'retired') return { allowed: false, reason: 'Thiết bị đã thanh lý, không thể thay đổi trạng thái' };
+  if (eq.status === 'active' && target === 'retired') {
+    return {
+      allowed: false,
+      reason: 'Không thanh lý trực tiếp thiết bị đang hoạt động tốt; hãy chuyển sang Đang sửa hoặc Hỏng trước',
+    };
+  }
+  if (eq.status === 'broken' && target === 'active') {
+    return {
+      allowed: false,
+      reason: activeIssueCount > 0
+        ? 'Cần xử lý phiếu sự cố hoặc chuyển sang Đang sửa trước'
+        : 'Cần chuyển sang Đang sửa trước khi Hoạt động tốt',
+    };
+  }
+  if (eq.status === 'repairing' && target === 'broken') {
+    return {
+      allowed: false,
+      reason: 'Thiết bị đang sửa không thể chuyển ngược sang Hỏng; hãy hoàn tất về Hoạt động tốt hoặc chuyển Thanh lý',
+    };
+  }
+  if (target === 'active' && activeIssueCount > 0) {
+    return {
+      allowed: false,
+      reason: `Đang còn ${activeIssueCount} phiếu sự cố chưa xử lý xong`,
+    };
+  }
+  return { allowed: true };
+};
+
 export function EquipmentManage() {
-  const { db, user } = useApp();
+  const { db, user, toast } = useApp();
   const isAdmin = user!.role === 'admin';
   const [tab, setTab] = useState<'reports' | 'list' | 'summary'>(isAdmin ? 'summary' : 'reports');
   const [br, setBr] = useState(isAdmin ? 'all' : user!.branchId ?? 'all');
@@ -1079,15 +1166,23 @@ export function EquipmentManage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [upd, setUpd] = useState<EquipmentReport | null>(null);
+  const [viewRep, setViewRep] = useState<EquipmentReport | null>(null);
   const [add, setAdd] = useState(false);
+  const [editEq, setEditEq] = useState<Equipment | null>(null);
+  const [delEq, setDelEq] = useState<Equipment | null>(null);
+  const [deletingEq, setDeletingEq] = useState(false);
   const [rec, setRec] = useState(false);
+  const [eqSearch, setEqSearch] = useState('');
+  const [eqStatusFilter, setEqStatusFilter] = useState<'all' | EquipmentStatus>('all');
   const [pendingStatus, setPendingStatus] = useState<{
     id: string;
     name: string;
     code?: string;
     from: EquipmentStatus;
     to: EquipmentStatus;
+    openIssues: number;
   } | null>(null);
+  const [statusErr, setStatusErr] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -1117,20 +1212,47 @@ export function EquipmentManage() {
   const inBr = (b?: string) => validBr === 'all' || !b || b === validBr;
   const reports = allReports.filter((r) => inBr(r.branchId ?? allEqs.find((e) => e.id === r.equipmentId)?.branchId));
   const eqs = allEqs.filter((e) => inBr(e.branchId));
+  const filteredEqs = eqs.filter((e) => {
+    if (eqStatusFilter !== 'all' && e.status !== eqStatusFilter) return false;
+    if (eqSearch.trim()) {
+      const term = eqSearch.trim().toLowerCase();
+      return e.name.toLowerCase().includes(term) || e.code.toLowerCase().includes(term) || e.category.toLowerCase().includes(term);
+    }
+    return true;
+  });
 
   const branchName = (id?: string) =>
     branches.find((b) => b.id === id)?.name ?? L.branchById(db, id ?? '')?.name ?? '—';
+
+  const confirmDeleteEquipment = async () => {
+    if (!delEq) return;
+    setDeletingEq(true);
+    try {
+      const res = await equipmentsApi.remove(delEq.id);
+      toast(res.message || 'Đã xóa thiết bị', 'success');
+      setDelEq(null);
+      await loadData();
+      emitAppDataChanged();
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Xóa thiết bị thất bại', 'error');
+    } finally {
+      setDeletingEq(false);
+    }
+  };
 
   const confirmChangeStatus = async () => {
     if (!pendingStatus) return;
     setUpdatingStatus(true);
     setErr('');
+    setStatusErr('');
     try {
-      await equipmentsApi.updateStatus(pendingStatus.id, pendingStatus.to);
+      const updated = await equipmentsApi.updateStatus(pendingStatus.id, pendingStatus.to);
+      setAllEqs((prev) => prev.map((item) => (item.id === updated.id ? { ...item, status: updated.status } : item)));
       setPendingStatus(null);
       await loadData();
+      emitAppDataChanged();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Cập nhật trạng thái thất bại');
+      setStatusErr(e instanceof Error ? e.message : 'Cập nhật trạng thái thất bại');
     } finally {
       setUpdatingStatus(false);
     }
@@ -1140,7 +1262,6 @@ export function EquipmentManage() {
     <>
       <PageHead
         title="Thiết bị & sự cố"
-        desc={isAdmin ? 'Báo cáo tình trạng thiết bị toàn hệ thống.' : 'Tiếp nhận phản ánh, ghi nhận thiết bị hỏng và cập nhật sau sửa chữa.'}
         actions={<>
           {isAdmin && (
             <select className="input" style={{ width: 200 }} value={br} onChange={(e) => setBr(e.target.value)}>
@@ -1148,7 +1269,7 @@ export function EquipmentManage() {
               {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           )}
-          {!isAdmin && <button className="btn" onClick={() => setRec(true)} id="record-broken"><Wrench size={16} /> Ghi nhận thiết bị hỏng</button>}
+          <button className="btn" onClick={() => setRec(true)} id="record-broken"><Wrench size={16} /> Ghi nhận sự cố</button>
           {isAdmin && <button className="btn primary" onClick={() => setAdd(true)} id="add-equipment"><Plus size={16} /> Thêm thiết bị</button>}
         </>}
       />
@@ -1225,7 +1346,7 @@ export function EquipmentManage() {
                       <tr key={r.id}>
                         <td><b>{e?.name ?? 'Thiết bị'}</b><div className="small dim">{e?.code}</div></td>
                         <td className="small">{branchName(r.branchId ?? e?.branchId)}</td>
-                        <td className="small">{L.userById(db, r.reporterId)?.fullName ?? r.reporterId ?? '—'}</td>
+                        <td className="small">{r.reporterName || 'Nhân viên'}</td>
                         <td className="small muted" style={{ maxWidth: 260 }}>
                           {r.description}
                           {lastNote && lastNote !== r.description && <div className="dim">{lastNote}</div>}
@@ -1233,9 +1354,12 @@ export function EquipmentManage() {
                         <td className="small">{fmtDateTime(r.createdAt)}</td>
                         <td><Badge color={repColor}>{repText}</Badge></td>
                         <td>
-                          {!isAdmin && r.status !== 'resolved' && r.status !== 'rejected' && (
-                            <button className="btn sm" onClick={() => setUpd(r)} id={`update-${r.id}`}>Cập nhật</button>
-                          )}
+                          <div className="row" style={{ gap: 6 }}>
+                            <button className="btn ghost sm" onClick={() => setViewRep(r)} title="Xem nhật ký xử lý">Chi tiết</button>
+                            {r.status !== 'resolved' && r.status !== 'rejected' && (
+                              <button className="btn sm" onClick={() => setUpd(r)} id={`update-${r.id}`}>Cập nhật</button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1246,55 +1370,100 @@ export function EquipmentManage() {
           ))}
 
           {tab === 'list' && (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Mã</th><th>Thiết bị</th><th>Loại</th><th>Chi nhánh</th><th>Ngày nhập</th><th>Tình trạng</th>{isAdmin && <th>Đổi trạng thái</th>}</tr></thead>
-                <tbody>
-                  {eqs.map((e) => {
-                    const [eqText, eqColor] = getEqInfo(e.status);
-                    return (
-                      <tr key={e.id}>
-                        <td className="small" style={{ fontFamily: 'monospace' }}>{e.code}</td>
-                        <td><b>{e.name}</b></td>
-                        <td className="small">{e.category}</td>
-                        <td className="small">{branchName(e.branchId)}</td>
-                        <td className="small">{fmtDate(e.addedAt)}</td>
-                        <td><Badge color={eqColor}>{eqText}</Badge></td>
-                        {isAdmin && (
+            <>
+              <div className="row wrap mb12" style={{ gap: 8 }}>
+                <div className="input-icon grow" style={{ maxWidth: 320 }}>
+                  <Search size={16} />
+                  <input className="input" placeholder="Tìm theo mã, tên, loại thiết bị..." value={eqSearch} onChange={(e) => setEqSearch(e.target.value)} />
+                </div>
+                <select className="input" style={{ width: 180 }} value={eqStatusFilter} onChange={(e) => setEqStatusFilter(e.target.value as 'all' | EquipmentStatus)}>
+                  <option value="all">Mọi tình trạng</option>
+                  {ALL_EQ_STATUSES.map((s) => (
+                    <option key={s} value={s}>{getEqInfo(s)[0]}</option>
+                  ))}
+                </select>
+              </div>
+              {isAdmin && (
+                <div className="small dim mb12">
+                  Quy tắc chuyển trạng thái: Hoạt động tốt → Đang sửa / Hỏng · Hỏng → Đang sửa / Thanh lý · Đang sửa → Hoạt động tốt (khi hết sự cố mở) / Thanh lý · Thanh lý → Đã khóa.
+                </div>
+              )}
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Mã</th><th>Thiết bị</th><th>Loại</th><th>Chi nhánh</th><th>Ngày nhập</th><th>Tình trạng</th>{isAdmin && <th>Đổi trạng thái</th>}{isAdmin && <th>Thao tác</th>}</tr></thead>
+                  <tbody>
+                    {filteredEqs.map((e) => {
+                      const [eqText, eqColor] = getEqInfo(e.status);
+                      const openIssuesOnEq = allReports.filter(
+                        (r) => r.equipmentId === e.id && (r.status === 'pending' || r.status === 'in_progress')
+                      ).length;
+                      return (
+                        <tr key={e.id}>
+                          <td className="small" style={{ fontFamily: 'monospace' }}>{e.code}</td>
+                          <td><b>{e.name}</b></td>
+                          <td className="small">{e.category}</td>
+                          <td className="small">{branchName(e.branchId)}</td>
+                          <td className="small">{fmtDate(e.addedAt)}</td>
                           <td>
-                            {e.status === 'retired' ? (
-                              <span className="small dim">Đã khóa</span>
-                            ) : (
-                              <select
-                                className="input"
-                                style={{ width: 150, padding: '6px 10px' }}
-                                value={e.status}
-                                onChange={(ev) => {
-                                  const next = ev.target.value as EquipmentStatus;
-                                  if (next !== e.status) {
+                            <Badge color={eqColor}>{eqText}</Badge>
+                            {openIssuesOnEq > 0 && <div className="small dim mt4">{openIssuesOnEq} sự cố đang mở</div>}
+                          </td>
+                          {isAdmin && (
+                            <td>
+                              {e.status === 'retired' ? (
+                                <span className="small dim">Đã khóa</span>
+                              ) : (
+                                <select
+                                  className="input"
+                                  style={{ width: 195, padding: '6px 10px' }}
+                                  value={e.status}
+                                  onChange={(ev) => {
+                                    const next = ev.target.value as EquipmentStatus;
+                                    const rule = getEquipmentTransitionRule(e, next, openIssuesOnEq);
+                                    if (!rule.allowed) {
+                                      if (next !== e.status && rule.reason) setErr(rule.reason);
+                                      return;
+                                    }
+                                    setErr('');
+                                    setStatusErr('');
                                     setPendingStatus({
                                       id: e.id,
                                       name: e.name,
                                       code: e.code,
                                       from: e.status,
                                       to: next,
+                                      openIssues: openIssuesOnEq,
                                     });
-                                  }
-                                }}
-                              >
-                                {ALL_EQ_STATUSES.map((s) => (
-                                  <option key={s} value={s}>{getEqInfo(s)[0]}</option>
-                                ))}
-                              </select>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                                  }}
+                                >
+                                  {ALL_EQ_STATUSES.map((s) => {
+                                    const rule = getEquipmentTransitionRule(e, s, openIssuesOnEq);
+                                    const disabled = s !== e.status && !rule.allowed;
+                                    return (
+                                      <option key={s} value={s} disabled={disabled} title={rule.reason}>
+                                        {getEqInfo(s)[0]}{disabled ? ' (Bị khóa)' : ''}
+                                      </option>
+                                    );
+                                  })}
+                                </select>
+                              )}
+                            </td>
+                          )}
+                          {isAdmin && (
+                            <td>
+                              <div className="row" style={{ gap: 6 }}>
+                                <button className="btn ghost sm" title="Sửa thiết bị" onClick={() => setEditEq(e)}><Pencil size={14} /></button>
+                                <button className="btn danger sm" title="Xóa / Thanh lý" onClick={() => setDelEq(e)}><Trash2 size={14} /></button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </>
       )}
@@ -1302,10 +1471,10 @@ export function EquipmentManage() {
       {pendingStatus && (
         <Modal
           title="Xác nhận đổi trạng thái thiết bị"
-          onClose={() => !updatingStatus && setPendingStatus(null)}
+          onClose={() => { if (!updatingStatus) { setPendingStatus(null); setStatusErr(''); } }}
           footer={
             <>
-              <button className="btn" disabled={updatingStatus} onClick={() => setPendingStatus(null)}>Hủy</button>
+              <button className="btn" disabled={updatingStatus} onClick={() => { setPendingStatus(null); setStatusErr(''); }}>Hủy</button>
               <button
                 className={`btn ${pendingStatus.to === 'retired' ? 'danger' : 'primary'}`}
                 disabled={updatingStatus}
@@ -1317,6 +1486,7 @@ export function EquipmentManage() {
             </>
           }
         >
+          {statusErr && <div className="small mb12" style={{ color: 'var(--red)' }}>{statusErr}</div>}
           <p className="mb12">
             Bạn có chắc chắn muốn đổi trạng thái thiết bị <b>{pendingStatus.name}</b>
             {pendingStatus.code ? ` (${pendingStatus.code})` : ''}?
@@ -1328,26 +1498,77 @@ export function EquipmentManage() {
           </div>
           {pendingStatus.to === 'retired' && (
             <p className="small mt12" style={{ color: 'var(--red)' }}>
-              ⚠️ Lưu ý: Sau khi chuyển sang <b>Thanh lý</b>, thiết bị sẽ bị khóa và không thể đổi lại trạng thái khác.
+              ⚠️ Lưu ý: Sau khi chuyển sang <b>Thanh lý</b>, thiết bị sẽ bị khóa vĩnh viễn và không thể đổi lại trạng thái khác
+              {pendingStatus.openIssues > 0 ? ` (${pendingStatus.openIssues} phiếu sự cố đang mở sẽ tự động đóng).` : '.'}
             </p>
           )}
         </Modal>
       )}
 
       {upd && <UpdateReportModal report={upd} onClose={() => setUpd(null)} onSaved={loadData} />}
+      {viewRep && (
+        <Modal title="Nhật ký xử lý sự cố thiết bị" onClose={() => setViewRep(null)}>
+          <div className="col" style={{ gap: 10 }}>
+            <div className="card" style={{ background: 'var(--surface-2)', padding: 12 }}>
+              <div className="kv"><span>Thiết bị</span><b>{allEqs.find((x) => x.id === viewRep.equipmentId)?.name ?? 'Thiết bị'}</b></div>
+              <div className="kv"><span>Người báo</span><span>{viewRep.reporterName || 'Nhân viên'}</span></div>
+              <div className="kv"><span>Thời gian báo</span><span>{fmtDateTime(viewRep.createdAt)}</span></div>
+              <div className="kv"><span>Mô tả sự cố</span><span>{viewRep.description}</span></div>
+            </div>
+            <h3>Lịch sử xử lý ({viewRep.updates.length})</h3>
+            {viewRep.updates.length === 0 ? (
+              <div className="small muted">Chưa có cập nhật xử lý nào.</div>
+            ) : (
+              viewRep.updates.map((u, idx) => (
+                <div className="list-item" key={idx}>
+                  <div className="grow">
+                    <b>{u.byName || 'Nhân viên'}</b> · <span className="small dim">{fmtDateTime(u.at)}</span>
+                    <div className="small muted mt4">{u.note || '—'}</div>
+                  </div>
+                  <Badge color={getReportInfo(u.status)[1]}>{getReportInfo(u.status)[0]}</Badge>
+                </div>
+              ))
+            )}
+          </div>
+        </Modal>
+      )}
       {add && <AddEquipmentModal branches={branches} existingCount={(bid) => allEqs.filter((e) => e.branchId === bid).length} onClose={() => setAdd(false)} onSaved={loadData} />}
+      {editEq && <EditEquipmentModal equipment={editEq} branches={branches} onClose={() => setEditEq(null)} onSaved={loadData} />}
+      {delEq && (
+        <Modal
+          title="Xác nhận xóa / thanh lý thiết bị"
+          onClose={() => !deletingEq && setDelEq(null)}
+          footer={
+            <>
+              <button className="btn" disabled={deletingEq} onClick={() => setDelEq(null)}>Hủy</button>
+              <button className="btn danger" disabled={deletingEq} onClick={confirmDeleteEquipment}>
+                {deletingEq ? 'Đang xử lý...' : 'Xác nhận'}
+              </button>
+            </>
+          }
+        >
+          <p>Bạn có chắc chắn muốn xóa hoặc thanh lý thiết bị <b>{delEq.name}</b> ({delEq.code})?</p>
+          <p className="small muted mt8">Nếu thiết bị đã có lịch sử bảo trì/sự cố, hệ thống sẽ chuyển sang trạng thái Thanh lý thay vì xóa cứng.</p>
+        </Modal>
+      )}
       {rec && <RecordBrokenModal equipments={eqs.filter((e) => e.status === 'active')} onClose={() => setRec(false)} onSaved={loadData} />}
     </>
   );
 }
 
 function UpdateReportModal({ report, onClose, onSaved }: { report: EquipmentReport; onClose: () => void; onSaved: () => Promise<void> }) {
+  const allowedStatuses: ReportStatus[] = report.status === 'pending' ? ['in_progress', 'resolved', 'rejected'] : ['resolved', 'rejected'];
   const [status, setStatus] = useState<ReportStatus>(report.status === 'pending' ? 'in_progress' : 'resolved');
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
+  const noteRequired = status === 'resolved' || status === 'rejected';
 
   const save = async () => {
+    if (noteRequired && !note.trim()) {
+      setErr('Vui lòng nhập ghi chú kết quả xử lý');
+      return;
+    }
     setSaving(true);
     setErr('');
     try {
@@ -1368,21 +1589,21 @@ function UpdateReportModal({ report, onClose, onSaved }: { report: EquipmentRepo
       onClose={onClose}
       footer={<>
         <button className="btn" onClick={onClose}>Hủy</button>
-        <button className="btn primary" disabled={saving} onClick={save} id="report-save">{saving ? 'Đang lưu...' : 'Lưu'}</button>
+        <button className="btn primary" disabled={saving || (noteRequired && !note.trim())} onClick={save} id="report-save">{saving ? 'Đang lưu...' : 'Lưu'}</button>
       </>}
     >
       {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
       <div className="field">
         <label>Trạng thái</label>
         <div className="chips">
-          {(['in_progress', 'resolved', 'rejected'] as ReportStatus[]).map((s) => (
+          {allowedStatuses.map((s) => (
             <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>{getReportInfo(s)[0]}</button>
           ))}
         </div>
       </div>
       <div className="field mt16">
-        <label>Ghi chú quá trình xử lý</label>
-        <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="VD: Đã thay dây curoa..." />
+        <label>Ghi chú quá trình xử lý {noteRequired ? '*' : ''}</label>
+        <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder={noteRequired ? 'Bắt buộc nhập kết quả xử lý...' : 'VD: Đã tiếp nhận kiểm tra...'} />
       </div>
     </Modal>
   );
@@ -1496,6 +1717,61 @@ function AddEquipmentModal({
   );
 }
 
+function EditEquipmentModal({
+  equipment,
+  branches,
+  onClose,
+  onSaved,
+}: {
+  equipment: Equipment;
+  branches: { id: string; name: string }[];
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [f, setF] = useState({ name: equipment.name, category: equipment.category, branchId: equipment.branchId });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    if (!f.name.trim()) return setErr('Nhập tên thiết bị');
+    setSaving(true);
+    setErr('');
+    try {
+      await equipmentsApi.update(equipment.id, {
+        name: f.name.trim(),
+        category: f.category,
+        branchId: f.branchId,
+      });
+      await onSaved();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Cập nhật thất bại');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Chỉnh sửa thiết bị (${equipment.code})`}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Hủy</button>
+          <button className="btn primary" disabled={saving} onClick={save}>{saving ? 'Đang lưu...' : 'Lưu'}</button>
+        </>
+      }
+    >
+      {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
+      <div className="form-grid">
+        <div className="field full"><label>Tên thiết bị</label><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
+        <div className="field"><label>Loại</label><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{['Cardio', 'Sức mạnh', 'Tạ tự do', 'Phụ kiện'].map((c) => <option key={c}>{c}</option>)}</select></div>
+        <div className="field"><label>Chi nhánh</label><select className="input" value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
+      </div>
+    </Modal>
+  );
+}
+
 /* ================= Tra cứu hội viên ================= */
 export function StaffMembers() {
   const { db, toast } = useApp();
@@ -1503,6 +1779,10 @@ export function StaffMembers() {
   const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
   const [apiMembers, setApiMembers] = useState<ApiMemberDto[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
+  const [detailData, setDetailData] = useState<ApiMemberDetailDto | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
+  const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [editTarget, setEditTarget] = useState<ApiMemberDto | null>(null);
 
   const loadMembers = useCallback(async (searchTerm: string) => {
     if (!getAuthToken()) {
@@ -1526,6 +1806,18 @@ export function StaffMembers() {
     loadMembers(q);
   }, [loadMembers, q]);
 
+  const openDetail = async (id: string) => {
+    setLoadingDetail(true);
+    try {
+      const detail = await userService.getMemberDetail(id);
+      setDetailData(detail);
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    } finally {
+      setLoadingDetail(false);
+    }
+  };
+
   const term = q.trim().toLowerCase();
   const list = db.users.filter(
     (u) =>
@@ -1541,8 +1833,16 @@ export function StaffMembers() {
     <>
       <PageHead
         title="Tra cứu hội viên"
-        desc="Kiểm tra nhanh hiệu lực gói và trạng thái."
-        actions={<Link to="/staff/member-cards" className="btn primary">Quản lý Cấp / Khóa Thẻ & QR</Link>}
+        actions={
+          <div className="row" style={{ gap: 8 }}>
+            {apiMode && (
+              <button className="btn" onClick={() => setCreateOpen(true)} id="staff-create-member">
+                <Plus size={16} /> Thêm hội viên
+              </button>
+            )}
+            <Link to="/staff/member-cards" className="btn primary">Quản lý Cấp / Khóa Thẻ & QR</Link>
+          </div>
+        }
       />
       <div className="input-icon mb16" style={{ maxWidth: 420 }}>
         <Search size={17} />
@@ -1550,11 +1850,13 @@ export function StaffMembers() {
       </div>
       <div className="table-wrap">
         <table>
-          <thead><tr><th>Hội viên</th><th>Mã thẻ & Trạng thái</th><th>SĐT / Email</th><th>Gói hiện tại</th><th>Hiệu lực</th><th>Buổi PT</th><th>Trạng thái gói</th></tr></thead>
+          <thead><tr><th>Hội viên</th><th>Mã thẻ & Trạng thái</th><th>SĐT / Email</th><th>Gói hiện tại</th><th>Hiệu lực</th><th>Buổi PT</th><th>Trạng thái gói</th>{apiMode && <th>Thao tác</th>}</tr></thead>
           <tbody>
             {apiMode ? (
               apiMembers.map((u) => {
                 const isLocked = u.userStatus === 'LOCKED';
+                const cardSt = (u.cardStatus || (isLocked ? 'LOCKED' : 'ACTIVE')).toUpperCase();
+                const cardColor = cardSt === 'ACTIVE' ? 'green' : cardSt === 'LOCKED' ? 'amber' : 'red';
                 const msSt = u.membershipStatus?.toLowerCase();
                 const msColor = msSt === 'active' ? 'green' : msSt === 'frozen' ? 'purple' : msSt === 'pending' ? 'amber' : 'gray';
                 return (
@@ -1568,7 +1870,7 @@ export function StaffMembers() {
                     <td>
                       <div className="row" style={{ gap: 6 }}>
                         <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.cardCode || '—'}</span>
-                        {u.cardCode && <Badge color={isLocked ? 'red' : 'green'}>{isLocked ? 'LOCKED' : 'ACTIVE'}</Badge>}
+                        {u.cardCode && <Badge color={cardColor}>{cardSt}</Badge>}
                       </div>
                     </td>
                     <td className="small"><div>{u.phone || '—'}</div><div className="dim">{u.email}</div></td>
@@ -1576,6 +1878,12 @@ export function StaffMembers() {
                     <td className="small">{u.startDate && u.endDate ? `${fmtDate(u.startDate.slice(0, 10))} → ${fmtDate(u.endDate.slice(0, 10))}` : '—'}</td>
                     <td>{u.remainingSessions}</td>
                     <td>{u.membershipStatus ? <Badge color={msColor}>{u.membershipStatus}</Badge> : <Badge>Chưa mua</Badge>}</td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button className="btn ghost sm" onClick={() => openDetail(u.id)} disabled={loadingDetail} title="Chi tiết hội viên"><Eye size={14} /></button>
+                        <button className="btn ghost sm" onClick={() => setEditTarget(u)} title="Cập nhật thông tin"><Pencil size={14} /></button>
+                      </div>
+                    </td>
                   </tr>
                 );
               })
@@ -1603,7 +1911,154 @@ export function StaffMembers() {
         </table>
         {apiMode && !loading && apiMembers.length === 0 && <Empty text="Không tìm thấy hội viên" />}
       </div>
+
+      {detailData && (
+        <Modal wide title={`Hồ sơ hội viên · ${detailData.fullName}`} onClose={() => setDetailData(null)}>
+          <div className="col" style={{ gap: 14 }}>
+            <div className="card" style={{ background: 'var(--surface-2)', padding: 14 }}>
+              <div className="kv"><span>Email</span><b>{detailData.email}</b></div>
+              <div className="kv"><span>SĐT</span><span>{detailData.phone || '—'}</span></div>
+              <div className="kv"><span>Địa chỉ</span><span>{detailData.address || '—'}</span></div>
+              <div className="kv"><span>Mã thẻ</span><span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{detailData.cardCode || 'Chưa cấp'} {detailData.cardStatus ? `(${detailData.cardStatus})` : ''}</span></div>
+            </div>
+            <div>
+              <h3 className="mb8">Gói tập đã đăng ký ({detailData.memberships.length})</h3>
+              {detailData.memberships.length === 0 ? <div className="small muted">Chưa có gói nào.</div> : (
+                <div className="col" style={{ gap: 6 }}>
+                  {detailData.memberships.map((m) => (
+                    <div key={m.id} className="list-item">
+                      <div className="grow">
+                        <b>{m.planName}</b> <span className="small dim">· {m.branchName || 'Toàn hệ thống'}</span>
+                        <div className="small muted">{fmtDate(m.startDate.slice(0, 10))} → {fmtDate(m.endDate.slice(0, 10))} · Còn {m.remainingSessions} buổi PT</div>
+                      </div>
+                      <Badge color={m.status.toLowerCase() === 'active' ? 'green' : m.status.toLowerCase() === 'frozen' ? 'purple' : 'gray'}>{m.status}</Badge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <h3 className="mb8">Lịch sử check-in gần đây ({detailData.recentCheckins.length})</h3>
+              {detailData.recentCheckins.length === 0 ? <div className="small muted">Chưa có lượt check-in nào.</div> : (
+                <div className="col" style={{ gap: 6 }}>
+                  {detailData.recentCheckins.slice(0, 8).map((c) => (
+                    <div key={c.id} className="list-item small">
+                      <div className="grow">
+                        <b>{c.branchName}</b> · {c.method}
+                        <div className="dim">{fmtDateTime(c.checkInAt)} → {c.checkOutAt ? fmtTime(c.checkOutAt) : 'Đang tập'}</div>
+                      </div>
+                      {c.note && <span className="dim">{c.note}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {createOpen && (
+        <StaffMemberFormModal
+          title="Thêm hội viên mới tại quầy"
+          isCreate
+          onClose={() => setCreateOpen(false)}
+          onSubmit={async (form) => {
+            await userService.createMemberByStaff({
+              email: form.email,
+              fullName: form.fullName,
+              phone: form.phone || undefined,
+              password: form.password || undefined,
+              address: form.address || undefined,
+            });
+            toast('Đã tạo tài khoản hội viên và cấp thẻ mặc định', 'success');
+            setCreateOpen(false);
+            await loadMembers(q);
+          }}
+        />
+      )}
+
+      {editTarget && (
+        <StaffMemberFormModal
+          title={`Cập nhật hội viên · ${editTarget.fullName}`}
+          initial={{ email: editTarget.email, fullName: editTarget.fullName, phone: editTarget.phone || '', address: editTarget.address || '', password: '' }}
+          onClose={() => setEditTarget(null)}
+          onSubmit={async (form) => {
+            await userService.updateMemberByStaff(editTarget.id, {
+              fullName: form.fullName,
+              phone: form.phone || undefined,
+              address: form.address || undefined,
+            });
+            toast('Đã cập nhật thông tin hội viên', 'success');
+            setEditTarget(null);
+            await loadMembers(q);
+          }}
+        />
+      )}
     </>
+  );
+}
+
+function StaffMemberFormModal({
+  title,
+  isCreate = false,
+  initial,
+  onClose,
+  onSubmit,
+}: {
+  title: string;
+  isCreate?: boolean;
+  initial?: { email: string; fullName: string; phone: string; address: string; password: string };
+  onClose: () => void;
+  onSubmit: (form: { email: string; fullName: string; phone: string; address: string; password: string }) => Promise<void>;
+}) {
+  const [f, setF] = useState(initial ?? { email: '', fullName: '', phone: '', address: '', password: '' });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const handleSave = async () => {
+    if (!f.fullName.trim()) return setErr('Vui lòng nhập họ tên');
+    if (isCreate && !f.email.trim()) return setErr('Vui lòng nhập email');
+    setSaving(true);
+    setErr('');
+    try {
+      await onSubmit({
+        email: f.email.trim(),
+        fullName: f.fullName.trim(),
+        phone: f.phone.trim(),
+        address: f.address.trim(),
+        password: f.password.trim(),
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Thao tác thất bại');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose}>Hủy</button>
+          <button className="btn primary" disabled={saving} onClick={handleSave}>{saving ? 'Đang lưu...' : 'Lưu'}</button>
+        </>
+      }
+    >
+      {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
+      <div className="form-grid">
+        {isCreate && (
+          <div className="field full"><label>Email *</label><input type="email" className="input" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></div>
+        )}
+        <div className="field full"><label>Họ tên *</label><input className="input" value={f.fullName} onChange={(e) => setF({ ...f, fullName: e.target.value })} /></div>
+        <div className="field"><label>Số điện thoại</label><input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></div>
+        {isCreate && (
+          <div className="field"><label>Mật khẩu (bỏ trống nếu tự sinh)</label><input type="password" className="input" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} /></div>
+        )}
+        <div className="field full"><label>Địa chỉ</label><input className="input" value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} /></div>
+      </div>
+    </Modal>
   );
 }
 export { Building2 };

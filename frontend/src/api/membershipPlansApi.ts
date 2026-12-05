@@ -88,6 +88,8 @@ export interface ApiFreezeRequestDto {
   memberPhone?: string | null;
   planId: string;
   planName: string;
+  branchId?: string | null;
+  branchName?: string | null;
   planEndDate: string;
   maxFreezeTimes: number;
   maxFreezeDays: number;
@@ -103,6 +105,7 @@ export interface ApiFreezeRequestDto {
   handledByName?: string | null;
   createdAt: string;
   handledAt?: string | null;
+  note?: string | null;
 }
 
 export interface PurchaseMembershipPayload {
@@ -196,9 +199,12 @@ export const membershipPlansApi = {
     }),
 
   getMyPayments: () => request<ApiPaymentDto[]>('/payments/me'),
-  getAllPayments: (branchId?: string) => {
-    const qs = branchId && branchId !== 'all' ? `?branchId=${encodeURIComponent(branchId)}` : '';
-    return request<ApiPaymentDto[]>(`/payments${qs}`);
+  getAllPayments: (branchId?: string, status?: string) => {
+    const params = new URLSearchParams();
+    if (branchId && branchId !== 'all') params.set('branchId', branchId);
+    if (status && status !== 'all') params.set('status', status);
+    const qs = params.toString();
+    return request<ApiPaymentDto[]>(`/payments${qs ? `?${qs}` : ''}`);
   },
   processGatewayPayment: (payload: ProcessGatewayPaymentPayload) =>
     request<ProcessGatewayPaymentResponse>('/payments/process', {
@@ -214,9 +220,12 @@ export const membershipPlansApi = {
 
   // Yêu cầu tạm ngưng gói (FreezeRequestsController)
   getMyFreezeRequests: () => request<ApiFreezeRequestDto[]>('/freeze-requests/me'),
-  getAllFreezeRequests: (status?: string) => {
-    const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
-    return request<ApiFreezeRequestDto[]>(`/freeze-requests${qs}`);
+  getAllFreezeRequests: (status?: string, branchId?: string) => {
+    const params = new URLSearchParams();
+    if (status && status !== 'all') params.set('status', status);
+    if (branchId && branchId !== 'all') params.set('branchId', branchId);
+    const qs = params.toString();
+    return request<ApiFreezeRequestDto[]>(`/freeze-requests${qs ? `?${qs}` : ''}`);
   },
   createFreezeRequest: (payload: { membershipId: string; fromDate: string; days: number; reason: string }) =>
     request<ApiFreezeRequestDto>('/freeze-requests', {

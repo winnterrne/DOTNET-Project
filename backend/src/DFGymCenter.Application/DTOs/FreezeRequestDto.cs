@@ -26,6 +26,7 @@ public class FreezeRequestDto
     public string? HandledByName { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? HandledAt { get; set; }
+    public string? Note { get; set; }
 }
 
 public class CreateFreezeRequest

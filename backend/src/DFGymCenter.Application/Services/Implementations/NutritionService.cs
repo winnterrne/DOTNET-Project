@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DFGymCenter.Application.Common.Options;
@@ -15,7 +16,8 @@ public class NutritionService : INutritionService
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
         PropertyNameCaseInsensitive = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
     private static readonly string[] WeightCodes = ["WEIGHT", "CAN_NANG"];
@@ -254,7 +256,7 @@ public class NutritionService : INutritionService
             }
         }
 
-        return (BuildFallbackMeals(dailyCalories, dietStyle, notes), BuildFallbackAdvice(goal, dietStyle, waterLiters, notes), false);
+        return (BuildFallbackMeals(dailyCalories, proteinG, carbG, fatG, dietStyle, notes), BuildFallbackAdvice(goal, dietStyle, waterLiters, notes), false);
     }
 
     private async Task<(List<NutritionMealItemDto> Meals, string Advice)> CallGeminiAsync(
@@ -320,7 +322,17 @@ public class NutritionService : INutritionService
         if (string.IsNullOrWhiteSpace(text))
             return ([], string.Empty);
 
-        var parsed = JsonSerializer.Deserialize<GeminiMealOutput>(text.Trim(), JsonOpts);
+        var cleaned = text.Trim();
+        if (cleaned.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstNewline = cleaned.IndexOf('\n');
+            if (firstNewline >= 0) cleaned = cleaned[(firstNewline + 1)..];
+            var lastFence = cleaned.LastIndexOf("```", StringComparison.Ordinal);
+            if (lastFence >= 0) cleaned = cleaned[..lastFence];
+            cleaned = cleaned.Trim();
+        }
+
+        var parsed = JsonSerializer.Deserialize<GeminiMealOutput>(cleaned, JsonOpts);
         if (parsed?.Meals == null || parsed.Meals.Count == 0)
             return ([], string.Empty);
 
@@ -340,24 +352,48 @@ public class NutritionService : INutritionService
         return (meals, advice);
     }
 
-    private static List<NutritionMealItemDto> BuildFallbackMeals(int dailyCalories, string dietStyle, string? notes)
+    private static List<NutritionMealItemDto> BuildFallbackMeals(
+        int dailyCalories,
+        int proteinG,
+        int carbG,
+        int fatG,
+        string dietStyle,
+        string? notes)
     {
         var noteHint = string.IsNullOrWhiteSpace(notes) ? string.Empty : $" (tránh: {Truncate(notes, 40)})";
-        var b1 = (int)Math.Round(dailyCalories * 0.25);
-        var b2 = (int)Math.Round(dailyCalories * 0.10);
-        var b3 = (int)Math.Round(dailyCalories * 0.30);
-        var b4 = (int)Math.Round(dailyCalories * 0.12);
+        double[] weights = [0.25, 0.10, 0.30, 0.12, 0.23];
+
+        string FormatMealMacro(int idx)
+        {
+            if (idx < 4)
+            {
+                var p = Math.Max(5, (int)Math.Round(proteinG * weights[idx]));
+                var c = Math.Max(5, (int)Math.Round(carbG * weights[idx]));
+                var f = Math.Max(2, (int)Math.Round(fatG * weights[idx]));
+                return $"{p}g P / {c}g C / {f}g F";
+            }
+
+            var pUsed = Enumerable.Range(0, 4).Sum(i => Math.Max(5, (int)Math.Round(proteinG * weights[i])));
+            var cUsed = Enumerable.Range(0, 4).Sum(i => Math.Max(5, (int)Math.Round(carbG * weights[i])));
+            var fUsed = Enumerable.Range(0, 4).Sum(i => Math.Max(2, (int)Math.Round(fatG * weights[i])));
+            return $"{Math.Max(5, proteinG - pUsed)}g P / {Math.Max(5, carbG - cUsed)}g C / {Math.Max(2, fatG - fUsed)}g F";
+        }
+
+        var b1 = (int)Math.Round(dailyCalories * weights[0]);
+        var b2 = (int)Math.Round(dailyCalories * weights[1]);
+        var b3 = (int)Math.Round(dailyCalories * weights[2]);
+        var b4 = (int)Math.Round(dailyCalories * weights[3]);
         var b5 = Math.Max(200, dailyCalories - (b1 + b2 + b3 + b4));
 
         if (dietStyle == "VEGETARIAN")
         {
             return
             [
-                new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"60g yến mạch, 250ml sữa đậu nành, 1 quả chuối{noteHint}", Calories = b1, Macros = "22g P / 58g C / 10g F" },
-                new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "150g sữa chua Hy Lạp thực vật, 20g hạt hạnh nhân", Calories = b2, Macros = "12g P / 14g C / 11g F" },
-                new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "150g cơm gạo lứt, 180g đậu hũ áp chảo, 200g bông cải xanh", Calories = b3, Macros = "28g P / 55g C / 14g F" },
-                new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "150g khoai lang luộc, 1 muỗng đạm thực vật pha nước", Calories = b4, Macros = "24g P / 34g C / 2g F" },
-                new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "150g nấm đùi gà + đậu gà hầm, 200g salad dầu ô-liu", Calories = b5, Macros = "24g P / 38g C / 12g F" }
+                new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"60g yến mạch, 250ml sữa đậu nành, 1 quả chuối{noteHint}", Calories = b1, Macros = FormatMealMacro(0) },
+                new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "150g sữa chua Hy Lạp thực vật, 20g hạt hạnh nhân", Calories = b2, Macros = FormatMealMacro(1) },
+                new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "150g cơm gạo lứt, 180g đậu hũ áp chảo, 200g bông cải xanh", Calories = b3, Macros = FormatMealMacro(2) },
+                new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "150g khoai lang luộc, 1 muỗng đạm thực vật pha nước", Calories = b4, Macros = FormatMealMacro(3) },
+                new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "150g nấm đùi gà + đậu gà hầm, 200g salad dầu ô-liu", Calories = b5, Macros = FormatMealMacro(4) }
             ];
         }
 
@@ -365,21 +401,21 @@ public class NutritionService : INutritionService
         {
             return
             [
-                new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"3 quả trứng ốp la, 1/2 quả bơ, rau xà lách{noteHint}", Calories = b1, Macros = "24g P / 8g C / 28g F" },
-                new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "25g hạt óc chó/hạnh nhân, 1 hộp sữa chua không đường", Calories = b2, Macros = "10g P / 9g C / 16g F" },
-                new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "200g ức gà nướng thảo mộc, 200g măng tây xào dầu ô-liu", Calories = b3, Macros = "45g P / 12g C / 18g F" },
-                new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "1 muỗng Whey Protein, 1 quả táo xanh nhỏ", Calories = b4, Macros = "25g P / 18g C / 2g F" },
-                new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "180g cá hồi áp chảo, 200g súp lơ hấp & salad dưa leo", Calories = b5, Macros = "38g P / 10g C / 20g F" }
+                new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"3 quả trứng ốp la, 1/2 quả bơ, rau xà lách{noteHint}", Calories = b1, Macros = FormatMealMacro(0) },
+                new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "25g hạt óc chó/hạnh nhân, 1 hộp sữa chua không đường", Calories = b2, Macros = FormatMealMacro(1) },
+                new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "200g ức gà nướng thảo mộc, 200g măng tây xào dầu ô-liu", Calories = b3, Macros = FormatMealMacro(2) },
+                new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "1 muỗng Whey Protein, 1 quả táo xanh nhỏ", Calories = b4, Macros = FormatMealMacro(3) },
+                new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "180g cá hồi áp chảo, 200g súp lơ hấp & salad dưa leo", Calories = b5, Macros = FormatMealMacro(4) }
             ];
         }
 
         return
         [
-            new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"2 trứng ốp la + 2 lòng trắng, 2 lát bánh mì đen, 1 quả chuối{noteHint}", Calories = b1, Macros = "30g P / 48g C / 12g F" },
-            new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "1 hộp sữa chua Hy Lạp ít đường, 15g hạt hạnh nhân", Calories = b2, Macros = "16g P / 14g C / 8g F" },
-            new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "180g ức gà áp chảo, 150g cơm gạo lứt, 200g rau củ luộc", Calories = b3, Macros = "44g P / 52g C / 10g F" },
-            new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "150g khoai lang luộc, 1 muỗng Whey Protein pha nước", Calories = b4, Macros = "26g P / 34g C / 2g F" },
-            new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "170g cá basa/cá hồi hấp gừng, 100g gạo lứt, 200g salad trộn", Calories = b5, Macros = "36g P / 34g C / 14g F" }
+            new() { TimeSlot = "07:00", MealName = "Bữa sáng", Dishes = $"2 trứng ốp la + 2 lòng trắng, 2 lát bánh mì đen, 1 quả chuối{noteHint}", Calories = b1, Macros = FormatMealMacro(0) },
+            new() { TimeSlot = "10:00", MealName = "Bữa phụ sáng", Dishes = "1 hộp sữa chua Hy Lạp ít đường, 15g hạt hạnh nhân", Calories = b2, Macros = FormatMealMacro(1) },
+            new() { TimeSlot = "12:30", MealName = "Bữa trưa", Dishes = "180g ức gà áp chảo, 150g cơm gạo lứt, 200g rau củ luộc", Calories = b3, Macros = FormatMealMacro(2) },
+            new() { TimeSlot = "16:30", MealName = "Trước tập", Dishes = "150g khoai lang luộc, 1 muỗng Whey Protein pha nước", Calories = b4, Macros = FormatMealMacro(3) },
+            new() { TimeSlot = "19:30", MealName = "Bữa tối", Dishes = "170g cá basa/cá hồi hấp gừng, 100g gạo lứt, 200g salad trộn", Calories = b5, Macros = FormatMealMacro(4) }
         ];
     }
 
@@ -445,7 +481,23 @@ public class NutritionService : INutritionService
             meal.Dishes = Truncate(meal.Dishes, 100);
 
         json = JsonSerializer.Serialize(payload, JsonOpts);
-        return json.Length <= maxLen ? json : json[..maxLen];
+        if (json.Length <= maxLen) return json;
+
+        payload.Advice = Truncate(payload.Advice, 50);
+        foreach (var meal in payload.Meals)
+            meal.Dishes = Truncate(meal.Dishes, 55);
+
+        json = JsonSerializer.Serialize(payload, JsonOpts);
+        if (json.Length <= maxLen) return json;
+
+        payload.Advice = string.Empty;
+        foreach (var meal in payload.Meals)
+        {
+            meal.Dishes = Truncate(meal.Dishes, 30);
+            meal.Macros = string.Empty;
+        }
+
+        return JsonSerializer.Serialize(payload, JsonOpts);
     }
 
     private static string NormalizeGoal(string? goal) => (goal ?? string.Empty).Trim().ToUpperInvariant() switch

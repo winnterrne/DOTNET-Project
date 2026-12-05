@@ -93,11 +93,13 @@ export const checkinsApi = {
     return request<ApiCheckinDto[]>(`/checkins/active${qs}`);
   },
 
-  getHistory: (params?: { branchId?: string; method?: string; date?: string; search?: string }) => {
+  getHistory: (params?: { branchId?: string; method?: string; date?: string; fromDate?: string; toDate?: string; search?: string }) => {
     const qs = new URLSearchParams();
     if (params?.branchId && params.branchId !== 'all') qs.set('branchId', params.branchId);
     if (params?.method && params.method !== 'all') qs.set('method', params.method);
     if (params?.date) qs.set('date', params.date);
+    if (params?.fromDate) qs.set('fromDate', params.fromDate);
+    if (params?.toDate) qs.set('toDate', params.toDate);
     if (params?.search) qs.set('search', params.search);
     const s = qs.toString();
     return request<ApiCheckinDto[]>(`/checkins${s ? `?${s}` : ''}`);

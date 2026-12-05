@@ -9,6 +9,7 @@ public class Trainer : BaseEntity
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
 
     // Navigation properties
     public User User { get; set; } = null!;

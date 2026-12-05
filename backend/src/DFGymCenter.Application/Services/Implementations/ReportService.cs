@@ -22,6 +22,7 @@ public class ReportService : IReportService
     private readonly IReviewRepository _reviewRepository;
     private readonly ITrainerRepository _trainerRepository;
     private readonly IBookingRepository _bookingRepository;
+    private readonly IEquipmentRepository _equipmentRepository;
 
     public ReportService(
         IBranchRepository branchRepository,
@@ -33,7 +34,8 @@ public class ReportService : IReportService
         IClassSessionRepository classSessionRepository,
         IReviewRepository reviewRepository,
         ITrainerRepository trainerRepository,
-        IBookingRepository bookingRepository)
+        IBookingRepository bookingRepository,
+        IEquipmentRepository equipmentRepository)
     {
         _branchRepository = branchRepository;
         _paymentRepository = paymentRepository;
@@ -45,6 +47,7 @@ public class ReportService : IReportService
         _reviewRepository = reviewRepository;
         _trainerRepository = trainerRepository;
         _bookingRepository = bookingRepository;
+        _equipmentRepository = equipmentRepository;
     }
 
     public async Task<ReportOverviewDto> GetOverviewAsync(
@@ -69,7 +72,11 @@ public class ReportService : IReportService
             : (await _memberRepository.GetAllIdsAsync(cancellationToken)).ToHashSet();
 
         bool ActiveOn(Guid memberId, DateTime date) =>
-            memberships.Any(m => m.MemberId == memberId && m.StartDate.Date <= date && date <= m.EndDate.Date);
+            memberships.Any(m =>
+                m.MemberId == memberId &&
+                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+                m.StartDate.Date <= date &&
+                date <= m.EndDate.Date);
 
         var activeMembersNow = memberIds.Count(id => ActiveOn(id, today));
 
@@ -120,7 +127,12 @@ public class ReportService : IReportService
             return new MonthlyChurnDto(key, label, activeStart.Count, lost, newMembers, rate);
         }).ToList();
 
-        var activeMs = memberships.Where(m => m.StartDate.Date <= today && today <= m.EndDate.Date).ToList();
+        var activeMs = memberships
+            .Where(m =>
+                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+                m.StartDate.Date <= today &&
+                today <= m.EndDate.Date)
+            .ToList();
         var planUsage = activeMs
             .GroupBy(m => m.Plan.Name)
             .Select((g, idx) => new PlanUsageDto(g.Key, g.Count(), Palette[idx % Palette.Length]))
@@ -186,7 +198,7 @@ public class ReportService : IReportService
             );
         }).ToList();
 
-        var trainers = await _trainerRepository.GetAllWithDetailsAsync(branchId: null, cancellationToken);
+        var trainers = await _trainerRepository.GetAllWithDetailsAsync(branchId, cancellationToken);
         var ptBookings = await _bookingRepository.GetAllPtBookingsWithAvailabilityAsync(cancellationToken);
 
         var trainerReports = trainers.Select(t =>
@@ -219,6 +231,71 @@ public class ReportService : IReportService
             SchedulingHelpers.Utc(p.PaidAt ?? p.CreatedAt)
         )).ToList();
 
+        var todayVn = now.Add(SchedulingHelpers.VietnamOffset).Date;
+        var fromTodayUtc = todayVn.Subtract(SchedulingHelpers.VietnamOffset);
+        var toTodayUtc = todayVn.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
+        var todayCheckinCount = filteredCheckins.Count(c => c.CheckInAt >= fromTodayUtc && c.CheckInAt < toTodayUtc);
+
+        var gymHolders = memberships
+            .Where(m =>
+                m.Plan != null &&
+                !SchedulingHelpers.IsPtPlan(m.Plan.PlanType) &&
+                m.Status != MembershipStatus.Pending &&
+                m.Status != MembershipStatus.Cancelled)
+            .GroupBy(m => m.MemberId)
+            .ToList();
+        var renewedHolders = gymHolders.Count(g => g.Any(m => m.RenewedFromId != null) || g.Count() > 1);
+        var renewalRate = gymHolders.Count > 0 ? Math.Round((double)renewedHolders / gymHolders.Count * 100, 1) : 0;
+
+        var dailyRevenue = Enumerable.Range(0, 14).Select(i =>
+        {
+            var dayVn = todayVn.AddDays(-(13 - i));
+            var dStart = dayVn.Subtract(SchedulingHelpers.VietnamOffset);
+            var dEnd = dayVn.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
+            var inDay = payments.Where(p =>
+            {
+                var dt = SchedulingHelpers.Utc(p.PaidAt ?? p.CreatedAt);
+                return dt >= dStart && dt < dEnd;
+            }).ToList();
+            var ptAmt = inDay
+                .Where(p => SchedulingHelpers.IsPtPlan(p.Membership?.Plan?.PlanType) ||
+                            (p.Membership?.Plan?.Name?.Contains("PT", StringComparison.OrdinalIgnoreCase) ?? false))
+                .Sum(p => p.Amount);
+            var totalAmt = inDay.Sum(p => p.Amount);
+            return new DailyRevenueDto(dayVn.ToString("yyyy-MM-dd"), dayVn.ToString("dd/MM"), totalAmt - ptAmt, ptAmt, totalAmt);
+        }).ToList();
+
+        var yearlyRevenue = payments
+            .GroupBy(p => SchedulingHelpers.Utc(p.PaidAt ?? p.CreatedAt).Add(SchedulingHelpers.VietnamOffset).Year)
+            .OrderBy(g => g.Key)
+            .Select(g =>
+            {
+                var ptAmt = g.Where(p => SchedulingHelpers.IsPtPlan(p.Membership?.Plan?.PlanType) ||
+                                         (p.Membership?.Plan?.Name?.Contains("PT", StringComparison.OrdinalIgnoreCase) ?? false))
+                             .Sum(p => p.Amount);
+                var totalAmt = g.Sum(p => p.Amount);
+                return new YearlyRevenueDto(g.Key.ToString(), totalAmt - ptAmt, ptAmt, totalAmt);
+            }).ToList();
+
+        var planRevenue = payments
+            .GroupBy(p => new
+            {
+                Name = p.Membership?.Plan?.Name ?? "Gói tập khác",
+                Type = SchedulingHelpers.IsPtPlan(p.Membership?.Plan?.PlanType) ? "PT" : "Membership"
+            })
+            .Select(g => new PlanRevenueDto(g.Key.Name, g.Key.Type, g.Count(), g.Sum(p => p.Amount)))
+            .OrderByDescending(x => x.Amount)
+            .ToList();
+
+        var equipments = await _equipmentRepository.GetAllByBranchAsync(branchId, cancellationToken);
+        var equipmentStatus = new List<PlanUsageDto>
+        {
+            new("Hoạt động tốt", equipments.Count(e => e.Status == EquipmentStatus.Operational), "#2ed47a"),
+            new("Đang sửa chữa", equipments.Count(e => e.Status == EquipmentStatus.UnderMaintenance), "#ffb020"),
+            new("Đang hỏng", equipments.Count(e => e.Status == EquipmentStatus.Broken), "#ff5c8a"),
+            new("Thanh lý", equipments.Count(e => e.Status == EquipmentStatus.Decommissioned), "#64748b"),
+        }.Where(x => x.Value > 0).ToList();
+
         return new ReportOverviewDto(
             activeMembersNow,
             memberIds.Count,
@@ -230,7 +307,13 @@ public class ReportService : IReportService
             hours,
             classReports,
             trainerReports,
-            recentPayments
+            recentPayments,
+            todayCheckinCount,
+            renewalRate,
+            dailyRevenue,
+            yearlyRevenue,
+            planRevenue,
+            equipmentStatus
         );
     }
 }

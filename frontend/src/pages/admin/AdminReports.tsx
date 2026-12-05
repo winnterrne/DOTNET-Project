@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import {
   DollarSign, Users, UserPlus, UserMinus, TrendingUp, CalendarDays,
-  Dumbbell, Building2, Activity, Download,
+  Dumbbell, Building2, Activity, Download, Wrench, LogIn, RefreshCw,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, PageHead, StatCard, Stars, Tabs, Progress } from '../../components/ui';
@@ -85,7 +85,6 @@ export function AdminHome() {
     <>
       <PageHead
         title="Dashboard quản trị"
-        desc="Bức tranh tổng thể hoạt động kinh doanh & vận hành."
         actions={
           <>
             <BranchFilter branches={branches} value={branch} onChange={setBranch} />
@@ -124,6 +123,23 @@ export function AdminHome() {
               value={`${lastChurn.rate}%`}
               color="#ff5c8a"
               sub={`${lastChurn.lost}/${lastChurn.active} hội viên rời đi`}
+            />
+          </div>
+
+          <div className="grid g2 mb16">
+            <StatCard
+              icon={<LogIn size={22} />}
+              label="Lượt check-in hôm nay"
+              value={data.todayCheckinCount ?? 0}
+              color="#3fa9ff"
+              sub={`Đang tập hiện tại: ${data.branchPresences.reduce((a, b) => a + b.presentCount, 0)} người`}
+            />
+            <StatCard
+              icon={<RefreshCw size={22} />}
+              label="Tỷ lệ gia hạn gói"
+              value={`${data.renewalRate ?? 0}%`}
+              color="#ffb020"
+              sub="Hội viên tái gia hạn / giữ gói từ kỳ thứ 2"
             />
           </div>
 
@@ -217,7 +233,10 @@ export function AdminHome() {
             </div>
 
             <div className="card">
-              <div className="card-head"><h2><DollarSign size={18} /> Giao dịch gần đây</h2></div>
+              <div className="card-head">
+                <h2><DollarSign size={18} /> Giao dịch gần đây</h2>
+                <Link to="/admin/payments" className="btn ghost sm">Xem tất cả</Link>
+              </div>
               <div className="col">
                 {data.recentPayments.map((p) => (
                   <div className="list-item" key={p.id}>
@@ -241,6 +260,7 @@ export function AdminHome() {
 export function AdminReports() {
   const [branch, setBranch] = useState('all');
   const [months, setMonths] = useState(6);
+  const [revGranularity, setRevGranularity] = useState<'month' | 'day' | 'year'>('month');
   const [tab, setTab] = useState<'revenue' | 'members' | 'classes' | 'trainers' | 'usage'>('revenue');
   const { data, branches, loading, err } = useReportData(branch, months);
 
@@ -275,7 +295,6 @@ export function AdminReports() {
     <>
       <PageHead
         title="Báo cáo & thống kê"
-        desc="Doanh thu, biến động hội viên, hiệu suất lớp học và huấn luyện viên theo chi nhánh."
         actions={
           <>
             <BranchFilter branches={branches} value={branch} onChange={setBranch} />
@@ -318,10 +337,25 @@ export function AdminReports() {
               </div>
               <div className="grid g2">
                 <div className="card">
-                  <div className="card-head"><h2>Doanh thu theo loại gói</h2></div>
+                  <div className="card-head">
+                    <h2>Doanh thu theo loại gói</h2>
+                    <div className="chips">
+                      <button className={`chip ${revGranularity === 'day' ? 'on' : ''}`} onClick={() => setRevGranularity('day')}>14 ngày</button>
+                      <button className={`chip ${revGranularity === 'month' ? 'on' : ''}`} onClick={() => setRevGranularity('month')}>Tháng</button>
+                      <button className={`chip ${revGranularity === 'year' ? 'on' : ''}`} onClick={() => setRevGranularity('year')}>Năm</button>
+                    </div>
+                  </div>
                   <div style={{ height: 300 }}>
                     <ResponsiveContainer>
-                      <BarChart data={data.revenue}>
+                      <BarChart
+                        data={
+                          revGranularity === 'day'
+                            ? (data.dailyRevenue ?? []).map((d) => ({ label: d.label, membership: d.membership, pt: d.pt }))
+                            : revGranularity === 'year'
+                              ? (data.yearlyRevenue ?? []).map((y) => ({ label: y.year, membership: y.membership, pt: y.pt }))
+                              : data.revenue.map((r) => ({ label: r.label, membership: r.membership, pt: r.pt }))
+                        }
+                      >
                         <CartesianGrid strokeDasharray="3 3" vertical={false} />
                         <XAxis dataKey="label" axisLine={false} tickLine={false} />
                         <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
@@ -351,6 +385,28 @@ export function AdminReports() {
                   </div>
                 </div>
               </div>
+              {data.planRevenue && data.planRevenue.length > 0 && (
+                <div className="card mt16">
+                  <div className="card-head"><h2>Doanh thu theo từng gói tập</h2></div>
+                  <div className="table-wrap">
+                    <table>
+                      <thead>
+                        <tr><th>Tên gói</th><th>Loại</th><th>Lượt bán</th><th>Doanh thu</th></tr>
+                      </thead>
+                      <tbody>
+                        {data.planRevenue.map((pr) => (
+                          <tr key={`${pr.planType}-${pr.planName}`}>
+                            <td><b>{pr.planName}</b></td>
+                            <td><Badge color={pr.planType === 'PT' ? 'blue' : 'purple'} plain>{pr.planType === 'PT' ? 'Gói PT' : 'Hội viên'}</Badge></td>
+                            <td>{pr.salesCount}</td>
+                            <td className="bold">{fmtMoney(pr.amount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               <div className="table-wrap mt16">
                 <table>
                   <thead>
@@ -479,6 +535,44 @@ export function AdminReports() {
                   </div>
                 </div>
               </div>
+              {data.equipmentStatus && data.equipmentStatus.length > 0 && (
+                <div className="card mt16">
+                  <div className="card-head">
+                    <h2><Wrench size={18} /> Tình trạng thiết bị</h2>
+                    <span className="small dim">Tổng: {data.equipmentStatus.reduce((a, x) => a + x.value, 0)} thiết bị</span>
+                  </div>
+                  <div className="grid g2">
+                    <div style={{ height: 220 }}>
+                      <ResponsiveContainer>
+                        <PieChart>
+                          <Pie
+                            data={data.equipmentStatus}
+                            dataKey="value"
+                            nameKey="name"
+                            outerRadius={85}
+                            innerRadius={45}
+                            paddingAngle={3}
+                          >
+                            {data.equipmentStatus.map((eq) => <Cell key={eq.name} fill={eq.color} stroke="none" />)}
+                          </Pie>
+                          <Tooltip />
+                        </PieChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="col" style={{ justifyContent: 'center', gap: 10 }}>
+                      {data.equipmentStatus.map((eq) => (
+                        <div key={eq.name} className="row between">
+                          <span className="row" style={{ gap: 8 }}>
+                            <span style={{ width: 10, height: 10, borderRadius: 2, background: eq.color }} />
+                            <span>{eq.name}</span>
+                          </span>
+                          <b>{eq.value}</b>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
 

@@ -209,7 +209,7 @@ public class PaymentService : IPaymentService
         var returnUrl = Environment.GetEnvironmentVariable("PAYMENT_RETURN_URL")
             ?? await _settingService.GetValueAsync("PAYMENT_RETURN_URL", "http://localhost:5173/payment-return", null, ct);
 
-        var rawData = $"paymentId={paymentId}&amount={amount:0}&method={method}";
+        var rawData = $"amount={amount:0}&method={method}&paymentId={paymentId}";
         var signature = ComputeHmacSha256(rawData, GetHashSecret());
         return $"{returnUrl}?{rawData}&signature={signature}";
     }

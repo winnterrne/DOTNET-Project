@@ -177,7 +177,6 @@ export function AdminBranches() {
     <>
       <PageHead
         title="Quản lý Chi nhánh"
-        desc="Cấu hình danh sách cơ sở, địa chỉ và thời gian hoạt động."
         actions={
           <button className="btn primary" onClick={openCreate} id="btn-add-branch">
             <Plus size={16} /> Thêm chi nhánh
@@ -416,7 +415,6 @@ export function AdminPlans() {
     <>
       <PageHead
         title="Quản lý Danh mục Gói tập"
-        desc="Cấu hình các gói hội viên và gói PT 1-kèm-1, phạm vi chi nhánh, số buổi PT tặng kèm và chính sách tạm ngưng (freeze)."
         actions={
           <div className="row" style={{ gap: 8 }}>
             {apiMode && (

@@ -44,7 +44,6 @@ export function TrainerReviewsScreen() {
     <>
       <PageHead
         title="Đánh giá của tôi"
-        desc="Phản hồi từ hội viên sau các buổi PT và lớp nhóm."
         actions={
           <button className="btn ghost sm" onClick={fetchReviews} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới

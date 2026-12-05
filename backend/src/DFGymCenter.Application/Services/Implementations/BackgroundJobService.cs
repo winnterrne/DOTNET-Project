@@ -64,14 +64,14 @@ public class BackgroundJobService : IBackgroundJobService
 
             var className = entry.ClassSession?.GymClass?.Name ?? "Lớp học";
             var startAtText = entry.ClassSession != null
-                ? entry.ClassSession.StartAt.ToString("dd/MM/yyyy HH:mm")
+                ? SchedulingHelpers.Utc(entry.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm")
                 : string.Empty;
 
             await _notificationService.SendNotificationAsync(
                 entry.Member.UserId,
                 "Hết hạn danh sách chờ - Lớp đã đầy",
                 $"Lớp '{className}' lúc {startAtText} đã đủ sĩ số và sắp diễn ra. Rất tiếc danh sách chờ của bạn đã hết hạn.",
-                "WARNING",
+                "WAITLIST_EXPIRED",
                 "WaitlistEntry",
                 entry.Id,
                 cancellationToken);
@@ -153,13 +153,14 @@ public class BackgroundJobService : IBackgroundJobService
                 var room = session.GymClass?.Room ?? string.Empty;
                 var branchName = session.GymClass?.Branch?.Name ?? string.Empty;
 
+                var sessionStartVn = SchedulingHelpers.Utc(session.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm");
                 if (booking.Member != null && !sentMemberBookingIds.Contains(booking.Id))
                 {
                     await _notificationService.SendNotificationAsync(
                         booking.Member.UserId,
                         "Nhắc lịch học sắp diễn ra",
-                        $"Lớp '{className}' của bạn sẽ bắt đầu lúc {session.StartAt:dd/MM/yyyy HH:mm} tại phòng {room} ({branchName}).",
-                        "INFO",
+                        $"Lớp '{className}' của bạn sẽ bắt đầu lúc {sessionStartVn} tại phòng {room} ({branchName}).",
+                        "SESSION_REMINDER",
                         "BookingReminder",
                         booking.Id,
                         cancellationToken);
@@ -173,8 +174,8 @@ public class BackgroundJobService : IBackgroundJobService
                     await _notificationService.SendNotificationAsync(
                         session.Trainer.UserId,
                         "Nhắc lịch dạy sắp diễn ra",
-                        $"Bạn có lịch dạy lớp '{className}' lúc {session.StartAt:dd/MM/yyyy HH:mm} tại phòng {room} ({branchName}).",
-                        "INFO",
+                        $"Bạn có lịch dạy lớp '{className}' lúc {sessionStartVn} tại phòng {room} ({branchName}).",
+                        "SESSION_REMINDER",
                         "TrainerSessionReminder",
                         session.Id,
                         cancellationToken);
@@ -187,14 +188,15 @@ public class BackgroundJobService : IBackgroundJobService
             {
                 var slot = booking.Availability;
                 var memberName = booking.Member?.User?.FullName ?? "Hội viên";
+                var slotStartVn = SchedulingHelpers.Utc(slot.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm");
 
                 if (booking.Member != null && !sentMemberBookingIds.Contains(booking.Id))
                 {
                     await _notificationService.SendNotificationAsync(
                         booking.Member.UserId,
                         "Nhắc lịch tập PT sắp diễn ra",
-                        $"Buổi tập PT của bạn sẽ bắt đầu lúc {slot.StartAt:dd/MM/yyyy HH:mm}.",
-                        "INFO",
+                        $"Buổi tập PT của bạn sẽ bắt đầu lúc {slotStartVn}.",
+                        "SESSION_REMINDER",
                         "BookingReminder",
                         booking.Id,
                         cancellationToken);
@@ -208,8 +210,8 @@ public class BackgroundJobService : IBackgroundJobService
                     await _notificationService.SendNotificationAsync(
                         slot.Trainer.UserId,
                         "Nhắc lịch huấn luyện PT sắp diễn ra",
-                        $"Bạn có buổi tập PT với hội viên {memberName} lúc {slot.StartAt:dd/MM/yyyy HH:mm}.",
-                        "INFO",
+                        $"Bạn có buổi tập PT với hội viên {memberName} lúc {slotStartVn}.",
+                        "SESSION_REMINDER",
                         "TrainerBookingReminder",
                         booking.Id,
                         cancellationToken);
@@ -232,6 +234,7 @@ public class BackgroundJobService : IBackgroundJobService
     {
         var classIds = await _context.Classes
             .AsNoTracking()
+            .Where(c => c.IsActive)
             .Select(c => c.Id)
             .ToListAsync(cancellationToken);
 

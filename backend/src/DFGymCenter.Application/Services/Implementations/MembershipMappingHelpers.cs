@@ -22,7 +22,7 @@ internal static class MembershipMappingHelpers
         BranchIds = p.PlanBranches.Select(pb => pb.BranchId).ToList(),
         BranchNames = p.PlanBranches.Where(pb => pb.Branch != null).Select(pb => pb.Branch!.Name).ToList(),
         AllowedBranches = p.PlanBranches.Select(pb => new PlanBranchItemDto(pb.BranchId, pb.Branch?.Name ?? string.Empty)).ToList(),
-        IsActive = true
+        IsActive = p.IsActive
     };
 
     public static MembershipDto MapMembershipDto(Membership m, string? memberName = null)

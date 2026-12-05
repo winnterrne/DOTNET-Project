@@ -369,7 +369,6 @@ export function AdminClassesScreen() {
     <>
       <PageHead
         title="Quản lý Lớp học Nhóm"
-        desc="Quản lý danh mục lớp định kỳ và xem lịch buổi học từng tuần để đổi lịch hoặc hủy buổi nhanh chóng."
         actions={
           <div className="row wrap" style={{ gap: 8 }}>
             {apiMode && (

@@ -12,6 +12,7 @@ public class GymClass : BaseEntity
     public int DayOfWeek { get; set; }
     public TimeSpan StartTime { get; set; }
     public TimeSpan EndTime { get; set; }
+    public bool IsActive { get; set; } = true;
 
     // Navigation properties
     public Branch Branch { get; set; } = null!;

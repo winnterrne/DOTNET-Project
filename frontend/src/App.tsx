@@ -50,6 +50,7 @@ import {
   AdminClasses,
 } from './pages/admin/AdminPages';
 import { AdminSettingsScreen } from './pages/admin/screens/AdminSettingsScreen';
+import { AdminPaymentsScreen } from './pages/admin/screens/AdminPaymentsScreen';
 
 function RootRedirect() {
   const { user } = useApp();
@@ -128,6 +129,7 @@ export default function App() {
             <Route path="plans" element={<AdminPlans />} />
             <Route path="classes" element={<AdminClasses />} />
             <Route path="equipment" element={<EquipmentManage />} />
+            <Route path="payments" element={<AdminPaymentsScreen />} />
             <Route path="checkins" element={<CheckinHistory />} />
             <Route path="settings" element={<AdminSettingsScreen />} />
             <Route path="profile" element={<AccountPage />} />

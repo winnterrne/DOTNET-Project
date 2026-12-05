@@ -79,7 +79,8 @@ export const bodyMeasurementsApi = {
       method: 'DELETE',
     }),
 
-  getMetricTypes: () => request<ApiMetricTypeDto[]>('/body-measurements/metric-types'),
+  getMetricTypes: (includeInactive = false) =>
+    request<ApiMetricTypeDto[]>(`/body-measurements/metric-types${includeInactive ? '?includeInactive=true' : ''}`),
 
   createMetricType: (payload: UpsertMetricTypePayload) =>
     request<ApiMetricTypeDto>('/body-measurements/metric-types', {

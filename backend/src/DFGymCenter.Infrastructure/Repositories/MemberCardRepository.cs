@@ -47,7 +47,7 @@ public class MemberCardRepository : GenericRepository<MemberCard>, IMemberCardRe
                     .ThenInclude(ms => ms.Plan)
             .Where(mc => mc.MemberId == memberId || mc.Member.UserId == memberId)
             .OrderByDescending(mc => mc.Status == "ACTIVE")
-            .ThenBy(mc => mc.Status)
+            .ThenByDescending(mc => mc.CreatedAt)
             .ToListAsync(cancellationToken);
     }
 
@@ -90,6 +90,7 @@ public class MemberCardRepository : GenericRepository<MemberCard>, IMemberCardRe
 
         return await query
             .OrderByDescending(mc => mc.Status == "ACTIVE")
+            .ThenByDescending(mc => mc.CreatedAt)
             .ThenByDescending(mc => mc.Member.User.CreatedAt)
             .ToListAsync(cancellationToken);
     }

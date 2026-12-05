@@ -33,9 +33,11 @@ public class FreezeRequestsController : ApiControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<FreezeRequestDto>>> GetAllFreezeRequests(
         [FromQuery] string? status,
+        [FromQuery] Guid? branchId,
         CancellationToken cancellationToken)
     {
-        var list = await _freezeRequestService.GetAllFreezeRequestsAsync(status, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        var list = await _freezeRequestService.GetAllFreezeRequestsAsync(status, branchId, staffUserId, cancellationToken);
         return Ok(list);
     }
 

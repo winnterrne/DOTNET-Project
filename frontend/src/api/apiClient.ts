@@ -39,6 +39,7 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
   };
 
   const response = await fetch(url, {
+    cache: 'no-store',
     ...options,
     headers,
   });
@@ -76,6 +77,8 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
 
     if (response.status === 401 || (response.status === 403 && errorType === 'AccountLocked')) {
       setAuthToken(null);
+      localStorage.removeItem('ooad_api_user');
+      window.dispatchEvent(new CustomEvent('dfgym:auth-invalidated', { detail: { message: errorMessage } }));
     }
 
     throw new Error(errorMessage || `API Error [${response.status}]`);

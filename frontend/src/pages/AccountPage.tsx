@@ -3,7 +3,6 @@ import { Save, KeyRound } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { Avatar, PageHead, Badge } from '../components/ui';
 import { roleLabel } from '../components/labels';
-import { MemberCardWidget } from '../components/member-card';
 import { userService, authService } from '../api';
 
 export function AccountPage() {
@@ -21,12 +20,13 @@ export function AccountPage() {
     }
     setSaving(true);
     try {
+      const trimmedAvatar = avatarUrl.trim();
       await userService.updateMe({
         fullName: fullName.trim(),
         phone: phone.trim(),
-        avatarUrl: avatarUrl.trim() || undefined,
+        avatarUrl: trimmedAvatar,
       });
-      updateCurrentUser({ fullName: fullName.trim(), phone: phone.trim(), avatarUrl: avatarUrl.trim() || undefined });
+      updateCurrentUser({ fullName: fullName.trim(), phone: phone.trim(), avatarUrl: trimmedAvatar || undefined });
       toast('Đã lưu thông tin tài khoản', 'success');
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -55,36 +55,31 @@ export function AccountPage() {
 
   if (!user) return null;
 
-  const roleTitles: Record<string, { title: string; desc: string; duty?: string }> = {
+  const roleTitles: Record<string, { title: string; duty?: string }> = {
     admin: {
       title: 'Hồ sơ Quản trị viên (Admin Profile)',
-      desc: 'Thông tin tài khoản quản trị hệ thống DFGymCenter và bảo mật đăng nhập.',
       duty: 'Toàn quyền cấu hình hệ thống, quản lý tài khoản người dùng, chi nhánh và các gói dịch vụ.',
     },
     receptionist: {
       title: 'Hồ sơ Nhân viên Lễ tân (Staff Profile)',
-      desc: 'Thông tin nhân sự ca trực tại quầy lễ tân và bảo mật tài khoản.',
       duty: 'Phụ trách tiếp đón hội viên, điểm danh check-in, cấp/khóa thẻ từ và tiếp nhận yêu cầu bảo lưu gói.',
     },
     trainer: {
       title: 'Hồ sơ Huấn luyện viên (Trainer Profile)',
-      desc: 'Thông tin tài khoản HLV cá nhân và bảo mật đăng nhập.',
       duty: 'Phụ trách giảng dạy lớp nhóm, huấn luyện PT 1-kèm-1 và cập nhật lịch rảnh.',
     },
     member: {
       title: 'Hồ sơ Hội viên (Member Profile)',
-      desc: 'Thông tin tài khoản hội viên, thẻ thành viên và bảo mật cá nhân.',
     },
   };
 
   const meta = roleTitles[user.role] || {
     title: 'Hồ sơ cá nhân',
-    desc: 'Quản lý thông tin tài khoản và đổi mật khẩu bảo mật.',
   };
 
   return (
     <>
-      <PageHead title={meta.title} desc={meta.desc} />
+      <PageHead title={meta.title} />
 
       <div className="grid g3">
         <div className="card" style={{ textAlign: 'center' }}>
@@ -183,12 +178,6 @@ export function AccountPage() {
           </div>
         </div>
       </div>
-
-      {user.role === 'member' && (
-        <div className="mt24">
-          <MemberCardWidget memberId={user.id} showHistory />
-        </div>
-      )}
     </>
   );
 }

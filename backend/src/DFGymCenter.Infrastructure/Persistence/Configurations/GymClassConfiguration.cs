@@ -42,6 +42,11 @@ public class GymClassConfiguration : IEntityTypeConfiguration<GymClass>
             .HasColumnName("End_Time")
             .IsRequired();
 
+        builder.Property(c => c.IsActive)
+            .HasColumnName("Is_Active")
+            .HasDefaultValue(true)
+            .IsRequired();
+
         builder.HasOne(c => c.Branch)
             .WithMany(b => b.Classes)
             .HasForeignKey(c => c.BranchId)

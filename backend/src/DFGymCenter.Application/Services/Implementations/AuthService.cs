@@ -159,7 +159,8 @@ public class AuthService : IAuthService
                 BranchId = request.BranchId!.Value,
                 Specialty = request.Specialty?.Trim() ?? "Gym, Fitness",
                 ExperienceYears = request.ExperienceYears,
-                Bio = request.Bio?.Trim()
+                Bio = request.Bio?.Trim(),
+                Certifications = request.Certifications?.Trim()
             };
 
             user.Trainer = trainer;
@@ -264,6 +265,7 @@ public class AuthService : IAuthService
             if (request.Specialty != null) user.Trainer.Specialty = request.Specialty.Trim();
             if (request.ExperienceYears.HasValue) user.Trainer.ExperienceYears = request.ExperienceYears.Value;
             if (request.Bio != null) user.Trainer.Bio = request.Bio.Trim();
+            if (request.Certifications != null) user.Trainer.Certifications = request.Certifications.Trim();
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -355,7 +357,8 @@ public class AuthService : IAuthService
                 BranchId = request.BranchId!.Value,
                 Specialty = request.Specialty?.Trim() ?? "Gym, HIIT, Cardio",
                 ExperienceYears = request.ExperienceYears,
-                Bio = request.Bio?.Trim() ?? "Huấn luyện viên chuyên môn cao tại DFGymCenter"
+                Bio = request.Bio?.Trim() ?? "Huấn luyện viên chuyên môn cao tại DFGymCenter",
+                Certifications = request.Certifications?.Trim()
             };
             user.Trainer = trainer;
             await _context.Trainers.AddAsync(trainer, cancellationToken);
@@ -429,23 +432,116 @@ public class AuthService : IAuthService
             }
         }
 
-        if (user.Role == UserRole.Staff && user.Staff != null)
+        if (user.Role == UserRole.Staff)
         {
-            if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty)
-                user.Staff.BranchId = request.BranchId.Value;
-            if (!string.IsNullOrWhiteSpace(request.Position))
-                user.Staff.Position = request.Position.Trim();
+            var targetBranchId = request.BranchId.HasValue && request.BranchId.Value != Guid.Empty
+                ? request.BranchId.Value
+                : user.Staff?.BranchId ?? Guid.Empty;
+
+            if (targetBranchId == Guid.Empty)
+                throw new ValidationException("Vai trò Lễ tân bắt buộc phải chọn chi nhánh làm việc.");
+
+            var branchExists = await _branchRepository.GetByIdAsync(targetBranchId, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {targetBranchId}");
+
+            if (user.Staff == null)
+            {
+                user.Staff = new Staff
+                {
+                    UserId = user.Id,
+                    BranchId = branchExists.Id,
+                    Position = string.IsNullOrWhiteSpace(request.Position) ? "Receptionist" : request.Position.Trim()
+                };
+                await _context.Staff.AddAsync(user.Staff, cancellationToken);
+            }
+            else
+            {
+                user.Staff.BranchId = branchExists.Id;
+                if (!string.IsNullOrWhiteSpace(request.Position))
+                    user.Staff.Position = request.Position.Trim();
+            }
+
+            if (user.Trainer != null)
+            {
+                _context.Trainers.Remove(user.Trainer);
+                user.Trainer = null;
+            }
         }
-        else if (user.Role == UserRole.Trainer && user.Trainer != null)
+        else if (user.Role == UserRole.Trainer)
         {
-            if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty)
-                user.Trainer.BranchId = request.BranchId.Value;
-            if (request.Specialty != null)
-                user.Trainer.Specialty = request.Specialty.Trim();
-            if (request.ExperienceYears.HasValue)
-                user.Trainer.ExperienceYears = request.ExperienceYears.Value;
-            if (request.Bio != null)
-                user.Trainer.Bio = request.Bio.Trim();
+            var targetBranchId = request.BranchId.HasValue && request.BranchId.Value != Guid.Empty
+                ? request.BranchId.Value
+                : user.Trainer?.BranchId ?? Guid.Empty;
+
+            if (targetBranchId == Guid.Empty)
+                throw new ValidationException("Vai trò Huấn luyện viên bắt buộc phải chọn chi nhánh làm việc.");
+
+            var branchExists = await _branchRepository.GetByIdAsync(targetBranchId, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {targetBranchId}");
+
+            if (user.Trainer == null)
+            {
+                user.Trainer = new Trainer
+                {
+                    UserId = user.Id,
+                    BranchId = branchExists.Id,
+                    Specialty = request.Specialty?.Trim() ?? "Gym, HIIT, Cardio",
+                    ExperienceYears = request.ExperienceYears ?? 1,
+                    Bio = request.Bio?.Trim(),
+                    Certifications = request.Certifications?.Trim()
+                };
+                await _context.Trainers.AddAsync(user.Trainer, cancellationToken);
+            }
+            else
+            {
+                user.Trainer.BranchId = branchExists.Id;
+                if (request.Specialty != null) user.Trainer.Specialty = request.Specialty.Trim();
+                if (request.ExperienceYears.HasValue) user.Trainer.ExperienceYears = request.ExperienceYears.Value;
+                if (request.Bio != null) user.Trainer.Bio = request.Bio.Trim();
+                if (request.Certifications != null) user.Trainer.Certifications = request.Certifications.Trim();
+            }
+
+            if (user.Staff != null)
+            {
+                _context.Staff.Remove(user.Staff);
+                user.Staff = null;
+            }
+        }
+        else if (user.Role == UserRole.Member)
+        {
+            if (user.Member == null)
+            {
+                var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
+                user.Member = new Member { UserId = user.Id };
+                var card = new MemberCard { MemberId = user.Member.Id, CardCode = cardCode, Status = "ACTIVE", CreatedAt = DateTime.UtcNow };
+                user.Member.MemberCards.Add(card);
+                await _memberRepository.AddAsync(user.Member, cancellationToken);
+                await _context.MemberCards.AddAsync(card, cancellationToken);
+            }
+
+            if (user.Staff != null)
+            {
+                _context.Staff.Remove(user.Staff);
+                user.Staff = null;
+            }
+            if (user.Trainer != null)
+            {
+                _context.Trainers.Remove(user.Trainer);
+                user.Trainer = null;
+            }
+        }
+        else
+        {
+            if (user.Staff != null)
+            {
+                _context.Staff.Remove(user.Staff);
+                user.Staff = null;
+            }
+            if (user.Trainer != null)
+            {
+                _context.Trainers.Remove(user.Trainer);
+                user.Trainer = null;
+            }
         }
 
         _userRepository.Update(user);
@@ -474,39 +570,200 @@ public class AuthService : IAuthService
     public async Task<IReadOnlyList<MemberDto>> SearchMembersAsync(string? search = null, CancellationToken cancellationToken = default)
     {
         var members = await _memberRepository.SearchMembersAsync(search, cancellationToken);
-        return members.Select(m =>
+        return members.Select(MapToMemberDto).ToList();
+    }
+
+    public async Task<MemberDetailDto> GetMemberDetailAsync(Guid memberOrUserId, CancellationToken cancellationToken = default)
+    {
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(memberOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {memberOrUserId}");
+
+        var memberships = await _context.Memberships
+            .AsNoTracking()
+            .Include(ms => ms.Plan).ThenInclude(p => p.PlanBranches)
+            .Include(ms => ms.Branch)
+            .Include(ms => ms.FreezeRequests)
+            .Where(ms => ms.MemberId == member.Id)
+            .OrderByDescending(ms => ms.StartDate)
+            .ToListAsync(cancellationToken);
+
+        var recentCheckins = await _context.Checkins
+            .AsNoTracking()
+            .Include(c => c.Branch)
+            .Include(c => c.Card)
+            .Include(c => c.Recorder).ThenInclude(r => r!.User)
+            .Where(c => c.MemberId == member.Id)
+            .OrderByDescending(c => c.CheckInAt)
+            .Take(15)
+            .ToListAsync(cancellationToken);
+
+        var summary = MapToMemberDto(member);
+        return new MemberDetailDto
         {
-            var latestMembership = m.Memberships
-                .OrderByDescending(ms => ms.EndDate)
-                .FirstOrDefault();
-
-            var primaryCard = m.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-                ?? m.MemberCards.FirstOrDefault();
-
-            return new MemberDto
+            Id = summary.Id,
+            UserId = summary.UserId,
+            FullName = summary.FullName,
+            Email = summary.Email,
+            Phone = summary.Phone,
+            CardId = summary.CardId,
+            CardCode = summary.CardCode,
+            CardStatus = summary.CardStatus,
+            Address = summary.Address,
+            DateOfBirth = summary.DateOfBirth,
+            Gender = summary.Gender,
+            UserStatus = summary.UserStatus,
+            CreatedAt = summary.CreatedAt,
+            CurrentPlanName = summary.CurrentPlanName,
+            MembershipStatus = summary.MembershipStatus,
+            StartDate = summary.StartDate,
+            EndDate = summary.EndDate,
+            RemainingSessions = summary.RemainingSessions,
+            Memberships = memberships.Select(ms => MembershipMappingHelpers.MapMembershipDto(ms, member.User.FullName)).ToList(),
+            RecentCheckins = recentCheckins.Select(c => new CheckinDto
             {
-                Id = m.Id,
-                UserId = m.UserId,
-                FullName = m.User.FullName,
-                Email = m.User.Email,
-                Phone = m.User.Phone,
-                CardId = primaryCard?.Id,
-                CardCode = primaryCard?.CardCode,
-                CardStatus = primaryCard?.Status,
-                Address = m.Address,
-                DateOfBirth = m.DateOfBirth,
-                Gender = m.Gender,
-                UserStatus = m.User.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
-                CreatedAt = m.User.CreatedAt,
-                CurrentPlanName = latestMembership?.Plan?.Name,
-                MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
-                StartDate = latestMembership?.StartDate,
-                EndDate = latestMembership?.EndDate,
-                RemainingSessions = m.Memberships
-                    .Where(ms => ms.Status == MembershipStatus.Active)
-                    .Sum(ms => ms.RemainingSessions)
-            };
-        }).ToList();
+                Id = c.Id,
+                MemberId = c.MemberId,
+                UserId = member.UserId,
+                MemberName = member.User.FullName,
+                MemberEmail = member.User.Email,
+                MemberPhone = member.User.Phone,
+                BranchId = c.BranchId,
+                BranchName = c.Branch?.Name ?? string.Empty,
+                CardId = c.CardId,
+                CardCode = c.Card?.CardCode,
+                Method = c.Method.ToString().ToUpperInvariant(),
+                CheckInAt = SchedulingHelpers.Utc(c.CheckInAt),
+                CheckOutAt = SchedulingHelpers.Utc(c.CheckOutAt),
+                IsAutoCheckout = c.IsAutoCheckout,
+                Note = c.Note,
+                RecordedByName = c.Recorder?.User?.FullName,
+                BookingId = c.BookingId,
+                DurationMinutes = c.CheckOutAt.HasValue
+                    ? (int)Math.Max(1, Math.Round((c.CheckOutAt.Value - c.CheckInAt).TotalMinutes))
+                    : null
+            }).ToList()
+        };
+    }
+
+    public async Task<MemberDto> CreateMemberByStaffAsync(CreateMemberByStaffRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Email và Họ tên hội viên là bắt buộc.");
+
+        var email = request.Email.Trim().ToLowerInvariant();
+        if (await _userRepository.EmailExistsAsync(email, cancellationToken))
+            throw new ValidationException("Email này đã tồn tại trong hệ thống.");
+
+        var userName = email.Split('@')[0];
+        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
+            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
+
+        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password;
+
+        var user = new User
+        {
+            Email = email,
+            UserName = userName,
+            FullName = request.FullName.Trim(),
+            PasswordHash = _tokenService.HashPassword(rawPassword),
+            Phone = request.Phone?.Trim(),
+            Role = UserRole.Member,
+            Status = UserStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+        await _userRepository.AddAsync(user, cancellationToken);
+
+        var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
+        var member = new Member
+        {
+            UserId = user.Id,
+            Address = request.Address?.Trim(),
+            DateOfBirth = request.DateOfBirth,
+            Gender = string.IsNullOrWhiteSpace(request.Gender) ? null : request.Gender.Trim()
+        };
+        var card = new MemberCard
+        {
+            MemberId = member.Id,
+            CardCode = cardCode,
+            Status = "ACTIVE",
+            CreatedAt = DateTime.UtcNow
+        };
+        member.MemberCards.Add(card);
+        await _memberRepository.AddAsync(member, cancellationToken);
+        await _context.MemberCards.AddAsync(card, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var created = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(member.Id, cancellationToken) ?? member;
+        return MapToMemberDto(created);
+    }
+
+    public async Task<MemberDto> UpdateMemberByStaffAsync(Guid memberOrUserId, UpdateMemberByStaffRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Họ tên hội viên không được để trống.");
+
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(memberOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {memberOrUserId}");
+
+        member.User.FullName = request.FullName.Trim();
+        member.User.Phone = request.Phone?.Trim();
+        if (request.Address != null) member.Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim();
+        if (request.DateOfBirth.HasValue) member.DateOfBirth = request.DateOfBirth;
+        if (request.Gender != null) member.Gender = string.IsNullOrWhiteSpace(request.Gender) ? null : request.Gender.Trim();
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        return MapToMemberDto(member);
+    }
+
+    private static MemberDto MapToMemberDto(Member m)
+    {
+        var gymMemberships = m.Memberships
+            .Where(ms => ms.Plan == null || !SchedulingHelpers.IsPtPlan(ms.Plan.PlanType))
+            .ToList();
+
+        var latestMembership =
+            gymMemberships
+                .Where(ms => ms.Status == MembershipStatus.Active || ms.Status == MembershipStatus.Frozen)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? gymMemberships
+                .Where(ms => ms.Status != MembershipStatus.Cancelled)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? m.Memberships
+                .Where(ms => ms.Status == MembershipStatus.Active)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? m.Memberships.OrderByDescending(ms => ms.EndDate).FirstOrDefault();
+
+        var primaryCard = m.MemberCards
+            .OrderByDescending(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(c => c.CreatedAt)
+            .FirstOrDefault();
+
+        return new MemberDto
+        {
+            Id = m.Id,
+            UserId = m.UserId,
+            FullName = m.User.FullName,
+            Email = m.User.Email,
+            Phone = m.User.Phone,
+            CardId = primaryCard?.Id,
+            CardCode = primaryCard?.CardCode,
+            CardStatus = primaryCard?.Status,
+            Address = m.Address,
+            DateOfBirth = m.DateOfBirth,
+            Gender = m.Gender,
+            UserStatus = m.User.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
+            CreatedAt = m.User.CreatedAt,
+            CurrentPlanName = latestMembership?.Plan?.Name,
+            MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
+            StartDate = latestMembership?.StartDate,
+            EndDate = latestMembership?.EndDate,
+            RemainingSessions = m.Memberships
+                .Where(ms => ms.Status == MembershipStatus.Active)
+                .Sum(ms => ms.RemainingSessions)
+        };
     }
 
     private static UserDto MapToUserDto(User user)
@@ -519,8 +776,10 @@ public class AuthService : IAuthService
             _ => "member"
         };
 
-        var primaryCard = user.Member?.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-            ?? user.Member?.MemberCards.FirstOrDefault();
+        var primaryCard = user.Member?.MemberCards
+            .OrderByDescending(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(c => c.CreatedAt)
+            .FirstOrDefault();
         var branchId = user.Staff?.BranchId ?? user.Trainer?.BranchId;
         var branchName = user.Staff?.Branch?.Name ?? user.Trainer?.Branch?.Name;
 
@@ -547,7 +806,8 @@ public class AuthService : IAuthService
             Position = user.Staff?.Position,
             Specialty = user.Trainer?.Specialty,
             ExperienceYears = user.Trainer?.ExperienceYears,
-            Bio = user.Trainer?.Bio
+            Bio = user.Trainer?.Bio,
+            Certifications = user.Trainer?.Certifications
         };
     }
 }

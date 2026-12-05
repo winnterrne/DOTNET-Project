@@ -146,6 +146,7 @@ function useNav(role: Role, pathname: string): { section: string; items: NavItem
           { to: '/admin/plans', label: 'Danh mục gói tập', icon: <Package size={s} /> },
           { to: '/admin/classes', label: 'Lớp học nhóm', icon: <CalendarDays size={s} /> },
           { to: '/admin/equipment', label: 'Thiết bị', icon: <Wrench size={s} />, count: counts.eq },
+          { to: '/admin/payments', label: 'Lịch sử giao dịch', icon: <Receipt size={s} /> },
           { to: '/admin/checkins', label: 'Lịch sử check-in', icon: <History size={s} /> },
           { to: '/admin/settings', label: 'Cấu hình hệ thống', icon: <Settings size={s} /> },
         ] },

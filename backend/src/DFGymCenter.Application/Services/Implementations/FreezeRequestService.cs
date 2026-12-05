@@ -65,6 +65,8 @@ public class FreezeRequestService : IFreezeRequestService
 
     public async Task<IReadOnlyList<FreezeRequestDto>> GetAllFreezeRequestsAsync(
         string? status = null,
+        Guid? branchId = null,
+        Guid? staffUserId = null,
         CancellationToken cancellationToken = default)
     {
         FreezeRequestStatus? filterStatus = null;
@@ -74,7 +76,19 @@ public class FreezeRequestService : IFreezeRequestService
                 filterStatus = parsedStatus;
         }
 
+        Guid? effectiveBranchId = branchId;
+        if (staffUserId.HasValue)
+        {
+            var staff = await _staffRepository.GetByUserIdWithUserAsync(staffUserId.Value, cancellationToken);
+            if (staff != null)
+                effectiveBranchId = staff.BranchId;
+        }
+
         var list = await _freezeRequestRepository.GetAllWithDetailsAsync(filterStatus, cancellationToken);
+        if (effectiveBranchId.HasValue && effectiveBranchId.Value != Guid.Empty)
+        {
+            list = list.Where(f => f.Membership?.BranchId == effectiveBranchId.Value).ToList();
+        }
 
         var pendingMemberIds = list
             .Where(f => f.Status == FreezeRequestStatus.Pending)
@@ -190,6 +204,9 @@ public class FreezeRequestService : IFreezeRequestService
 
         var toDate = fromDate.AddDays(request.Days - 1);
 
+        if (approved.Any(f => fromDate <= f.ToDate.Date && f.FromDate.Date <= toDate))
+            throw new ValidationException("Khoảng thời gian tạm ngưng bị trùng với một lịch tạm ngưng đã được duyệt trước đó.");
+
         var freeze = new FreezeRequest
         {
             MembershipId = membership.Id,
@@ -247,9 +264,13 @@ public class FreezeRequestService : IFreezeRequestService
             throw new ValidationException("Yêu cầu tạm ngưng này đã được xử lý trước đó.");
 
         var staff = await _staffRepository.GetByUserIdWithUserAsync(staffUserId, cancellationToken);
+        if (staff != null && freeze.Membership.BranchId.HasValue && freeze.Membership.BranchId.Value != staff.BranchId)
+            throw new UnauthorizedAccessException("Bạn chỉ có thể xử lý yêu cầu tạm ngưng thuộc chi nhánh mình phụ trách.");
 
         freeze.HandledBy = staff?.Id;
         freeze.Handler = staff;
+        freeze.HandledAt = DateTime.UtcNow;
+        freeze.Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
 
         var member = freeze.Membership.Member;
         var memberUserId = member.UserId;
@@ -257,6 +278,9 @@ public class FreezeRequestService : IFreezeRequestService
 
         if (!request.Approve)
         {
+            if (string.IsNullOrWhiteSpace(request.Note))
+                throw new ValidationException("Vui lòng nhập lý do từ chối yêu cầu tạm ngưng.");
+
             freeze.Status = FreezeRequestStatus.Rejected;
             const string rejectTitle = "Yêu cầu tạm ngưng gói bị từ chối";
             var rejectContent = $"Yêu cầu tạm ngưng {freeze.Days} ngày ({freeze.FromDate:dd/MM/yyyy} – {freeze.ToDate:dd/MM/yyyy}) cho gói {freeze.Membership.Plan.Name} chưa được duyệt.{noteSuffix}";
@@ -273,6 +297,19 @@ public class FreezeRequestService : IFreezeRequestService
             await _realtimeNotifier.NotifyUsersAsync(new[] { memberUserId }, rejectTitle, rejectContent, cancellationToken);
             return MapFreezeDto(freeze, member.User.FullName, member.User.Phone, 0);
         }
+
+        if (freeze.Membership.Status != MembershipStatus.Active && freeze.Membership.Status != MembershipStatus.Frozen)
+            throw new ValidationException("Gói hội viên hiện không còn ở trạng thái hiệu lực để duyệt tạm ngưng.");
+
+        var approvedList = freeze.Membership.FreezeRequests
+            .Where(f => f.Status == FreezeRequestStatus.Approved && f.Id != freeze.Id)
+            .ToList();
+        if (approvedList.Count >= freeze.Membership.Plan.MaxFreezeTimes)
+            throw new ValidationException($"Gói '{freeze.Membership.Plan.Name}' đã hết lượt tạm ngưng ({freeze.Membership.Plan.MaxFreezeTimes} lần).");
+        if (approvedList.Sum(f => f.Days) + freeze.Days > freeze.Membership.Plan.MaxFreezeDays)
+            throw new ValidationException($"Tổng số ngày tạm ngưng vượt quá hạn mức {freeze.Membership.Plan.MaxFreezeDays} ngày của gói.");
+        if (approvedList.Any(f => freeze.FromDate.Date <= f.ToDate.Date && f.FromDate.Date <= freeze.ToDate.Date))
+            throw new ValidationException("Khoảng thời gian tạm ngưng bị trùng với một lịch tạm ngưng đã duyệt khác.");
 
         freeze.Status = FreezeRequestStatus.Approved;
         freeze.Membership.EndDate = freeze.Membership.EndDate.AddDays(freeze.Days);
@@ -310,6 +347,7 @@ public class FreezeRequestService : IFreezeRequestService
             cancellationToken);
 
         var affectedClassSessionIds = new HashSet<Guid>();
+        var ptTrainerNotifs = new List<(Guid UserId, string Title, string Content)>();
         var autoCancelledCount = 0;
 
         foreach (var booking in memberBookings)
@@ -332,6 +370,22 @@ public class FreezeRequestService : IFreezeRequestService
                     booking.Availability.IsBooked = false;
                 if (booking.Membership != null)
                     booking.Membership.RemainingSessions += 1;
+
+                var ptTrainerUserId = booking.Availability?.Trainer?.UserId;
+                if (ptTrainerUserId.HasValue && ptTrainerUserId.Value != Guid.Empty)
+                {
+                    var vnDtStr = SchedulingHelpers.Utc(booking.Availability!.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy");
+                    const string tTitle = "Buổi tập PT đã tự hủy do hội viên bảo lưu";
+                    var tContent = $"Buổi tập PT lúc {vnDtStr} với hội viên {member.User.FullName} đã tự động hủy do hội viên tạm ngưng gói tập. Khung giờ đã được mở lại.";
+                    await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                        ptTrainerUserId.Value,
+                        "PT_AUTO_CANCELLED",
+                        tTitle,
+                        tContent,
+                        "Booking",
+                        booking.Id), cancellationToken);
+                    ptTrainerNotifs.Add((ptTrainerUserId.Value, tTitle, tContent));
+                }
             }
             else if (booking.ClassSessionId.HasValue)
             {
@@ -379,6 +433,10 @@ public class FreezeRequestService : IFreezeRequestService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _realtimeNotifier.NotifyUsersAsync(new[] { memberUserId }, approvedTitle, approvedContent, cancellationToken);
+        foreach (var pn in ptTrainerNotifs)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { pn.UserId }, pn.Title, pn.Content, cancellationToken);
+        }
 
         return MapFreezeDto(freeze, member.User.FullName, member.User.Phone, autoCancelledCount);
     }
@@ -524,7 +582,8 @@ public class FreezeRequestService : IFreezeRequestService
             HandledBy = f.HandledBy,
             HandledByName = f.Handler?.User?.FullName,
             CreatedAt = SchedulingHelpers.Utc(f.CreatedAt),
-            HandledAt = null
+            HandledAt = SchedulingHelpers.Utc(f.HandledAt),
+            Note = f.Note
         };
     }
 }

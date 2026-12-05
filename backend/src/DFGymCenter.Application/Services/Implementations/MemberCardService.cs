@@ -20,7 +20,9 @@ public class MemberCardService : IMemberCardService
     private readonly IMemberCardRepository _memberCardRepository;
     private readonly IMemberRepository _memberRepository;
     private readonly IUserRepository _userRepository;
+    private readonly IStaffRepository _staffRepository;
     private readonly INotificationRepository _notificationRepository;
+    private readonly IRealtimeNotifier _realtimeNotifier;
     private readonly IAppDbContext _context;
     private readonly IUnitOfWork _unitOfWork;
 
@@ -28,14 +30,18 @@ public class MemberCardService : IMemberCardService
         IMemberCardRepository memberCardRepository,
         IMemberRepository memberRepository,
         IUserRepository userRepository,
+        IStaffRepository staffRepository,
         INotificationRepository notificationRepository,
+        IRealtimeNotifier realtimeNotifier,
         IAppDbContext context,
         IUnitOfWork unitOfWork)
     {
         _memberCardRepository = memberCardRepository;
         _memberRepository = memberRepository;
         _userRepository = userRepository;
+        _staffRepository = staffRepository;
         _notificationRepository = notificationRepository;
+        _realtimeNotifier = realtimeNotifier;
         _context = context;
         _unitOfWork = unitOfWork;
     }
@@ -135,18 +141,22 @@ public class MemberCardService : IMemberCardService
             MemberId = member.Id,
             CardCode = newCardCode,
             Status = "ACTIVE",
+            CreatedAt = DateTime.UtcNow,
             Member = member
         };
 
         member.MemberCards.Add(newCard);
         await _memberCardRepository.AddAsync(newCard, cancellationToken);
 
+        const string issueTitle = "Đã cấp thẻ hội viên mới";
+        var issueContent = $"Thẻ hội viên mới của bạn ({newCardCode}) đã được kích hoạt (ACTIVE). Các thẻ cũ đã được vô hiệu hóa.";
+
         await _notificationRepository.AddAsync(new Notification
         {
             UserId = member.UserId,
             Type = "SUCCESS",
-            Title = "Đã cấp thẻ hội viên mới",
-            Content = $"Thẻ hội viên mới của bạn ({newCardCode}) đã được kích hoạt (ACTIVE). Các thẻ cũ đã được vô hiệu hóa.",
+            Title = issueTitle,
+            Content = issueContent,
             RefType = "MEMBER_CARD",
             RefId = newCard.Id,
             IsRead = false,
@@ -154,6 +164,7 @@ public class MemberCardService : IMemberCardService
         }, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await _realtimeNotifier.NotifyUsersAsync(new[] { member.UserId }, issueTitle, issueContent, cancellationToken);
 
         var refreshedMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(member.Id, cancellationToken) ?? member;
         return MapToDto(newCard, refreshedMember);
@@ -258,7 +269,32 @@ public class MemberCardService : IMemberCardService
             CreatedAt = DateTime.UtcNow
         }, cancellationToken);
 
+        var notifyUserIds = new List<Guid> { card.Member.UserId };
+        if (targetStatus == "LOST" && !isStaffOrAdmin)
+        {
+            var allStaff = await _staffRepository.GetAllAsync(cancellationToken);
+            var staffUserIds = allStaff.Select(s => s.UserId).Where(id => id != Guid.Empty).Distinct().ToList();
+            const string staffTitle = "Hội viên báo mất thẻ";
+            var staffContent = $"Hội viên {card.Member.User?.FullName ?? "Hội viên"} vừa báo mất thẻ {card.CardCode}. Cần hỗ trợ cấp lại thẻ mới khi khách đến quầy.";
+            foreach (var staffUid in staffUserIds)
+            {
+                await _notificationRepository.AddAsync(new Notification
+                {
+                    UserId = staffUid,
+                    Type = "WARNING",
+                    Title = staffTitle,
+                    Content = staffContent,
+                    RefType = "MEMBER_CARD",
+                    RefId = card.Id,
+                    IsRead = false,
+                    CreatedAt = DateTime.UtcNow
+                }, cancellationToken);
+                notifyUserIds.Add(staffUid);
+            }
+        }
+
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await _realtimeNotifier.NotifyUsersAsync(notifyUserIds, statusTitle, statusMessage, cancellationToken);
 
         var updatedMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(card.MemberId, cancellationToken) ?? card.Member;
         return MapToDto(card, updatedMember);
@@ -290,25 +326,40 @@ public class MemberCardService : IMemberCardService
     private static MemberCard SelectPrimaryCard(ICollection<MemberCard> cards)
     {
         return cards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-            ?? cards.FirstOrDefault(c => c.Status.Equals("LOCKED", StringComparison.OrdinalIgnoreCase))
-            ?? cards.First();
+            ?? cards.OrderByDescending(c => c.CreatedAt).First();
     }
 
     private static MemberCardDto MapToDto(MemberCard card, Member member)
     {
-        var latestMembership = member.Memberships?
-            .OrderByDescending(ms => ms.EndDate)
-            .FirstOrDefault();
+        var gymMemberships = member.Memberships?
+            .Where(ms => ms.Plan == null || !SchedulingHelpers.IsPtPlan(ms.Plan.PlanType))
+            .ToList() ?? new List<Membership>();
+
+        var latestMembership =
+            gymMemberships
+                .Where(ms => ms.Status == MembershipStatus.Active || ms.Status == MembershipStatus.Frozen)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? gymMemberships
+                .Where(ms => ms.Status != MembershipStatus.Cancelled)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? member.Memberships?
+                .Where(ms => ms.Status == MembershipStatus.Active)
+                .OrderByDescending(ms => ms.EndDate)
+                .FirstOrDefault()
+            ?? member.Memberships?.OrderByDescending(ms => ms.EndDate).FirstOrDefault();
 
         var allCards = member.MemberCards?
             .OrderByDescending(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-            .ThenBy(c => c.Status)
+            .ThenByDescending(c => c.CreatedAt)
             .Select(c => new MemberCardSummaryDto
             {
                 Id = c.Id,
                 MemberId = c.MemberId,
                 CardCode = c.CardCode,
-                Status = c.Status.ToUpperInvariant()
+                Status = c.Status.ToUpperInvariant(),
+                CreatedAt = SchedulingHelpers.Utc(c.CreatedAt)
             })
             .ToList();
 

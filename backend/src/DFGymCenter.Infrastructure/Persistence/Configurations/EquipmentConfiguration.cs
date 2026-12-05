@@ -15,6 +15,9 @@ public class EquipmentConfiguration : IEntityTypeConfiguration<Equipment>
             .HasColumnName("Branch_Id")
             .IsRequired();
 
+        builder.Property(e => e.Code)
+            .HasMaxLength(50);
+
         builder.Property(e => e.Name)
             .IsRequired()
             .HasMaxLength(150);
@@ -26,6 +29,11 @@ public class EquipmentConfiguration : IEntityTypeConfiguration<Equipment>
         builder.Property(e => e.Status)
             .HasConversion<string>()
             .HasMaxLength(30)
+            .IsRequired();
+
+        builder.Property(e => e.CreatedAt)
+            .HasColumnName("Created_At")
+            .HasDefaultValueSql("NOW()")
             .IsRequired();
 
         builder.HasOne(e => e.Branch)

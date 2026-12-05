@@ -20,7 +20,9 @@ public class EquipmentIssueRepository : GenericRepository<EquipmentIssue>, IEqui
         var query = _context.EquipmentIssues
             .AsNoTracking()
             .Include(i => i.Equipment)
-            .Include(i => i.Logs)
+            .Include(i => i.Reporter).ThenInclude(r => r!.User)
+            .Include(i => i.Handler).ThenInclude(h => h!.User)
+            .Include(i => i.Logs).ThenInclude(l => l.Staff!).ThenInclude(s => s.User)
             .AsQueryable();
 
         if (equipmentId.HasValue)
@@ -38,8 +40,9 @@ public class EquipmentIssueRepository : GenericRepository<EquipmentIssue>, IEqui
     {
         return await _context.EquipmentIssues
             .Include(i => i.Equipment)
-            .Include(i => i.Reporter)
-            .Include(i => i.Logs)
+            .Include(i => i.Reporter).ThenInclude(r => r!.User)
+            .Include(i => i.Handler).ThenInclude(h => h!.User)
+            .Include(i => i.Logs).ThenInclude(l => l.Staff!).ThenInclude(s => s.User)
             .FirstOrDefaultAsync(i => i.Id == id, cancellationToken);
     }
 
@@ -56,5 +59,37 @@ public class EquipmentIssueRepository : GenericRepository<EquipmentIssue>, IEqui
                 i.Equipment.BranchId == branchId &&
                 (i.Status == IssueStatus.Open || i.Status == IssueStatus.Investigating),
                 cancellationToken);
+    }
+
+    public async Task<bool> HasActiveIssuesAsync(
+        Guid equipmentId,
+        Guid? excludeIssueId = null,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.EquipmentIssues
+            .AsNoTracking()
+            .AnyAsync(i =>
+                i.EquipmentId == equipmentId &&
+                (i.Status == IssueStatus.Open || i.Status == IssueStatus.Investigating) &&
+                (!excludeIssueId.HasValue || i.Id != excludeIssueId.Value),
+                cancellationToken);
+    }
+
+    public async Task<bool> AnyByEquipmentIdAsync(Guid equipmentId, CancellationToken cancellationToken = default)
+    {
+        return await _context.EquipmentIssues
+            .AsNoTracking()
+            .AnyAsync(i => i.EquipmentId == equipmentId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<EquipmentIssue>> GetActiveByEquipmentIdAsync(
+        Guid equipmentId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.EquipmentIssues
+            .Where(i =>
+                i.EquipmentId == equipmentId &&
+                (i.Status == IssueStatus.Open || i.Status == IssueStatus.Investigating))
+            .ToListAsync(cancellationToken);
     }
 }

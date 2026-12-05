@@ -11,7 +11,35 @@ public record ReportOverviewDto(
     List<HourlyCheckinDto> Hours,
     List<ClassReportDto> Classes,
     List<TrainerReportDto> Trainers,
-    List<RecentPaymentDto> RecentPayments
+    List<RecentPaymentDto> RecentPayments,
+    int TodayCheckinCount = 0,
+    double RenewalRate = 0,
+    List<DailyRevenueDto>? DailyRevenue = null,
+    List<YearlyRevenueDto>? YearlyRevenue = null,
+    List<PlanRevenueDto>? PlanRevenue = null,
+    List<PlanUsageDto>? EquipmentStatus = null
+);
+
+public record DailyRevenueDto(
+    string Date,
+    string Label,
+    decimal Membership,
+    decimal Pt,
+    decimal Total
+);
+
+public record YearlyRevenueDto(
+    string Year,
+    decimal Membership,
+    decimal Pt,
+    decimal Total
+);
+
+public record PlanRevenueDto(
+    string PlanName,
+    string PlanType,
+    int SalesCount,
+    decimal Amount
 );
 
 public record BranchPresenceDto(

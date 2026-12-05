@@ -44,6 +44,26 @@ public class EquipmentsController : ApiControllerBase
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
+    [HttpPut("{id:guid}")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    public async Task<ActionResult<EquipmentDto>> Update(
+        Guid id,
+        [FromBody] UpdateEquipmentDto dto,
+        CancellationToken ct)
+    {
+        var updated = await _equipmentService.UpdateAsync(id, dto, ct);
+        return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
+    {
+        var found = await _equipmentService.DeleteAsync(id, ct);
+        if (!found) return NotFound(new { message = "Không tìm thấy thiết bị." });
+        return Ok(new { message = "Đã xóa hoặc thanh lý thiết bị thành công." });
+    }
+
     [HttpPatch("{id:guid}/status")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     public async Task<ActionResult<EquipmentDto>> UpdateStatus(
@@ -51,7 +71,10 @@ public class EquipmentsController : ApiControllerBase
         [FromBody] UpdateEquipmentStatusDto dto,
         CancellationToken ct)
     {
-        var updated = await _equipmentService.UpdateStatusAsync(id, dto.Status, ct);
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        Guid? userId = Guid.TryParse(userIdStr, out var uid) ? uid : null;
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var updated = await _equipmentService.UpdateStatusAsync(id, dto.Status, userId, role, ct);
         return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
     }
 

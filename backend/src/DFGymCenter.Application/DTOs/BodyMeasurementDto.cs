@@ -28,6 +28,7 @@ public class CreateBodyMeasurementRequest
     public decimal? Waist { get; set; }
     public decimal? Chest { get; set; }
     public decimal? Hips { get; set; }
+    public Dictionary<string, decimal>? Values { get; set; }
     public string? Note { get; set; }
     public DateTime? MeasuredAt { get; set; }
 }

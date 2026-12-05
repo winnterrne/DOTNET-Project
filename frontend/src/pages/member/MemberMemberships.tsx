@@ -228,10 +228,14 @@ export function MemberMemberships() {
       : apiBranches.filter((b) => plan.branchIds.includes(b.id));
     if (allowed.length <= 1) {
       const br = allowed[0] ?? apiBranches[0];
+      if (!br) {
+        toast('Chưa tải được danh sách chi nhánh khả dụng. Vui lòng thử làm mới trang.', 'error');
+        return;
+      }
       setApiPay({
         plan,
-        branchId: br?.id ?? '',
-        branchName: br?.name ?? 'Hệ thống DFGymCenter',
+        branchId: br.id,
+        branchName: br.name,
       });
     } else {
       setApiBranchPick(plan);
@@ -268,7 +272,6 @@ export function MemberMemberships() {
     <>
       <PageHead
         title="Gói tập của tôi"
-        desc="Mua, gia hạn, tạm ngưng gói hội viên và quản lý gói PT 1-kèm-1."
         actions={
           apiMode ? (
             <button className="btn sm" onClick={loadFromApi} disabled={loading}>

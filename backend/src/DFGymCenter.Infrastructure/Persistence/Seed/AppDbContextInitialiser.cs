@@ -447,7 +447,8 @@ public class AppDbContextInitialiser
                 ("EXPIRY_REMINDER_DAYS", "7", "INT", "Số ngày trước hạn gói để nhắc gia hạn"),
                 ("LOW_PT_SESSIONS_THRESHOLD", "2", "INT", "Ngưỡng số buổi PT còn lại để nhắc mua thêm"),
                 ("PT_CONFIRM_TIMEOUT_HOURS", "4", "INT", "Thời gian tối đa HLV phải xác nhận lịch hẹn PT trước giờ tập"),
-                ("CLASS_GENERATE_WEEKS_AHEAD", "4", "INT", "Số tuần tự động sinh trước lịch buổi học (ClassSession)")
+                ("CLASS_GENERATE_WEEKS_AHEAD", "4", "INT", "Số tuần tự động sinh trước lịch buổi học (ClassSession)"),
+                ("CHURN_THRESHOLD_DAYS", "30", "INT", "Số ngày quá hạn không gia hạn tính là hội viên rời đi")
             };
             var existingSettingKeys = await _context.SystemSettings
                 .Where(s => s.BranchId == null || s.BranchId == firstBranch.Id)

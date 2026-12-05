@@ -45,5 +45,10 @@ public class MembershipPlanConfiguration : IEntityTypeConfiguration<MembershipPl
 
         builder.Property(mp => mp.PtSessions)
             .HasColumnName("Pt_Sessions");
+
+        builder.Property(mp => mp.IsActive)
+            .HasColumnName("Is_Active")
+            .HasDefaultValue(true)
+            .IsRequired();
     }
 }

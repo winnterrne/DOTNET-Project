@@ -41,13 +41,17 @@ public class BranchService : IBranchService
 
     public async Task<BranchDto> CreateBranchAsync(CreateBranchDto dto, CancellationToken cancellationToken = default)
     {
+        var operatingHours = string.IsNullOrWhiteSpace(dto.OperatingHours) ? "05:30 - 22:00" : dto.OperatingHours.Trim();
+        var (openTime, closeTime) = ParseOperatingHours(operatingHours);
         var branch = new Branch
         {
             Name = dto.Name.Trim(),
             District = dto.District.Trim(),
             Address = dto.Address.Trim(),
             PhoneNumber = dto.PhoneNumber.Trim(),
-            OperatingHours = string.IsNullOrWhiteSpace(dto.OperatingHours) ? "05:30 - 22:00" : dto.OperatingHours.Trim(),
+            OperatingHours = operatingHours,
+            OpenTime = openTime,
+            CloseTime = closeTime,
             RoomsJson = SerializeRooms(dto.Rooms),
             IsActive = true,
             Status = "ACTIVE"
@@ -69,6 +73,9 @@ public class BranchService : IBranchService
         branch.Address = dto.Address.Trim();
         branch.PhoneNumber = dto.PhoneNumber.Trim();
         branch.OperatingHours = string.IsNullOrWhiteSpace(dto.OperatingHours) ? branch.OperatingHours : dto.OperatingHours.Trim();
+        var (openTime, closeTime) = ParseOperatingHours(branch.OperatingHours);
+        branch.OpenTime = openTime;
+        branch.CloseTime = closeTime;
         if (dto.Rooms != null)
             branch.RoomsJson = SerializeRooms(dto.Rooms);
         branch.IsActive = dto.IsActive;
@@ -123,6 +130,21 @@ public class BranchService : IBranchService
         branch.IsActive,
         ParseRooms(branch.RoomsJson)
     );
+
+    private static (TimeSpan Open, TimeSpan Close) ParseOperatingHours(string? raw)
+    {
+        if (!string.IsNullOrWhiteSpace(raw))
+        {
+            var parts = raw.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length == 2 &&
+                TimeSpan.TryParse(parts[0], out var open) &&
+                TimeSpan.TryParse(parts[1], out var close))
+            {
+                return (open, close);
+            }
+        }
+        return (new TimeSpan(5, 30, 0), new TimeSpan(22, 0, 0));
+    }
 
     private static string? SerializeRooms(IReadOnlyList<string>? rooms)
     {

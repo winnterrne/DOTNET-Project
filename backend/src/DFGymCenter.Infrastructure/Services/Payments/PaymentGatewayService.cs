@@ -416,20 +416,77 @@ public class PaymentGatewayService : IPaymentGatewayService
     private async Task CompletePaymentAndActivateMembershipAsync(Payment payment, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
+        var todayVn = now.AddHours(7).Date;
+
+        // Chặn race condition khi VerifyReturn hoặc Callback gọi song song (ví dụ React StrictMode)
+        if (payment.Id != Guid.Empty && _context.Entry(payment).State != EntityState.Added)
+        {
+            var claimed = await _context.Payments
+                .Where(p => p.Id == payment.Id && p.Status != PaymentStatus.Completed)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.Status, PaymentStatus.Completed)
+                    .SetProperty(p => p.PaidAt, now)
+                    .SetProperty(p => p.FailureReason, (string?)null), ct);
+
+            if (claimed == 0)
+            {
+                await _context.Entry(payment).ReloadAsync(ct);
+                await _context.Entry(payment.Membership).ReloadAsync(ct);
+                return;
+            }
+        }
+
         payment.Status = PaymentStatus.Completed;
         payment.PaidAt = now;
         payment.FailureReason = null;
 
         var membership = payment.Membership;
+        var targetPlanType = membership.Plan?.PlanType ?? "MEMBERSHIP";
+        var isPtTarget = targetPlanType.Equals("PT", StringComparison.OrdinalIgnoreCase)
+            || targetPlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
+
+        if (membership.Status == MembershipStatus.Pending && membership.Plan != null)
+        {
+            var durationDays = Math.Max(1, membership.Plan.DurationDays);
+            if (!isPtTarget)
+            {
+                var latestValidGym = await _context.Memberships
+                    .Include(m => m.Plan)
+                    .Where(m => m.MemberId == membership.MemberId
+                                && m.Id != membership.Id
+                                && (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen)
+                                && m.EndDate.Date >= todayVn
+                                && m.Plan != null
+                                && !m.Plan.PlanType.Equals("PT", StringComparison.OrdinalIgnoreCase)
+                                && !m.Plan.PlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(m => m.EndDate)
+                    .FirstOrDefaultAsync(ct);
+
+                if (latestValidGym != null)
+                {
+                    membership.RenewedFromId = latestValidGym.Id;
+                    var start = latestValidGym.EndDate.Date.AddDays(1);
+                    membership.StartDate = DateTime.SpecifyKind(start, DateTimeKind.Utc);
+                    membership.EndDate = DateTime.SpecifyKind(start.AddDays(durationDays), DateTimeKind.Utc);
+                }
+                else if (membership.StartDate.Date < todayVn)
+                {
+                    membership.StartDate = DateTime.SpecifyKind(todayVn, DateTimeKind.Utc);
+                    membership.EndDate = DateTime.SpecifyKind(todayVn.AddDays(durationDays), DateTimeKind.Utc);
+                }
+            }
+            else if (membership.StartDate.Date < todayVn)
+            {
+                membership.StartDate = DateTime.SpecifyKind(todayVn, DateTimeKind.Utc);
+                membership.EndDate = DateTime.SpecifyKind(todayVn.AddDays(durationDays), DateTimeKind.Utc);
+            }
+        }
+
         membership.Status = MembershipStatus.Active;
         if (membership.Plan != null && membership.RemainingSessions < membership.Plan.PtSessions)
         {
             membership.RemainingSessions = membership.Plan.PtSessions;
         }
-
-        var targetPlanType = membership.Plan?.PlanType ?? "MEMBERSHIP";
-        var isPtTarget = targetPlanType.Equals("PT", StringComparison.OrdinalIgnoreCase)
-            || targetPlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
 
         var stalePendings = await _context.Memberships
             .Include(m => m.Plan)

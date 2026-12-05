@@ -42,8 +42,10 @@ export function mapNotificationType(type?: string): Notification['type'] {
   if (
     t.includes('danger') ||
     t.includes('error') ||
+    t.includes('failed') ||
     t.includes('rejected') ||
-    t.includes('expired')
+    t.includes('expired') ||
+    t.includes('noshow')
   ) {
     return 'danger';
   }
@@ -69,11 +71,21 @@ export function resolveNotificationLink(n: NotificationApiDto, role?: Role): str
   if (ref.includes('freeze')) {
     return role === 'receptionist' ? '/staff/freeze' : '/member/memberships';
   }
+  if (ref.includes('payment')) {
+    return role === 'admin' ? '/admin/payments' : '/member/payments';
+  }
   if (ref.includes('membership')) {
     return '/member/memberships';
   }
   if (ref.includes('card')) {
     return role === 'receptionist' ? '/staff/member-cards' : '/member/card';
+  }
+  if (ref.includes('rule')) {
+    return role === 'admin' ? '/admin/settings' : '/member/rules';
+  }
+  if (ref.includes('session')) {
+    if (role === 'trainer') return '/trainer/classes';
+    return '/member/bookings';
   }
   if (ref.includes('booking') || ref.includes('waitlist') || ref.includes('class')) {
     if (role === 'trainer') return '/trainer/requests';

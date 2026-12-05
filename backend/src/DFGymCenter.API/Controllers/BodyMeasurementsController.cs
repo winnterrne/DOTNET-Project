@@ -65,9 +65,11 @@ public class BodyMeasurementsController : ApiControllerBase
 
     [HttpGet("metric-types")]
     [AllowAnonymous]
-    public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetMetricTypes(CancellationToken cancellationToken)
+    public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetMetricTypes(
+        [FromQuery] bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
-        var list = await _measurementService.GetMetricTypesAsync(cancellationToken);
+        var list = await _measurementService.GetMetricTypesAsync(includeInactive, cancellationToken);
         return Ok(list);
     }
 

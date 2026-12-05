@@ -460,7 +460,7 @@ public class ClassAttendanceService : IClassAttendanceService
         var duration = Math.Max(15, (int)Math.Round((endAt - startAt).TotalMinutes));
 
         var activeSeatBookings = s.Bookings?
-            .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended || b.Status == BookingStatus.NoShow)
+            .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended)
             .ToList() ?? new List<Booking>();
 
         var bookedCount = activeSeatBookings.Count;
@@ -470,6 +470,10 @@ public class ClassAttendanceService : IClassAttendanceService
         var hoursUntilStart = (startAt - nowUtc).TotalHours;
         var isCancelled = s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
         var isCompleted = s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase);
+        if (!isCancelled && hoursUntilStart <= 0.5)
+        {
+            waitCount += s.WaitlistEntries?.Count(w => w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)) ?? 0;
+        }
         var reviews = gc.Reviews?.ToList() ?? new List<Review>();
         var avgRating = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.Rating), 1) : 5.0;
 

@@ -195,6 +195,7 @@ export function MemberCardWidget({
               value={cardCode}
               size={compact ? 112 : 128}
               status={cardStatus}
+              showCaption={!compact}
             />
           </div>
         </div>

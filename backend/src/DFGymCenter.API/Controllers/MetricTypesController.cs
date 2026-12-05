@@ -18,9 +18,11 @@ public class MetricTypesController : ApiControllerBase
 
     [HttpGet]
     [AllowAnonymous]
-    public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetAll(CancellationToken cancellationToken)
+    public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetAll(
+        [FromQuery] bool includeInactive = false,
+        CancellationToken cancellationToken = default)
     {
-        return Ok(await _measurementService.GetMetricTypesAsync(cancellationToken));
+        return Ok(await _measurementService.GetMetricTypesAsync(includeInactive, cancellationToken));
     }
 
     [HttpPost]

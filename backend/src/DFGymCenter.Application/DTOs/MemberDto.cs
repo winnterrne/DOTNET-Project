@@ -23,3 +23,9 @@ public class MemberDto
     public DateTime? EndDate { get; set; }
     public int RemainingSessions { get; set; }
 }
+
+public class MemberDetailDto : MemberDto
+{
+    public IReadOnlyList<MembershipDto> Memberships { get; set; } = Array.Empty<MembershipDto>();
+    public IReadOnlyList<CheckinDto> RecentCheckins { get; set; } = Array.Empty<CheckinDto>();
+}

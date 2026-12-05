@@ -7,6 +7,7 @@ export interface MemberCardSummaryDto {
   memberId: string;
   cardCode: string;
   status: MemberCardStatus;
+  createdAt?: string;
 }
 
 export interface MemberCardDto {

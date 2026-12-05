@@ -42,6 +42,12 @@ public class FreezeRequestConfiguration : IEntityTypeConfiguration<FreezeRequest
             .HasColumnName("Created_At")
             .IsRequired();
 
+        builder.Property(fr => fr.HandledAt)
+            .HasColumnName("Handled_At");
+
+        builder.Property(fr => fr.Note)
+            .HasMaxLength(500);
+
         builder.HasOne(fr => fr.Membership)
             .WithMany(m => m.FreezeRequests)
             .HasForeignKey(fr => fr.MembershipId)

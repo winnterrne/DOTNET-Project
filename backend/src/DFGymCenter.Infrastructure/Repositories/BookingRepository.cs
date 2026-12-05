@@ -61,6 +61,8 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
             .Include(b => b.Availability)
                 .ThenInclude(a => a!.Trainer)
                     .ThenInclude(t => t.Branch)
+            .Include(b => b.Checkin)
+            .Include(b => b.Review)
             .Where(b => b.MemberId == memberId)
             .AsNoTracking();
 
@@ -139,7 +141,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
         return await _context.Bookings
             .Include(b => b.ClassSession).ThenInclude(cs => cs!.GymClass)
             .Include(b => b.Availability).ThenInclude(a => a!.Trainer)
-            .Where(b => b.MemberId == memberId && b.Status == BookingStatus.Confirmed)
+            .Where(b => b.MemberId == memberId && b.Status == BookingStatus.Confirmed && b.Checkin == null)
             .Where(b =>
                 (b.Type == BookingType.Class
                     && b.ClassSession != null
@@ -241,8 +243,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
             .CountAsync(b =>
                 b.ClassSessionId == classSessionId &&
                 (b.Status == BookingStatus.Confirmed ||
-                 b.Status == BookingStatus.Attended ||
-                 b.Status == BookingStatus.NoShow),
+                 b.Status == BookingStatus.Attended),
                 cancellationToken);
     }
 
@@ -257,7 +258,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
 
         var query = _context.Bookings
             .Include(b => b.ClassSession).ThenInclude(cs => cs!.GymClass)
-            .Include(b => b.Availability)
+            .Include(b => b.Availability).ThenInclude(a => a!.Trainer).ThenInclude(t => t.User)
             .Include(b => b.Membership)
             .Where(b => idList.Contains(b.MemberId) &&
                         (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed));

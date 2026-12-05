@@ -320,6 +320,11 @@ public class GymClassService : IGymClassService
         {
             _classRepository.Delete(gymClass);
         }
+        else
+        {
+            gymClass.IsActive = false;
+            _classRepository.Update(gymClass);
+        }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -946,12 +951,11 @@ public class GymClassService : IGymClassService
             if (session.Status == "CANCELLED") return MapToSessionDto(session);
 
             session.Status = "CANCELLED";
-            var activeBookings = session.Bookings.Where(b => b.Status != BookingStatus.Cancelled).ToList();
+            var activeBookings = session.Bookings.Where(b => b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.AutoCancelled).ToList();
             foreach (var booking in activeBookings)
             {
-                booking.Status = BookingStatus.Cancelled;
+                booking.Status = BookingStatus.AutoCancelled;
                 booking.CancelledAt = DateTime.UtcNow;
-                if (booking.Membership != null) booking.Membership.RemainingSessions += 1;
             }
 
             var waitingEntries = session.WaitlistEntries.Where(w => w.Status == "WAITING").ToList();
@@ -959,6 +963,7 @@ public class GymClassService : IGymClassService
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+            var sessionStartVnStr = SchedulingHelpers.Utc(session.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm");
             var trainerUserId = session.Trainer?.UserId;
             if (trainerUserId.HasValue)
             {
@@ -966,7 +971,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendNotificationAsync(
                     trainerUserId.Value,
                     "Buổi học đã bị hủy",
-                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} đã bị hủy bởi quản trị viên{reasonText}.",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {sessionStartVnStr} đã bị hủy bởi quản trị viên{reasonText}.",
                     "WARNING",
                     "ClassSession",
                     session.Id,
@@ -979,7 +984,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendBulkNotificationAsync(
                     bookedMemberUserIds,
                     "Buổi học đã bị hủy - Hoàn lượt tập",
-                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} đã bị hủy. Lượt học của bạn đã được hoàn lại vào gói tập.",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {sessionStartVnStr} đã bị hủy. Lịch đặt của bạn đã được hủy và hoàn lại hạn mức tháng (nếu có).",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -992,7 +997,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendBulkNotificationAsync(
                     waitlistUserIds,
                     "Lớp học trong danh sách chờ đã bị hủy",
-                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} bạn đang chờ đã bị hủy bởi trung tâm.",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {sessionStartVnStr} bạn đang chờ đã bị hủy bởi trung tâm.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1056,6 +1061,10 @@ public class GymClassService : IGymClassService
             .Distinct()
             .ToList();
 
+        var newStartVnStr = SchedulingHelpers.Utc(newStart).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm");
+        var newEndTimeVnStr = SchedulingHelpers.Utc(newEnd).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm");
+        var updatedStartVnStr = SchedulingHelpers.Utc(session.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm");
+
         if (timeChanged)
         {
             if (session.Trainer?.UserId != null)
@@ -1063,7 +1072,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendNotificationAsync(
                     session.Trainer.UserId,
                     "Thay đổi lịch dạy lớp",
-                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStart:dd/MM/yyyy HH:mm} - {newEnd:HH:mm}.",
+                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStartVnStr} - {newEndTimeVnStr}.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1075,7 +1084,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendBulkNotificationAsync(
                     activeMemberUserIds,
                     "Thay đổi lịch học",
-                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStart:dd/MM/yyyy HH:mm} - {newEnd:HH:mm}.",
+                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStartVnStr} - {newEndTimeVnStr}.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1090,7 +1099,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendNotificationAsync(
                     oldTrainerUserId,
                     "Thay đổi lịch dạy",
-                    $"Bạn đã được phân công người dạy thay cho buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm}.",
+                    $"Bạn đã được phân công người dạy thay cho buổi học lớp '{session.GymClass.Name}' vào ngày {updatedStartVnStr}.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1102,7 +1111,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendNotificationAsync(
                     newTrainerUserId.Value,
                     "Phân công dạy thay buổi học",
-                    $"Bạn được phân công dạy thay buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm}.",
+                    $"Bạn được phân công dạy thay buổi học lớp '{session.GymClass.Name}' vào ngày {updatedStartVnStr}.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1114,7 +1123,7 @@ public class GymClassService : IGymClassService
                 await _notificationService.SendBulkNotificationAsync(
                     activeMemberUserIds,
                     "Thay đổi huấn luyện viên",
-                    $"Buổi học lớp '{session.GymClass.Name}' ngày {session.StartAt:dd/MM/yyyy HH:mm} sẽ do HLV {newTrainerName} phụ trách giảng dạy.",
+                    $"Buổi học lớp '{session.GymClass.Name}' ngày {updatedStartVnStr} sẽ do HLV {newTrainerName} phụ trách giảng dạy.",
                     "INFO",
                     "ClassSession",
                     session.Id,
@@ -1384,7 +1393,7 @@ public class GymClassService : IGymClassService
             Category = category,
             Color = color,
             UpcomingSessionCount = upcomingSessions.Count,
-            Active = !hasOnlyCancelledFuture,
+            Active = c.IsActive && !hasOnlyCancelledFuture,
             AverageRating = avgRating,
             ReviewCount = reviews.Count
         };
@@ -1403,8 +1412,7 @@ public class GymClassService : IGymClassService
         var activeSeatBookings = s.Bookings?
             .Where(b =>
                 b.Status == BookingStatus.Confirmed ||
-                b.Status == BookingStatus.Attended ||
-                b.Status == BookingStatus.NoShow)
+                b.Status == BookingStatus.Attended)
             .ToList() ?? new List<Booking>();
 
         var bookedCount = activeSeatBookings.Count;
@@ -1420,6 +1428,10 @@ public class GymClassService : IGymClassService
         var hoursUntilStart = (startAt - nowUtc).TotalHours;
         var isCancelled = s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
         var isCompleted = s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase);
+        var expiredStandbyCount = (!isCancelled && hoursUntilStart <= 0.5)
+            ? (s.WaitlistEntries?.Count(w => w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)) ?? 0)
+            : 0;
+        var displayWaitlistCount = waitingEntries.Count + expiredStandbyCount;
 
         var canJoinWaitlist = !isCancelled && !isCompleted && bookedCount >= gc.Capacity && hoursUntilStart > waitlistCutoffHours;
 
@@ -1432,7 +1444,11 @@ public class GymClassService : IGymClassService
 
         if (currentMemberId.HasValue)
         {
-            myBooking = activeSeatBookings.FirstOrDefault(b => b.MemberId == currentMemberId.Value);
+            myBooking = s.Bookings?.FirstOrDefault(b =>
+                b.MemberId == currentMemberId.Value &&
+                (b.Status == BookingStatus.Confirmed ||
+                 b.Status == BookingStatus.Attended ||
+                 b.Status == BookingStatus.NoShow));
             myWaitlist = waitingEntries.FirstOrDefault(w => w.MemberId == currentMemberId.Value);
             if (myWaitlist != null)
             {
@@ -1462,7 +1478,7 @@ public class GymClassService : IGymClassService
             Status = s.Status.ToUpperInvariant(),
             BookedCount = bookedCount,
             AvailableSlots = availableSlots,
-            WaitlistCount = waitingEntries.Count,
+            WaitlistCount = displayWaitlistCount,
             AttendanceConfirmed = isCompleted,
             AttendedCount = attendedCount,
             CanJoinWaitlist = canJoinWaitlist,

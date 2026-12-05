@@ -321,10 +321,9 @@ public class ClassBookingService : IClassBookingService
 
                 string? promotedMemberName = null;
 
-                // Option A: Chỉ tự động đôn từ Waitlist nếu còn > T-cutoff (mặc định 8h)
+                // Quy ước 1-B: Mọi lần hủy đều đôn người đầu hàng chờ nếu còn WAITING trước giờ học
                 if (!session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
-                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) &&
-                    hoursUntilStart > waitlistCutoffHours)
+                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
                 {
                     var promo = await TryPromoteNextFromWaitlistAsync(session, nowUtc, ct);
                     if (promo != null)

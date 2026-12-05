@@ -72,10 +72,11 @@ export interface EquipmentReport {
   equipmentId: string;
   branchId: string;
   reporterId: string;
+  reporterName?: string;
   description: string;
   status: ReportStatus;
   createdAt: string;
-  updates: { at: string; by: string; note: string; status: ReportStatus }[];
+  updates: { at: string; by: string; byName?: string; note: string; status: ReportStatus }[];
 }
 
 /** 'all' = áp dụng chung mọi chi nhánh */

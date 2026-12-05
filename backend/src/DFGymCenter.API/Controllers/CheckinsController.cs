@@ -62,7 +62,8 @@ public class CheckinsController : ApiControllerBase
         [FromBody] ManualCheckoutRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _checkinService.CheckOutManualAsync(request, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        var result = await _checkinService.CheckOutManualAsync(request, staffUserId, cancellationToken);
         return Ok(result);
     }
 
@@ -73,7 +74,8 @@ public class CheckinsController : ApiControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var result = await _checkinService.CheckOutByIdAsync(id, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        var result = await _checkinService.CheckOutByIdAsync(id, staffUserId, cancellationToken);
         return Ok(result);
     }
 
@@ -85,6 +87,17 @@ public class CheckinsController : ApiControllerBase
         CancellationToken cancellationToken)
     {
         var active = await _checkinService.GetActiveCheckinsAsync(branchId, cancellationToken);
+        var canViewPii = User.IsInRole("STAFF") || User.IsInRole("Staff")
+            || User.IsInRole("ADMIN") || User.IsInRole("Admin");
+        if (!canViewPii)
+        {
+            foreach (var item in active)
+            {
+                item.MemberEmail = string.Empty;
+                item.MemberPhone = null;
+                item.Note = null;
+            }
+        }
         return Ok(active);
     }
 
@@ -96,9 +109,12 @@ public class CheckinsController : ApiControllerBase
         [FromQuery] string? method,
         [FromQuery] DateTime? date,
         [FromQuery] string? search,
+        [FromQuery] DateTime? fromDate,
+        [FromQuery] DateTime? toDate,
         CancellationToken cancellationToken)
     {
-        var history = await _checkinService.GetHistoryAsync(branchId, method, date, search, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        var history = await _checkinService.GetHistoryAsync(branchId, method, date, search, fromDate, toDate, staffUserId, cancellationToken);
         return Ok(history);
     }
 

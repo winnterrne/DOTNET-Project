@@ -93,7 +93,8 @@ public class MembershipPlanService : IMembershipPlanService
             MaxFreezeDays = isPt ? 0 : Math.Max(0, request.MaxFreezeDays),
             IsAllBranches = request.IsAllBranches,
             PlanType = normalizedType,
-            PtSessions = Math.Max(0, request.PtSessions)
+            PtSessions = Math.Max(0, request.PtSessions),
+            IsActive = request.IsActive
         };
 
         if (!request.IsAllBranches)
@@ -141,6 +142,7 @@ public class MembershipPlanService : IMembershipPlanService
         plan.IsAllBranches = request.IsAllBranches;
         plan.PlanType = normalizedType;
         plan.PtSessions = Math.Max(0, request.PtSessions);
+        plan.IsActive = request.IsActive;
 
         if (plan.PlanBranches.Count > 0)
         {

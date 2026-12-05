@@ -91,7 +91,7 @@ export function StaffIssueCardModal({
               {issuedCode}
             </div>
           </div>
-          <QRCodeDisplay value={issuedCode} size={156} status="ACTIVE" />
+          <QRCodeDisplay value={issuedCode} size={156} status="ACTIVE" showCaption />
           <p className="small muted" style={{ maxWidth: 400 }}>
             Thẻ cũ của hội viên <b>{card.memberName}</b> đã tự động chuyển sang trạng thái{' '}
             <b>{previousCardStatus}</b>. Hội viên có thể sử dụng ngay mã QR mới này tại trang Hồ sơ cá nhân.
