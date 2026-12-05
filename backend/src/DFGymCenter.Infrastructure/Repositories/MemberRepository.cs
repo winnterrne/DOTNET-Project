@@ -21,6 +21,18 @@ public class MemberRepository : GenericRepository<Member>, IMemberRepository
             .FirstOrDefaultAsync(m => m.UserId == userId, cancellationToken);
     }
 
+    public async Task<Member?> GetByUserIdWithUserAsync(
+        Guid userId,
+        bool asNoTracking = false,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Members.Include(m => m.User).AsQueryable();
+        if (asNoTracking)
+            query = query.AsNoTracking();
+
+        return await query.FirstOrDefaultAsync(m => m.UserId == userId, cancellationToken);
+    }
+
     public async Task<Member?> GetByIdOrUserIdWithDetailsAsync(Guid idOrUserId, CancellationToken cancellationToken = default)
     {
         return await _context.Members
@@ -53,6 +65,14 @@ public class MemberRepository : GenericRepository<Member>, IMemberRepository
 
         return await query
             .OrderByDescending(m => m.User.CreatedAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetAllIdsAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.Members
+            .AsNoTracking()
+            .Select(m => m.Id)
             .ToListAsync(cancellationToken);
     }
 

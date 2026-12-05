@@ -36,3 +36,12 @@ obj/
 # Internal notes and defense documentation
 docs/
 
+# Antigravity & AI Agent artifacts and settings
+.agent/
+.agents/
+.antigravity/
+.gemini/
+.agy/
+brain/
+.system_generated/
+*.scratch

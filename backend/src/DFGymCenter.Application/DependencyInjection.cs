@@ -13,6 +13,13 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IMemberCardService, MemberCardService>();
         services.AddScoped<ICheckinService, CheckinService>();
+        services.AddScoped<ITrainerService, TrainerService>();
+        services.AddScoped<IGymClassService, GymClassService>();
+        services.AddScoped<IClassBookingService, ClassBookingService>();
+        services.AddScoped<IPersonalTrainerService, PersonalTrainerService>();
+        services.AddScoped<IReviewService, ReviewService>();
+        services.AddScoped<INutritionService, NutritionService>();
+        services.AddScoped<INotificationService, NotificationService>();
         return services;
     }
 }
