@@ -6,7 +6,10 @@ public interface IGymClassRepository : IGenericRepository<GymClass>
 {
     Task<IReadOnlyList<GymClass>> GetAllWithDetailsAsync(
         Guid? branchId = null,
-        Guid? trainerId = null,
+        CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<GymClass>> GetAllWithDetailsAsync(
+        Guid? branchId,
+        Guid? trainerId,
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<GymClass>> GetAllWithBranchAsync(
         Guid? branchId = null,

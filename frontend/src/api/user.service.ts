@@ -10,6 +10,7 @@ export interface UpdateMemberProfilePayload {
   specialty?: string;
   experienceYears?: number;
   bio?: string;
+  avatarUrl?: string;
 }
 
 export interface CreateStaffPayload {
@@ -24,6 +25,7 @@ export interface CreateStaffPayload {
   specialty?: string;
   experienceYears?: number;
   bio?: string;
+  avatarUrl?: string;
 }
 
 export interface UpdateUserStatusPayload {
@@ -81,6 +83,20 @@ export const userService = {
     return request<ApiUserDto>(`/users/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+  },
+
+  async updateUserByAdmin(id: string, payload: Partial<CreateStaffPayload>): Promise<ApiUserDto> {
+    return request<ApiUserDto>(`/users/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async resetUserPassword(id: string, newPassword?: string): Promise<ApiUserDto> {
+    return request<ApiUserDto>(`/users/${id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ newPassword }),
     });
   },
 

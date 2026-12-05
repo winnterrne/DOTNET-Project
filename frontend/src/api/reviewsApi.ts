@@ -32,21 +32,9 @@ export interface ApiTrainerReviewSummaryDto {
   reviews: ApiReviewDto[];
 }
 
-export interface ApiClassReviewSummaryDto {
-  classId: string;
-  className: string;
-  averageRating: number;
-  totalReviews: number;
-  ratingDistribution: Record<number, number>;
-  reviews: ApiReviewDto[];
-}
-
 export const reviewsApi = {
   getTrainerReviews: (trainerId: string) =>
     request<ApiTrainerReviewSummaryDto>(`/reviews/trainers/${trainerId}`),
-
-  getClassReviews: (classId: string) =>
-    request<ApiClassReviewSummaryDto>(`/reviews/classes/${classId}`),
 
   getMyReviews: () => request<ApiTrainerReviewSummaryDto>('/reviews/me'),
 

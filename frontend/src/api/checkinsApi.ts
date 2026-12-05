@@ -56,7 +56,7 @@ export interface ApiStaffDashboardDto {
 export const checkinsApi = {
   getStaffDashboard: (branchId?: string) => {
     const qs = branchId ? `?branchId=${encodeURIComponent(branchId)}` : '';
-    return request<ApiStaffDashboardDto>(`/checkins/staff-dashboard${qs}`);
+    return request<ApiStaffDashboardDto>(`/staff/dashboard${qs}`);
   },
 
   checkInByCard: (cardCode: string, branchId: string, method: 'QR' | 'Card' = 'QR') =>

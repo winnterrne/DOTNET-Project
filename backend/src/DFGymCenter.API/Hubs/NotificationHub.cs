@@ -9,8 +9,10 @@ public class NotificationHub : Hub
 {
     public override async Task OnConnectedAsync()
     {
-        var userId = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier) ?? Context.User?.FindFirstValue("sub");
-        if(Guid.TryParse(userId, out var parsedId))
+        var userId = Context.User?.FindFirstValue(ClaimTypes.NameIdentifier)
+            ?? Context.User?.FindFirstValue("sub");
+
+        if (Guid.TryParse(userId, out var parsedId))
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{parsedId}");
         }
@@ -20,10 +22,11 @@ public class NotificationHub : Hub
             .Select(r => r.Trim().ToUpperInvariant())
             .Distinct() ?? Enumerable.Empty<string>();
 
-        foreach(var role in roles)
+        foreach (var role in roles)
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"role_{role}");
         }
+
         await base.OnConnectedAsync();
     }
 }

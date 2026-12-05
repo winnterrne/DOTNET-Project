@@ -1,5 +1,5 @@
 using System.Security.Claims;
-using DFGymCenter.Application.DTOs;
+using DFGymCenter.Application.DTOs.Notification;
 using DFGymCenter.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -23,56 +23,62 @@ public class NotificationsController : ApiControllerBase
     }
 
     [HttpGet]
+    [ProducesResponseType(typeof(IEnumerable<NotificationDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IEnumerable<NotificationDto>>> GetMyNotifications(
         [FromQuery] bool unreadOnly = false,
-        CancellationToken ct = default)
+        CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        var list = await _notificationService.GetUserNotificationsAsync(userId.Value, unreadOnly, ct);
+        var list = await _notificationService.GetUserNotificationsAsync(userId.Value, unreadOnly, cancellationToken);
         return Ok(list);
     }
 
     [HttpGet("unread-count")]
-    public async Task<ActionResult> GetUnreadCount(CancellationToken ct = default)
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<ActionResult> GetUnreadCount(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        var count = await _notificationService.GetUnreadCountAsync(userId.Value, ct);
+        var count = await _notificationService.GetUnreadCountAsync(userId.Value, cancellationToken);
         return Ok(new { count });
     }
 
     [HttpPatch("{id:guid}/read")]
-    public async Task<IActionResult> MarkAsRead(Guid id, CancellationToken ct = default)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> MarkAsRead(Guid id, CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        var ok = await _notificationService.MarkAsReadAsync(id, userId.Value, ct);
+        var ok = await _notificationService.MarkAsReadAsync(id, userId.Value, cancellationToken);
         if (!ok) return NotFound(new { message = "Không tìm thấy thông báo." });
 
         return NoContent();
     }
 
     [HttpPatch("read-all")]
-    public async Task<IActionResult> MarkAllAsRead(CancellationToken ct = default)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> MarkAllAsRead(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        await _notificationService.MarkAllAsReadAsync(userId.Value, ct);
+        await _notificationService.MarkAllAsReadAsync(userId.Value, cancellationToken);
         return NoContent();
     }
 
     [HttpDelete]
-    public async Task<IActionResult> DeleteAll(CancellationToken ct = default)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> DeleteAll(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        await _notificationService.DeleteAllAsync(userId.Value, ct);
+        await _notificationService.DeleteAllAsync(userId.Value, cancellationToken);
         return NoContent();
     }
 }

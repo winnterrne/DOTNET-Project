@@ -1,3 +1,4 @@
+using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
@@ -5,13 +6,17 @@ using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Domain.Interfaces;
+using Microsoft.EntityFrameworkCore;
+
+using INotificationService = DFGymCenter.Application.Common.Interfaces.INotificationService;
 
 namespace DFGymCenter.Application.Services.Implementations;
 
 public class GymClassService : IGymClassService
 {
-    private readonly IGymClassRepository _gymClassRepository;
+    private readonly IGymClassRepository _classRepository;
     private readonly IClassSessionRepository _classSessionRepository;
+    private readonly ISessionRepository _sessionRepository;
     private readonly IWaitlistEntryRepository _waitlistEntryRepository;
     private readonly IBookingRepository _bookingRepository;
     private readonly ICheckinRepository _checkinRepository;
@@ -20,13 +25,18 @@ public class GymClassService : IGymClassService
     private readonly ITrainerAvailabilityRepository _trainerAvailabilityRepository;
     private readonly IMemberRepository _memberRepository;
     private readonly INotificationRepository _notificationRepository;
+    private readonly ISystemSettingService _settingService;
+    private readonly IRealtimeNotifier _realtimeNotifier;
     private readonly BusinessRuleOptions _ruleOptions;
     private readonly IClassBookingService _classBookingService;
+    private readonly INotificationService _notificationService;
+    private readonly IAppDbContext _context;
     private readonly IUnitOfWork _unitOfWork;
 
     public GymClassService(
-        IGymClassRepository gymClassRepository,
+        IGymClassRepository classRepository,
         IClassSessionRepository classSessionRepository,
+        ISessionRepository sessionRepository,
         IWaitlistEntryRepository waitlistEntryRepository,
         IBookingRepository bookingRepository,
         ICheckinRepository checkinRepository,
@@ -35,12 +45,17 @@ public class GymClassService : IGymClassService
         ITrainerAvailabilityRepository trainerAvailabilityRepository,
         IMemberRepository memberRepository,
         INotificationRepository notificationRepository,
+        ISystemSettingService settingService,
+        IRealtimeNotifier realtimeNotifier,
         BusinessRuleOptions ruleOptions,
         IClassBookingService classBookingService,
+        INotificationService notificationService,
+        IAppDbContext context,
         IUnitOfWork unitOfWork)
     {
-        _gymClassRepository = gymClassRepository;
+        _classRepository = classRepository;
         _classSessionRepository = classSessionRepository;
+        _sessionRepository = sessionRepository;
         _waitlistEntryRepository = waitlistEntryRepository;
         _bookingRepository = bookingRepository;
         _checkinRepository = checkinRepository;
@@ -49,36 +64,50 @@ public class GymClassService : IGymClassService
         _trainerAvailabilityRepository = trainerAvailabilityRepository;
         _memberRepository = memberRepository;
         _notificationRepository = notificationRepository;
+        _settingService = settingService;
+        _realtimeNotifier = realtimeNotifier;
         _ruleOptions = ruleOptions;
         _classBookingService = classBookingService;
+        _notificationService = notificationService;
+        _context = context;
         _unitOfWork = unitOfWork;
     }
 
-    private int GetWaitlistCutoffHours() =>
-        _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+    private async Task<int> GetWaitlistCutoffHoursAsync(Guid? branchId, CancellationToken ct)
+    {
+        var fallback = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var val = await _settingService.GetIntAsync("WAITLIST_CUTOFF_HOURS", fallback, branchId, ct);
+        return val > 0 ? val : fallback;
+    }
 
-    private int GetCancelDeadlineHours() =>
-        _ruleOptions.CancelDeadlineHours > 0 ? _ruleOptions.CancelDeadlineHours : 4;
+    private async Task<int> GetCancelDeadlineHoursAsync(Guid? branchId, CancellationToken ct)
+    {
+        var fallback = _ruleOptions.CancelDeadlineHours > 0 ? _ruleOptions.CancelDeadlineHours : 4;
+        var val = await _settingService.GetIntAsync("CANCEL_DEADLINE_HOURS", fallback, branchId, ct);
+        return val > 0 ? val : fallback;
+    }
 
-    public async Task<IReadOnlyList<GymClassDto>> GetAllClassesAsync(
+    // ================= OOAD RICH CLASS & SESSION MANAGEMENT =================
+
+    public async Task<IReadOnlyList<GymClassDetailDto>> GetAllClassDetailsAsync(
         Guid? branchId = null,
         Guid? trainerId = null,
         CancellationToken cancellationToken = default)
     {
-        var classes = await _gymClassRepository.GetAllWithDetailsAsync(branchId, trainerId, cancellationToken);
-        return classes.Select(MapClassDto).ToList();
+        var classes = await _classRepository.GetAllWithDetailsAsync(branchId, trainerId, cancellationToken);
+        return classes.Select(MapClassDetailDto).ToList();
     }
 
-    public async Task<GymClassDto> GetClassByIdAsync(
+    public async Task<GymClassDetailDto> GetClassDetailByIdAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var gymClass = await _gymClassRepository.GetByIdWithDetailsAsync(id, cancellationToken)
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(id, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy lớp học nhóm với mã: {id}");
-        return MapClassDto(gymClass);
+        return MapClassDetailDto(gymClass);
     }
 
-    public async Task<GymClassDto> CreateClassAsync(
+    public async Task<GymClassDetailDto> CreateGymClassAsync(
         CreateGymClassRequest request,
         CancellationToken cancellationToken = default)
     {
@@ -118,7 +147,7 @@ public class GymClassService : IGymClassService
             EndTime = endTime
         };
 
-        await _gymClassRepository.AddAsync(gymClass, cancellationToken);
+        await _classRepository.AddAsync(gymClass, cancellationToken);
 
         var weeks = Math.Clamp(request.GenerateWeeks, 1, 12);
         var generatedSessions = await BuildNonConflictingSessionsAsync(
@@ -127,23 +156,26 @@ public class GymClassService : IGymClassService
         foreach (var session in generatedSessions)
             await _classSessionRepository.AddAsync(session, cancellationToken);
 
+        const string assignTitle = "Bạn được phân công lớp học mới";
+        var assignContent = $"Lớp {gymClass.Name} tại {branch.Name} ({gymClass.Room}), khung giờ {startTime:hh\\:mm}–{endTime:hh\\:mm} (đã tạo {generatedSessions.Count} buổi học).";
         await _notificationRepository.AddAsync(
             SchedulingHelpers.BuildNotification(
                 trainer.UserId,
                 "CLASS_ASSIGNED",
-                "Bạn được phân công lớp học mới",
-                $"Lớp {gymClass.Name} tại {branch.Name} ({gymClass.Room}), khung giờ {startTime:hh\\:mm}–{endTime:hh\\:mm} (đã tạo {generatedSessions.Count} buổi học).",
+                assignTitle,
+                assignContent,
                 "GymClass",
                 gymClass.Id),
             cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await _realtimeNotifier.NotifyUsersAsync(new[] { trainer.UserId }, assignTitle, assignContent, cancellationToken);
 
-        var saved = await _gymClassRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
-        return MapClassDto(saved);
+        var saved = await _classRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
+        return MapClassDetailDto(saved);
     }
 
-    public async Task<GymClassDto> UpdateClassAsync(
+    public async Task<GymClassDetailDto> UpdateGymClassAsync(
         Guid id,
         UpdateGymClassRequest request,
         CancellationToken cancellationToken = default)
@@ -155,7 +187,7 @@ public class GymClassService : IGymClassService
         if (request.Capacity <= 0)
             throw new ValidationException("Sĩ số tối đa phải lớn hơn 0.");
 
-        var gymClass = await _gymClassRepository.GetByIdWithDetailsAsync(id, cancellationToken)
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(id, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {id}");
 
         var branch = await _branchRepository.GetByIdAsync(request.BranchId, cancellationToken)
@@ -185,7 +217,7 @@ public class GymClassService : IGymClassService
         gymClass.DayOfWeek = days[0];
         gymClass.StartTime = startTime;
         gymClass.EndTime = endTime;
-        _gymClassRepository.Update(gymClass);
+        _classRepository.Update(gymClass);
 
         var nowUtc = DateTime.UtcNow;
         var futureSessions = gymClass.Sessions
@@ -228,14 +260,18 @@ public class GymClassService : IGymClassService
                 await _classSessionRepository.AddAsync(session, cancellationToken);
         }
 
+        string? notifyTitle = null;
+        string? notifyContent = null;
         if (previousTrainerId != newTrainer.Id)
         {
+            notifyTitle = "Bạn được phân công phụ trách lớp học";
+            notifyContent = $"Lớp {gymClass.Name} tại {branch.Name} ({gymClass.Room}), {startTime:hh\\:mm}–{endTime:hh\\:mm} đã được phân công cho bạn.";
             await _notificationRepository.AddAsync(
                 SchedulingHelpers.BuildNotification(
                     newTrainer.UserId,
                     "CLASS_ASSIGNED",
-                    "Bạn được phân công phụ trách lớp học",
-                    $"Lớp {gymClass.Name} tại {branch.Name} ({gymClass.Room}), {startTime:hh\\:mm}–{endTime:hh\\:mm} đã được phân công cho bạn.",
+                    notifyTitle,
+                    notifyContent,
                     "GymClass",
                     gymClass.Id),
                 cancellationToken);
@@ -243,19 +279,25 @@ public class GymClassService : IGymClassService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var updated = await _gymClassRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
-        return MapClassDto(updated);
+        if (notifyTitle != null)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { newTrainer.UserId }, notifyTitle, notifyContent, cancellationToken);
+        }
+
+        var updated = await _classRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
+        return MapClassDetailDto(updated);
     }
 
     public async Task DeleteClassAsync(
         Guid id,
         CancellationToken cancellationToken = default)
     {
-        var gymClass = await _gymClassRepository.GetByIdWithDetailsAsync(id, cancellationToken)
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(id, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {id}");
 
         var nowUtc = DateTime.UtcNow;
         var hasHistory = false;
+        var notifs = new List<(Guid UserId, string Title, string Content)>();
 
         foreach (var s in gymClass.Sessions)
         {
@@ -266,7 +308,8 @@ public class GymClassService : IGymClassService
                 !sessionWithBookings.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
                 !sessionWithBookings.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
             {
-                await CancelSessionInternalAsync(sessionWithBookings, "Lớp học ngừng hoạt động", cancellationToken);
+                var sessionNotifs = await CancelSessionInternalAsync(sessionWithBookings, "Lớp học ngừng hoạt động", cancellationToken);
+                notifs.AddRange(sessionNotifs);
             }
 
             if (sessionWithBookings.Bookings.Count > 0)
@@ -275,10 +318,15 @@ public class GymClassService : IGymClassService
 
         if (!hasHistory && gymClass.Reviews.Count == 0 && gymClass.Sessions.Count == 0)
         {
-            _gymClassRepository.Delete(gymClass);
+            _classRepository.Delete(gymClass);
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        foreach (var n in notifs)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
+        }
     }
 
     public async Task<IReadOnlyList<ClassSessionDto>> GenerateSessionsAsync(
@@ -286,7 +334,7 @@ public class GymClassService : IGymClassService
         GenerateSessionsRequest request,
         CancellationToken cancellationToken = default)
     {
-        var gymClass = await _gymClassRepository.GetByIdWithDetailsAsync(classId, cancellationToken)
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(classId, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {classId}");
 
         var days = request.DaysOfWeek != null && request.DaysOfWeek.Count > 0
@@ -302,7 +350,7 @@ public class GymClassService : IGymClassService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var waitlistCutoffHours = GetWaitlistCutoffHours();
+        var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(gymClass.BranchId, cancellationToken);
 
         var result = new List<ClassSessionDto>();
         foreach (var s in createdSessions)
@@ -327,7 +375,7 @@ public class GymClassService : IGymClassService
     {
         await _classBookingService.ProcessWaitlistCutoffAsync(cancellationToken);
 
-        var waitlistCutoffHours = GetWaitlistCutoffHours();
+        var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(branchId, cancellationToken);
 
         Guid? currentMemberId = null;
         if (currentUserId.HasValue)
@@ -359,8 +407,8 @@ public class GymClassService : IGymClassService
             currentMemberId = member?.Id;
         }
 
-        var cancelDeadlineHours = GetCancelDeadlineHours();
-        var waitlistCutoffHours = GetWaitlistCutoffHours();
+        var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(session.GymClass.BranchId, cancellationToken);
+        var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(session.GymClass.BranchId, cancellationToken);
 
         var baseDto = MapSessionDto(session, currentMemberId, waitlistCutoffHours);
 
@@ -372,6 +420,20 @@ public class GymClassService : IGymClassService
             .OrderBy(b => b.CreatedAt)
             .ToList();
 
+        var isWithinStandbyWindow = (SchedulingHelpers.Utc(session.StartAt) - DateTime.UtcNow).TotalHours <= waitlistCutoffHours;
+        var candidateWaitlist = session.WaitlistEntries
+            .Where(w =>
+                w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) ||
+                (isWithinStandbyWindow && w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(w => w.PriorityLevel)
+            .ThenBy(w => w.RegisteredAt)
+            .ToList();
+
+        var allMemberIds = activeBookings.Select(b => b.MemberId)
+            .Concat(candidateWaitlist.Select(w => w.MemberId))
+            .Distinct()
+            .ToList();
+
         var sessionVnDate = SchedulingHelpers.ToVietnamDate(session.StartAt);
         var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
         var dayToUtc = sessionVnDate.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
@@ -380,7 +442,7 @@ public class GymClassService : IGymClassService
             session.GymClass.BranchId,
             dayFromUtc,
             dayToUtc,
-            activeBookings.Select(b => b.MemberId),
+            allMemberIds,
             cancellationToken);
 
         var roster = activeBookings.Select(b =>
@@ -410,11 +472,12 @@ public class GymClassService : IGymClassService
             };
         }).ToList();
 
-        var orderedWaitlist = session.WaitlistEntries
-            .Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(w => w.PriorityLevel)
-            .ThenBy(w => w.RegisteredAt)
-            .Select((w, idx) => SchedulingHelpers.MapWaitlistDto(w, idx + 1))
+        var orderedWaitlist = candidateWaitlist
+            .Select((w, idx) =>
+            {
+                var hasCheckedIn = checkedInTimes.TryGetValue(w.MemberId, out var checkInTs);
+                return SchedulingHelpers.MapWaitlistDto(w, idx + 1, hasCheckedIn, hasCheckedIn ? checkInTs : null);
+            })
             .ToList();
 
         return new ClassSessionDetailDto
@@ -454,46 +517,6 @@ public class GymClassService : IGymClassService
             CancelDeadlineHours = cancelDeadlineHours,
             WaitlistCutoffHours = waitlistCutoffHours
         };
-    }
-
-    public async Task<IReadOnlyList<ClassSessionDto>> GetTrainerSessionsAsync(
-        Guid currentUserId,
-        string? filter = null,
-        CancellationToken cancellationToken = default)
-    {
-        await _classBookingService.ProcessWaitlistCutoffAsync(cancellationToken);
-
-        var trainer = await _trainerRepository.GetByUserIdAsync(currentUserId, cancellationToken)
-            ?? throw new NotFoundException("Không tìm thấy hồ sơ Huấn luyện viên cho tài khoản hiện tại.");
-
-        var sessions = await _classSessionRepository.GetSessionsWithDetailsAsync(
-            branchId: null,
-            classId: null,
-            trainerId: trainer.Id,
-            fromUtc: null,
-            toUtc: null,
-            status: null,
-            cancellationToken: cancellationToken);
-
-        var nowUtc = DateTime.UtcNow;
-        var filtered = (filter ?? "all").Trim().ToLowerInvariant() switch
-        {
-            "upcoming" => sessions.Where(s =>
-                !s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
-                !s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) &&
-                SchedulingHelpers.Utc(s.StartAt) > nowUtc),
-            "tomark" or "pending" => sessions.Where(s =>
-                !s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
-                !s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) &&
-                SchedulingHelpers.Utc(s.StartAt) <= nowUtc)
-                .OrderByDescending(s => s.StartAt),
-            "done" or "completed" => sessions.Where(s =>
-                s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(s => s.StartAt),
-            _ => sessions.AsEnumerable()
-        };
-
-        return filtered.Select(s => MapSessionDto(s, null)).ToList();
     }
 
     public async Task<ClassSessionDto> RescheduleSessionAsync(
@@ -539,13 +562,11 @@ public class GymClassService : IGymClassService
             toUtc: newEndUtc,
             cancellationToken: cancellationToken);
 
-        var sameClassConflict = sameClassSessions.FirstOrDefault(other =>
+        if (sameClassSessions.Any(other =>
             other.Id != session.Id &&
             !other.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
             SchedulingHelpers.Utc(other.StartAt) < newEndUtc &&
-            newStartUtc < SchedulingHelpers.Utc(other.EndAt));
-
-        if (sameClassConflict != null)
+            newStartUtc < SchedulingHelpers.Utc(other.EndAt)))
         {
             throw new ValidationException($"Lớp '{session.GymClass.Name}' đã có buổi học khác trùng khung giờ này.");
         }
@@ -583,9 +604,7 @@ public class GymClassService : IGymClassService
                 if (other.Id == session.Id ||
                     other.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) ||
                     other.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
-                {
                     continue;
-                }
 
                 var otherStartUtc = SchedulingHelpers.Utc(other.StartAt);
                 var otherEndUtc = SchedulingHelpers.Utc(other.EndAt);
@@ -636,64 +655,56 @@ public class GymClassService : IGymClassService
         if (!session.GymClass.Room.Trim().Equals(targetRoom, StringComparison.OrdinalIgnoreCase))
         {
             session.GymClass.Room = targetRoom;
-            _gymClassRepository.Update(session.GymClass);
+            _classRepository.Update(session.GymClass);
         }
 
         var changeMsg = $"Buổi học {session.GymClass.Name} đã được đổi lịch từ {oldTimeText} sang {newTimeText} tại {targetRoom} ({session.GymClass.Branch.Name}).";
+        var notifs = new List<(Guid UserId, string Title, string Content)>();
 
         foreach (var b in session.Bookings.Where(x => x.Status == BookingStatus.Confirmed))
         {
+            const string t = "Buổi học được đổi lịch";
             await _notificationRepository.AddAsync(
-                SchedulingHelpers.BuildNotification(
-                    b.Member.UserId,
-                    "SESSION_RESCHEDULED",
-                    "Buổi học được đổi lịch",
-                    changeMsg,
-                    "ClassSession",
-                    session.Id),
+                SchedulingHelpers.BuildNotification(b.Member.UserId, "SESSION_RESCHEDULED", t, changeMsg, "ClassSession", session.Id),
                 cancellationToken);
+            notifs.Add((b.Member.UserId, t, changeMsg));
         }
 
         foreach (var w in session.WaitlistEntries.Where(x => x.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
         {
+            const string t = "Buổi học đang chờ được đổi lịch";
             await _notificationRepository.AddAsync(
-                SchedulingHelpers.BuildNotification(
-                    w.Member.UserId,
-                    "SESSION_RESCHEDULED",
-                    "Buổi học đang chờ được đổi lịch",
-                    changeMsg,
-                    "ClassSession",
-                    session.Id),
+                SchedulingHelpers.BuildNotification(w.Member.UserId, "SESSION_RESCHEDULED", t, changeMsg, "ClassSession", session.Id),
                 cancellationToken);
+            notifs.Add((w.Member.UserId, t, changeMsg));
         }
 
+        const string trainerTitle = "Lịch dạy buổi học đã thay đổi";
         await _notificationRepository.AddAsync(
-            SchedulingHelpers.BuildNotification(
-                targetTrainer.UserId,
-                "SESSION_RESCHEDULED",
-                "Lịch dạy buổi học đã thay đổi",
-                changeMsg,
-                "ClassSession",
-                session.Id),
+            SchedulingHelpers.BuildNotification(targetTrainer.UserId, "SESSION_RESCHEDULED", trainerTitle, changeMsg, "ClassSession", session.Id),
             cancellationToken);
+        notifs.Add((targetTrainer.UserId, trainerTitle, changeMsg));
 
         if (previousTrainerUserId != targetTrainer.UserId)
         {
+            const string prevTitle = "Buổi dạy đã chuyển cho HLV khác";
+            var prevMsg = $"Buổi học {session.GymClass.Name} lúc {oldTimeText} đã được phân công cho HLV khác.";
             await _notificationRepository.AddAsync(
-                SchedulingHelpers.BuildNotification(
-                    previousTrainerUserId,
-                    "SESSION_REASSIGNED",
-                    "Buổi dạy đã chuyển cho HLV khác",
-                    $"Buổi học {session.GymClass.Name} lúc {oldTimeText} đã được phân công cho HLV khác.",
-                    "ClassSession",
-                    session.Id),
+                SchedulingHelpers.BuildNotification(previousTrainerUserId, "SESSION_REASSIGNED", prevTitle, prevMsg, "ClassSession", session.Id),
                 cancellationToken);
+            notifs.Add((previousTrainerUserId, prevTitle, prevMsg));
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+        foreach (var n in notifs)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
+        }
+
         var updated = await _classSessionRepository.GetByIdWithDetailsAsync(session.Id, cancellationToken) ?? session;
-        return MapSessionDto(updated, null);
+        var cutoff = await GetWaitlistCutoffHoursAsync(updated.GymClass.BranchId, cancellationToken);
+        return MapSessionDto(updated, null, cutoff);
     }
 
     public async Task<ClassSessionDto> CancelSessionAsync(
@@ -714,119 +725,409 @@ public class GymClassService : IGymClassService
             ? "Lịch học thay đổi hoặc sự cố vận hành phòng tập"
             : request.Reason.Trim();
 
-        await CancelSessionInternalAsync(session, reason, cancellationToken);
+        var notifs = await CancelSessionInternalAsync(session, reason, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        foreach (var n in notifs)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
+        }
 
         var updated = await _classSessionRepository.GetByIdWithDetailsAsync(session.Id, cancellationToken) ?? session;
-        return MapSessionDto(updated, null);
+        var cutoff = await GetWaitlistCutoffHoursAsync(updated.GymClass.BranchId, cancellationToken);
+        return MapSessionDto(updated, null, cutoff);
     }
 
-    public async Task<ConfirmAttendanceResultDto> ConfirmAttendanceAsync(
-        Guid sessionId,
-        Guid currentUserId,
-        string currentRole,
-        ConfirmAttendanceRequest request,
-        CancellationToken cancellationToken = default)
+    // ================= DOTNET LEGACY COMPATIBILITY METHODS =================
+
+    public async Task<IReadOnlyList<ClassDto>> GetAllClassesAsync(Guid? branchId = null, CancellationToken cancellationToken = default)
     {
-        var session = await _classSessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken)
-            ?? throw new NotFoundException($"Không tìm thấy buổi học với mã: {sessionId}");
+        var classes = await _classRepository.GetAllWithDetailsAsync(branchId, cancellationToken);
+        return classes.Select(MapToClassDto).ToList();
+    }
 
-        if (!currentRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase))
+    public async Task<ClassDto> GetClassByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(id, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {id}");
+        return MapToClassDto(gymClass);
+    }
+
+    public async Task<ClassDto> CreateClassAsync(CreateClassRequest request, CancellationToken cancellationToken = default)
+    {
+        ValidateClassTime(request.StartTime, request.EndTime);
+
+        if (request.Capacity <= 0)
+            throw new ValidationException("Sức chứa lớp học phải lớn hơn 0.");
+
+        if (request.DayOfWeek < 0 || request.DayOfWeek > 6)
+            throw new ValidationException("Thứ trong tuần không hợp lệ (0 = Chủ nhật, 1 = Thứ hai, ..., 6 = Thứ bảy).");
+
+        var branchExists = await _context.Branches.AnyAsync(b => b.Id == request.BranchId, cancellationToken);
+        if (!branchExists)
+            throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {request.BranchId}");
+
+        var trainerExists = await _context.Trainers.AnyAsync(t => t.Id == request.TrainerId, cancellationToken);
+        if (!trainerExists)
+            throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId}");
+
+        var gymClass = new GymClass
         {
-            var trainer = await _trainerRepository.GetByUserIdAsync(currentUserId, cancellationToken);
-            if (trainer == null || trainer.Id != session.TrainerId)
-                throw new UnauthorizedAccessException("Bạn chỉ được phép điểm danh các buổi học do mình phụ trách.");
-        }
+            BranchId = request.BranchId,
+            TrainerId = request.TrainerId,
+            Name = request.Name.Trim(),
+            Room = request.Room.Trim(),
+            Capacity = request.Capacity,
+            DayOfWeek = request.DayOfWeek,
+            StartTime = request.StartTime,
+            EndTime = request.EndTime
+        };
 
-        if (session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase))
-            throw new ValidationException("Không thể điểm danh buổi học đã bị hủy.");
-
-        var nowUtc = DateTime.UtcNow;
-        if (SchedulingHelpers.Utc(session.StartAt) > nowUtc)
-            throw new ValidationException("Chỉ có thể điểm danh sau khi buổi học đã bắt đầu.");
-
-        var targetBookings = session.Bookings
-            .Where(b =>
-                b.Status == BookingStatus.Confirmed ||
-                b.Status == BookingStatus.Attended ||
-                b.Status == BookingStatus.NoShow)
-            .ToList();
-
-        var selectedBookingIds = (request.AttendedBookingIds ?? new List<Guid>()).ToHashSet();
-        var selectedMemberIds = (request.AttendedMemberIds ?? new List<Guid>()).ToHashSet();
-
-        var sessionVnDate = SchedulingHelpers.ToVietnamDate(session.StartAt);
-        var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
-        var dayToUtc = sessionVnDate.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
-
-        var checkedInTimes = await _checkinRepository.GetCheckedInMemberTimesOnDateAsync(
-            session.GymClass.BranchId,
-            dayFromUtc,
-            dayToUtc,
-            targetBookings.Select(b => b.MemberId),
-            cancellationToken);
-
-        var attendedCount = 0;
-        var noShowCount = 0;
-        var rejectedNames = new List<string>();
-
-        foreach (var booking in targetBookings)
-        {
-            var previousStatus = booking.Status;
-            var isSelected = selectedBookingIds.Contains(booking.Id) || selectedMemberIds.Contains(booking.MemberId);
-            var hasValidCheckin = booking.Checkin != null || checkedInTimes.ContainsKey(booking.MemberId);
-
-            if (isSelected && hasValidCheckin)
-            {
-                booking.Status = BookingStatus.Attended;
-                attendedCount++;
-
-                if (previousStatus != BookingStatus.Attended)
-                {
-                    await _notificationRepository.AddAsync(
-                        SchedulingHelpers.BuildNotification(
-                            booking.Member.UserId,
-                            "ATTENDANCE_CONFIRMED",
-                            "Đã xác nhận tham gia buổi học",
-                            $"Bạn đã được xác nhận tham gia lớp {session.GymClass.Name}. Hãy để lại đánh giá trải nghiệm buổi tập nhé!",
-                            "Booking",
-                            booking.Id),
-                        cancellationToken);
-                }
-            }
-            else
-            {
-                if (isSelected && !hasValidCheckin)
-                    rejectedNames.Add(booking.Member.User.FullName);
-
-                booking.Status = BookingStatus.NoShow;
-                noShowCount++;
-            }
-
-            _bookingRepository.Update(booking);
-        }
-
-        session.Status = "COMPLETED";
-        _classSessionRepository.Update(session);
-
+        await _classRepository.AddAsync(gymClass, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var message = rejectedNames.Count > 0
-            ? $"Đã lưu điểm danh ({attendedCount} có mặt, {noShowCount} vắng). {rejectedNames.Count} hội viên chưa check-in tại chi nhánh bị ghi vắng ({string.Join(", ", rejectedNames)})."
-            : $"Đã xác nhận điểm danh thành công: {attendedCount} có mặt, {noShowCount} vắng.";
+        return await GetClassByIdAsync(gymClass.Id, cancellationToken);
+    }
 
-        return new ConfirmAttendanceResultDto
+    public async Task<ClassDto> UpdateClassAsync(Guid id, UpdateClassRequest request, CancellationToken cancellationToken = default)
+    {
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(id, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {id}");
+
+        var newStartTime = request.StartTime ?? gymClass.StartTime;
+        var newEndTime = request.EndTime ?? gymClass.EndTime;
+        ValidateClassTime(newStartTime, newEndTime);
+
+        if (request.Capacity.HasValue && request.Capacity.Value <= 0)
+            throw new ValidationException("Sức chứa lớp học phải lớn hơn 0.");
+
+        if (request.DayOfWeek.HasValue && (request.DayOfWeek.Value < 0 || request.DayOfWeek.Value > 6))
+            throw new ValidationException("Thứ trong tuần không hợp lệ (0 = Chủ nhật, 1 = Thứ hai, ..., 6 = Thứ bảy).");
+
+        if (request.BranchId.HasValue && request.BranchId.Value != gymClass.BranchId)
         {
-            SessionId = session.Id,
-            AttendedCount = attendedCount,
-            NoShowCount = noShowCount,
-            RejectedNotCheckedInCount = rejectedNames.Count,
-            RejectedMemberNames = rejectedNames,
-            Message = message
+            var branchExists = await _context.Branches.AnyAsync(b => b.Id == request.BranchId.Value, cancellationToken);
+            if (!branchExists)
+                throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {request.BranchId.Value}");
+            gymClass.BranchId = request.BranchId.Value;
+        }
+
+        if (request.TrainerId.HasValue && request.TrainerId.Value != gymClass.TrainerId)
+        {
+            var trainerExists = await _context.Trainers.AnyAsync(t => t.Id == request.TrainerId.Value, cancellationToken);
+            if (!trainerExists)
+                throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId.Value}");
+            gymClass.TrainerId = request.TrainerId.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Name)) gymClass.Name = request.Name.Trim();
+        if (!string.IsNullOrWhiteSpace(request.Room)) gymClass.Room = request.Room.Trim();
+        if (request.Capacity.HasValue) gymClass.Capacity = request.Capacity.Value;
+        if (request.DayOfWeek.HasValue) gymClass.DayOfWeek = request.DayOfWeek.Value;
+
+        gymClass.StartTime = newStartTime;
+        gymClass.EndTime = newEndTime;
+
+        _classRepository.Update(gymClass);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return await GetClassByIdAsync(gymClass.Id, cancellationToken);
+    }
+
+    public async Task<GenerateSessionsResultDto> GenerateSessionsAsync(Guid classId, CancellationToken cancellationToken = default)
+    {
+        var gymClass = await _classRepository.GetByIdWithDetailsAsync(classId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy lớp học với mã: {classId}");
+
+        int weeksAhead = 4;
+        var setting = await _context.SystemSettings
+            .AsNoTracking()
+            .FirstOrDefaultAsync(s => s.SettingKey == "CLASS_GENERATE_WEEKS_AHEAD", cancellationToken);
+
+        if (setting != null && int.TryParse(setting.SettingValue, out int parsedWeeks) && parsedWeeks > 0)
+            weeksAhead = parsedWeeks;
+
+        var today = DateTime.Today;
+        var targetEndDate = today.AddDays(weeksAhead * 7);
+        var lastSessionDate = await _sessionRepository.GetLastSessionDateAsync(classId, cancellationToken);
+
+        DateTime startDate = (lastSessionDate.HasValue && lastSessionDate.Value.Date >= today)
+            ? lastSessionDate.Value.Date.AddDays(1)
+            : today;
+
+        var newSessions = new List<ClassSession>();
+        var conflictsSkipped = new List<string>();
+
+        for (var currentDate = startDate; currentDate <= targetEndDate; currentDate = currentDate.AddDays(1))
+        {
+            if ((int)currentDate.DayOfWeek == gymClass.DayOfWeek)
+            {
+                var sessionDate = currentDate.Date;
+                var startAt = sessionDate.Add(gymClass.StartTime);
+                var endAt = sessionDate.Add(gymClass.EndTime);
+
+                if (await _sessionRepository.HasRoomConflictAsync(gymClass.BranchId, gymClass.Room, startAt, endAt, null, cancellationToken))
+                {
+                    conflictsSkipped.Add($"Ngày {sessionDate:dd/MM/yyyy}: Trùng lịch phòng '{gymClass.Room}' tại chi nhánh.");
+                    continue;
+                }
+
+                if (await _sessionRepository.HasTrainerConflictAsync(gymClass.TrainerId, startAt, endAt, null, cancellationToken))
+                {
+                    conflictsSkipped.Add($"Ngày {sessionDate:dd/MM/yyyy}: Huấn luyện viên bị trùng lịch lớp khác hoặc slot PT đã đặt.");
+                    continue;
+                }
+
+                newSessions.Add(new ClassSession
+                {
+                    ClassId = gymClass.Id,
+                    TrainerId = gymClass.TrainerId,
+                    SessionDate = sessionDate,
+                    StartAt = startAt,
+                    EndAt = endAt,
+                    Status = "SCHEDULED"
+                });
+            }
+        }
+
+        if (newSessions.Any())
+        {
+            await _sessionRepository.AddRangeAsync(newSessions, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        var mappedSessions = newSessions.Select(s => new SessionDto
+        {
+            Id = s.Id,
+            ClassId = gymClass.Id,
+            ClassName = gymClass.Name,
+            BranchId = gymClass.BranchId,
+            BranchName = gymClass.Branch?.Name ?? string.Empty,
+            Room = gymClass.Room,
+            TrainerId = s.TrainerId,
+            TrainerName = gymClass.Trainer?.User?.FullName ?? string.Empty,
+            SessionDate = s.SessionDate,
+            StartAt = s.StartAt,
+            EndAt = s.EndAt,
+            Status = s.Status,
+            Capacity = gymClass.Capacity,
+            BookedCount = 0,
+            WaitlistCount = 0
+        }).ToList();
+
+        return new GenerateSessionsResultDto
+        {
+            GeneratedCount = newSessions.Count,
+            GeneratedUpTo = targetEndDate,
+            GeneratedSessions = mappedSessions,
+            ConflictsSkipped = conflictsSkipped
         };
     }
 
-    private async Task CancelSessionInternalAsync(
+    public async Task<IReadOnlyList<SessionDto>> GetClassSessionsAsync(Guid classId, DateTime? fromDate = null, DateTime? toDate = null, CancellationToken cancellationToken = default)
+    {
+        var sessions = await _sessionRepository.GetByClassIdAsync(classId, fromDate, toDate, cancellationToken);
+        return sessions.Select(MapToSessionDto).ToList();
+    }
+
+    public async Task<IReadOnlyList<SessionDto>> GetAllSessionsAsync(Guid? classId = null, Guid? branchId = null, Guid? trainerId = null, DateTime? fromDate = null, DateTime? toDate = null, CancellationToken cancellationToken = default)
+    {
+        var sessions = await _sessionRepository.GetAllSessionsAsync(classId, branchId, trainerId, fromDate, toDate, cancellationToken);
+        return sessions.Select(MapToSessionDto).ToList();
+    }
+
+    public async Task<SessionDto> UpdateSessionAsync(Guid sessionId, UpdateSessionRequest request, CancellationToken cancellationToken = default)
+    {
+        var session = await _sessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy buổi học với mã: {sessionId}");
+
+        if (request.Cancel == true)
+        {
+            if (session.Status == "CANCELLED") return MapToSessionDto(session);
+
+            session.Status = "CANCELLED";
+            var activeBookings = session.Bookings.Where(b => b.Status != BookingStatus.Cancelled).ToList();
+            foreach (var booking in activeBookings)
+            {
+                booking.Status = BookingStatus.Cancelled;
+                booking.CancelledAt = DateTime.UtcNow;
+                if (booking.Membership != null) booking.Membership.RemainingSessions += 1;
+            }
+
+            var waitingEntries = session.WaitlistEntries.Where(w => w.Status == "WAITING").ToList();
+            foreach (var entry in waitingEntries) entry.Status = "CANCELLED";
+
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            var trainerUserId = session.Trainer?.UserId;
+            if (trainerUserId.HasValue)
+            {
+                var reasonText = !string.IsNullOrWhiteSpace(request.CancelReason) ? $". Lý do: {request.CancelReason}" : string.Empty;
+                await _notificationService.SendNotificationAsync(
+                    trainerUserId.Value,
+                    "Buổi học đã bị hủy",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} đã bị hủy bởi quản trị viên{reasonText}.",
+                    "WARNING",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            var bookedMemberUserIds = activeBookings.Select(b => b.Member?.UserId).Where(u => u.HasValue).Select(u => u!.Value).Distinct().ToList();
+            if (bookedMemberUserIds.Any())
+            {
+                await _notificationService.SendBulkNotificationAsync(
+                    bookedMemberUserIds,
+                    "Buổi học đã bị hủy - Hoàn lượt tập",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} đã bị hủy. Lượt học của bạn đã được hoàn lại vào gói tập.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            var waitlistUserIds = waitingEntries.Select(w => w.Member?.UserId).Where(u => u.HasValue).Select(u => u!.Value).Distinct().ToList();
+            if (waitlistUserIds.Any())
+            {
+                await _notificationService.SendBulkNotificationAsync(
+                    waitlistUserIds,
+                    "Lớp học trong danh sách chờ đã bị hủy",
+                    $"Buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm} bạn đang chờ đã bị hủy bởi trung tâm.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            return MapToSessionDto(session);
+        }
+
+        if (session.Status == "CANCELLED")
+            throw new ValidationException("Không thể cập nhật thời gian hoặc huấn luyện viên cho buổi học đã bị hủy.");
+
+        var newStart = request.StartAt ?? session.StartAt;
+        var newEnd = request.EndAt ?? session.EndAt;
+        var newTrainerId = request.TrainerId ?? session.TrainerId;
+
+        if (newStart >= newEnd)
+            throw new ValidationException("Thời gian bắt đầu buổi học phải trước thời gian kết thúc.");
+
+        bool timeChanged = newStart != session.StartAt || newEnd != session.EndAt;
+        bool trainerChanged = newTrainerId != session.TrainerId;
+
+        if (!timeChanged && !trainerChanged)
+            return MapToSessionDto(session);
+
+        if (timeChanged && await _sessionRepository.HasRoomConflictAsync(session.GymClass.BranchId, session.GymClass.Room, newStart, newEnd, session.Id, cancellationToken))
+            throw new ValidationException($"Phòng '{session.GymClass.Room}' đã có lớp học khác sử dụng trong khung giờ {newStart:HH:mm} - {newEnd:HH:mm}.");
+
+        if (await _sessionRepository.HasTrainerConflictAsync(newTrainerId, newStart, newEnd, session.Id, cancellationToken))
+            throw new ValidationException("Huấn luyện viên đã có lịch dạy lớp khác hoặc slot PT đã đặt trong khung giờ này.");
+
+        Guid oldTrainerUserId = session.Trainer?.UserId ?? Guid.Empty;
+        Guid? newTrainerUserId = null;
+        string newTrainerName = string.Empty;
+
+        if (trainerChanged)
+        {
+            var newTrainer = await _context.Trainers.Include(t => t.User).FirstOrDefaultAsync(t => t.Id == newTrainerId, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {newTrainerId}");
+
+            newTrainerUserId = newTrainer.UserId;
+            newTrainerName = newTrainer.User?.FullName ?? string.Empty;
+            session.TrainerId = newTrainerId;
+            session.Trainer = newTrainer;
+        }
+
+        if (timeChanged)
+        {
+            session.StartAt = newStart;
+            session.EndAt = newEnd;
+            session.SessionDate = newStart.Date;
+        }
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var activeMemberUserIds = session.Bookings
+            .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending)
+            .Select(b => b.Member?.UserId)
+            .Where(u => u.HasValue)
+            .Select(u => u!.Value)
+            .Distinct()
+            .ToList();
+
+        if (timeChanged)
+        {
+            if (session.Trainer?.UserId != null)
+            {
+                await _notificationService.SendNotificationAsync(
+                    session.Trainer.UserId,
+                    "Thay đổi lịch dạy lớp",
+                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStart:dd/MM/yyyy HH:mm} - {newEnd:HH:mm}.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            if (activeMemberUserIds.Any())
+            {
+                await _notificationService.SendBulkNotificationAsync(
+                    activeMemberUserIds,
+                    "Thay đổi lịch học",
+                    $"Buổi học lớp '{session.GymClass.Name}' đã đổi giờ sang: {newStart:dd/MM/yyyy HH:mm} - {newEnd:HH:mm}.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+        }
+
+        if (trainerChanged)
+        {
+            if (oldTrainerUserId != Guid.Empty)
+            {
+                await _notificationService.SendNotificationAsync(
+                    oldTrainerUserId,
+                    "Thay đổi lịch dạy",
+                    $"Bạn đã được phân công người dạy thay cho buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm}.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            if (newTrainerUserId.HasValue)
+            {
+                await _notificationService.SendNotificationAsync(
+                    newTrainerUserId.Value,
+                    "Phân công dạy thay buổi học",
+                    $"Bạn được phân công dạy thay buổi học lớp '{session.GymClass.Name}' vào ngày {session.StartAt:dd/MM/yyyy HH:mm}.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+
+            if (activeMemberUserIds.Any())
+            {
+                await _notificationService.SendBulkNotificationAsync(
+                    activeMemberUserIds,
+                    "Thay đổi huấn luyện viên",
+                    $"Buổi học lớp '{session.GymClass.Name}' ngày {session.StartAt:dd/MM/yyyy HH:mm} sẽ do HLV {newTrainerName} phụ trách giảng dạy.",
+                    "INFO",
+                    "ClassSession",
+                    session.Id,
+                    cancellationToken);
+            }
+        }
+
+        return MapToSessionDto(session);
+    }
+
+    // ================= PRIVATE HELPERS =================
+
+    private async Task<List<(Guid UserId, string Title, string Content)>> CancelSessionInternalAsync(
         ClassSession session,
         string reason,
         CancellationToken cancellationToken)
@@ -835,6 +1136,8 @@ public class GymClassService : IGymClassService
         var startLocalText = SchedulingHelpers.Utc(session.StartAt)
             .Add(SchedulingHelpers.VietnamOffset)
             .ToString("HH:mm dd/MM/yyyy");
+
+        var notifs = new List<(Guid UserId, string Title, string Content)>();
 
         session.Status = "CANCELLED";
         _classSessionRepository.Update(session);
@@ -845,15 +1148,12 @@ public class GymClassService : IGymClassService
             booking.CancelledAt = nowUtc;
             _bookingRepository.Update(booking);
 
+            const string title = "Buổi học bị hủy — Đã hoàn lượt";
+            var content = $"Lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}). Lượt đặt của bạn đã được hoàn lại.";
             await _notificationRepository.AddAsync(
-                SchedulingHelpers.BuildNotification(
-                    booking.Member.UserId,
-                    "SESSION_CANCELLED",
-                    "Buổi học bị hủy — Đã hoàn lượt",
-                    $"Lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}). Lượt đặt của bạn đã được hoàn lại.",
-                    "ClassSession",
-                    session.Id),
+                SchedulingHelpers.BuildNotification(booking.Member.UserId, "SESSION_CANCELLED", title, content, "ClassSession", session.Id),
                 cancellationToken);
+            notifs.Add((booking.Member.UserId, title, content));
         }
 
         foreach (var entry in session.WaitlistEntries.Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
@@ -861,26 +1161,22 @@ public class GymClassService : IGymClassService
             entry.Status = "CANCELLED";
             _waitlistEntryRepository.Update(entry);
 
+            const string title = "Buổi học trong danh sách chờ đã hủy";
+            var content = $"Lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}).";
             await _notificationRepository.AddAsync(
-                SchedulingHelpers.BuildNotification(
-                    entry.Member.UserId,
-                    "SESSION_CANCELLED",
-                    "Buổi học trong danh sách chờ đã hủy",
-                    $"Lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}).",
-                    "ClassSession",
-                    session.Id),
+                SchedulingHelpers.BuildNotification(entry.Member.UserId, "SESSION_CANCELLED", title, content, "ClassSession", session.Id),
                 cancellationToken);
+            notifs.Add((entry.Member.UserId, title, content));
         }
 
+        const string trainerTitle = "Buổi dạy bị hủy";
+        var trainerContent = $"Buổi dạy lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}).";
         await _notificationRepository.AddAsync(
-            SchedulingHelpers.BuildNotification(
-                session.Trainer.UserId,
-                "SESSION_CANCELLED",
-                "Buổi dạy bị hủy",
-                $"Buổi dạy lớp {session.GymClass.Name} lúc {startLocalText} đã bị hủy ({reason}).",
-                "ClassSession",
-                session.Id),
+            SchedulingHelpers.BuildNotification(session.Trainer.UserId, "SESSION_CANCELLED", trainerTitle, trainerContent, "ClassSession", session.Id),
             cancellationToken);
+        notifs.Add((session.Trainer.UserId, trainerTitle, trainerContent));
+
+        return notifs;
     }
 
     private async Task<Trainer> ResolveTrainerAsync(Guid trainerOrUserId, CancellationToken cancellationToken)
@@ -924,15 +1220,11 @@ public class GymClassService : IGymClassService
     {
         foreach (var day in days)
         {
-            if (await _gymClassRepository.HasRoomConflictAsync(branchId, room, day, startTime, endTime, excludeClassId, cancellationToken))
-            {
+            if (await _classRepository.HasRoomConflictAsync(branchId, room, day, startTime, endTime, excludeClassId, cancellationToken))
                 throw new ValidationException($"Phòng '{room}' bị trùng lịch với lớp khác trong khung giờ {startTime:hh\\:mm}–{endTime:hh\\:mm}.");
-            }
 
-            if (await _gymClassRepository.HasTrainerClassConflictAsync(trainerId, day, startTime, endTime, excludeClassId, cancellationToken))
-            {
+            if (await _classRepository.HasTrainerClassConflictAsync(trainerId, day, startTime, endTime, excludeClassId, cancellationToken))
                 throw new ValidationException($"Huấn luyện viên đã có lớp dạy khác trùng khung giờ {startTime:hh\\:mm}–{endTime:hh\\:mm}.");
-            }
         }
     }
 
@@ -965,10 +1257,7 @@ public class GymClassService : IGymClassService
             var startUtc = dateVn.Add(gymClass.StartTime).Subtract(SchedulingHelpers.VietnamOffset);
             var endUtc = dateVn.Add(gymClass.EndTime).Subtract(SchedulingHelpers.VietnamOffset);
 
-            if (startUtc <= nowUtc)
-                continue;
-
-            if (existingStartAts.Contains(startUtc))
+            if (startUtc <= nowUtc || existingStartAts.Contains(startUtc))
                 continue;
 
             if (await _classSessionRepository.HasRoomConflictAsync(branchId, room, startUtc, endUtc, null, cancellationToken))
@@ -1007,7 +1296,48 @@ public class GymClassService : IGymClassService
             startUtc < SchedulingHelpers.Utc(a.EndAt));
     }
 
-    private static GymClassDto MapClassDto(GymClass c)
+    private static void ValidateClassTime(TimeSpan startTime, TimeSpan endTime)
+    {
+        if (startTime >= endTime)
+            throw new ValidationException("Giờ bắt đầu phải trước giờ kết thúc.");
+    }
+
+    private static ClassDto MapToClassDto(GymClass c) => new()
+    {
+        Id = c.Id,
+        BranchId = c.BranchId,
+        BranchName = c.Branch?.Name ?? string.Empty,
+        TrainerId = c.TrainerId,
+        TrainerName = c.Trainer?.User?.FullName ?? string.Empty,
+        Name = c.Name,
+        Room = c.Room,
+        Capacity = c.Capacity,
+        DayOfWeek = c.DayOfWeek,
+        StartTime = c.StartTime,
+        EndTime = c.EndTime,
+        TotalSessionsCount = c.Sessions?.Count ?? 0
+    };
+
+    private static SessionDto MapToSessionDto(ClassSession s) => new()
+    {
+        Id = s.Id,
+        ClassId = s.ClassId,
+        ClassName = s.GymClass?.Name ?? string.Empty,
+        BranchId = s.GymClass?.BranchId ?? Guid.Empty,
+        BranchName = s.GymClass?.Branch?.Name ?? string.Empty,
+        Room = s.GymClass?.Room ?? string.Empty,
+        TrainerId = s.TrainerId,
+        TrainerName = s.Trainer?.User?.FullName ?? string.Empty,
+        SessionDate = s.SessionDate,
+        StartAt = s.StartAt,
+        EndAt = s.EndAt,
+        Status = s.Status,
+        Capacity = s.GymClass?.Capacity ?? 0,
+        BookedCount = s.Bookings?.Count(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending) ?? 0,
+        WaitlistCount = s.WaitlistEntries?.Count(w => w.Status == "WAITING") ?? 0
+    };
+
+    private static GymClassDetailDto MapClassDetailDto(GymClass c)
     {
         var nowUtc = DateTime.UtcNow;
         var (category, color) = SchedulingHelpers.InferCategoryAndColor(c.Name, c.Room);
@@ -1034,7 +1364,7 @@ public class GymClassService : IGymClassService
         var hasOnlyCancelledFuture = hasAnySessions &&
             c.Sessions!.All(s => s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase));
 
-        return new GymClassDto
+        return new GymClassDetailDto
         {
             Id = c.Id,
             BranchId = c.BranchId,

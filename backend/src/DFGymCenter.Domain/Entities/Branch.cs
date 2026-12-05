@@ -41,6 +41,7 @@ public class Branch : BaseEntity, IAuditableEntity
     public TimeSpan OpenTime { get; set; } = new TimeSpan(5, 30, 0);
     public TimeSpan CloseTime { get; set; } = new TimeSpan(22, 0, 0);
     public string OperatingHours { get; set; } = "05:30 - 22:00";
+    public string? RoomsJson { get; set; }
     public string Status { get; set; } = "ACTIVE";
     public bool IsActive { get; set; } = true;
 

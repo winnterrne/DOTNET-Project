@@ -2,18 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Dumbbell, Search, Filter } from 'lucide-react';
 import { trainerService, type TrainerItem } from '../../services/trainer.service';
+import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { TrainerCard } from '../../components/TrainerCard';
-import { useApp } from '../../store/AppContext';
 import { PageHead } from '../../components/ui';
-import type { User, Branch } from '../../types';
 
 export const TrainersListPage: React.FC = () => {
   const navigate = useNavigate();
-  const { db } = useApp();
   const [trainers, setTrainers] = useState<TrainerItem[]>([]);
+  const [branches, setBranches] = useState<BranchApiDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
+
+  useEffect(() => {
+    branchesApi.getAll().then(setBranches).catch(() => {});
+  }, []);
 
   useEffect(() => {
     loadTrainers();
@@ -25,27 +28,7 @@ export const TrainersListPage: React.FC = () => {
       const data = await trainerService.getAllTrainers(branchFilter || undefined);
       setTrainers(data);
     } catch {
-      // Fallback từ mock DB nếu backend offline
-      const mockList: TrainerItem[] = db.users
-        .filter((u: User) => u.role === 'trainer')
-        .map((u: User) => {
-          const b = db.branches.find((x: Branch) => x.id === u.branchId);
-          return {
-            id: u.id,
-            userId: u.id,
-            branchId: u.branchId || db.branches[0]?.id || '',
-            fullName: u.fullName || 'HLV',
-            email: u.email || '',
-            phone: u.phone,
-            branchName: b?.name,
-            specialty: u.trainer?.specialties?.join(', ') || 'Thể hình, PT 1-kèm-1',
-            experienceYears: u.trainer?.experienceYears || 3,
-            bio: u.trainer?.bio || 'Huấn luyện viên chuyên nghiệp tại DFGymCenter',
-            averageRating: 5.0,
-            reviewCount: 12,
-          };
-        });
-      setTrainers(mockList);
+      setTrainers([]);
     } finally {
       setLoading(false);
     }
@@ -87,7 +70,7 @@ export const TrainersListPage: React.FC = () => {
             onChange={(e) => setBranchFilter(e.target.value)}
           >
             <option value="">Tất cả chi nhánh</option>
-            {db.branches.map((b) => (
+            {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.name}
               </option>

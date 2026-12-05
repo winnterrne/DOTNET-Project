@@ -4,6 +4,7 @@ namespace DFGymCenter.Application.Services.Interfaces;
 
 public interface ICheckinService
 {
+    // OOAD Kiosk & Receptionist Operations
     Task<CheckinOperationResultDto> CheckInByCardAsync(CardCheckinRequest request, CancellationToken cancellationToken = default);
     Task<CheckinOperationResultDto> CheckInManualAsync(ManualCheckinRequest request, Guid staffUserId, CancellationToken cancellationToken = default);
     Task<CheckinOperationResultDto> CheckOutByCardAsync(CardCheckoutRequest request, CancellationToken cancellationToken = default);
@@ -20,4 +21,9 @@ public interface ICheckinService
     Task<IReadOnlyList<CheckinDto>> GetMyHistoryAsync(Guid currentUserId, CancellationToken cancellationToken = default);
     Task<StaffDashboardDto> GetStaffDashboardAsync(Guid staffUserId, Guid? overrideBranchId = null, CancellationToken cancellationToken = default);
     Task<int> AutoCheckoutExpiredSessionsAsync(CancellationToken cancellationToken = default);
+
+    // DOTNET legacy compatibility endpoints
+    Task<CheckinDto> ScanAsync(CheckinScanRequest request, CancellationToken cancellationToken = default);
+    Task<CheckinDto> ManualAsync(ManualCheckinRequest request, Guid currentUserId, string currentUserRole, CancellationToken cancellationToken = default);
+    Task<int> GetOccupancyAsync(Guid branchId, CancellationToken cancellationToken = default);
 }

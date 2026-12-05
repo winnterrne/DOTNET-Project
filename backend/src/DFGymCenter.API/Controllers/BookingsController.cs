@@ -1,14 +1,11 @@
 using System.Security.Claims;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Mvc;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace DFGymCenter.API.Controllers;
 
-/// <summary>
-/// Controller đặt/hủy lịch Lớp học nhóm, Hàng chờ Waitlist, Lịch của tôi và Đánh giá buổi học (UC-12, UC-13, UC-32).
-/// </summary>
 [Route("api/bookings")]
 public class BookingsController : ApiControllerBase
 {
@@ -48,7 +45,7 @@ public class BookingsController : ApiControllerBase
     [HttpPost("classes")]
     [Authorize(Roles = "MEMBER,ADMIN,Member,Admin")]
     [ProducesResponseType(typeof(RegisterClassResponseDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<RegisterClassResponseDto>> BookClass(
+    public async Task<ActionResult<RegisterClassResponseDto>> RegisterClass(
         [FromBody] BookClassRequest request,
         CancellationToken cancellationToken)
     {
@@ -104,6 +101,46 @@ public class BookingsController : ApiControllerBase
 
         var review = await _classBookingService.SubmitBookingReviewAsync(bookingId, userId.Value, request, cancellationToken);
         return StatusCode(StatusCodes.Status201Created, review);
+    }
+
+    // Legacy compatibility routes
+    [HttpPost("class")]
+    [Authorize]
+    [ProducesResponseType(typeof(BookingResultDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<BookingResultDto>> BookClass([FromBody] ClassBookingRequest request, CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var result = await _classBookingService.BookClassAsync(request, userId.Value, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize]
+    [ProducesResponseType(typeof(CancelBookingResultDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<CancelBookingResultDto>> CancelBooking(Guid id, [FromQuery] string? reason, CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var result = await _classBookingService.CancelBookingAsync(id, userId.Value, reason, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpGet("my-schedules")]
+    [Authorize]
+    [ProducesResponseType(typeof(IReadOnlyList<MyScheduleItemDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<MyScheduleItemDto>>> GetMySchedules(
+        [FromQuery] DateTime? fromDate,
+        [FromQuery] DateTime? toDate,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var result = await _classBookingService.GetMySchedulesAsync(userId.Value, fromDate, toDate, cancellationToken);
+        return Ok(result);
     }
 
     private Guid? GetCurrentUserId()

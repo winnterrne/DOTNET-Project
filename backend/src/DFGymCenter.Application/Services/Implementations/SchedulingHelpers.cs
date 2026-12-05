@@ -119,6 +119,11 @@ internal static class SchedulingHelpers
         return (true, branchEligible, null);
     }
 
+    public static bool IsPtPlan(string? planType) =>
+        !string.IsNullOrWhiteSpace(planType) &&
+        (planType.Trim().Equals("PT", StringComparison.OrdinalIgnoreCase) ||
+         planType.Trim().Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase));
+
     public static Notification BuildNotification(
         Guid userId,
         string type,
@@ -137,7 +142,11 @@ internal static class SchedulingHelpers
         RefId = refId
     };
 
-    public static WaitlistEntryDto MapWaitlistDto(WaitlistEntry w, int position)
+    public static WaitlistEntryDto MapWaitlistDto(
+        WaitlistEntry w,
+        int position,
+        bool hasCheckedInAtBranch = false,
+        DateTime? checkInAt = null)
     {
         var session = w.ClassSession;
         var gymClass = session?.GymClass;
@@ -169,7 +178,9 @@ internal static class SchedulingHelpers
             PriorityLevel = w.PriorityLevel,
             Position = position,
             RegisteredAt = Utc(w.RegisteredAt),
-            Status = w.Status
+            Status = w.Status,
+            HasCheckedInAtBranch = hasCheckedInAtBranch,
+            CheckInAt = Utc(checkInAt)
         };
     }
 
@@ -191,11 +202,15 @@ internal static class SchedulingHelpers
             {
                 Id = b.Id,
                 MemberId = b.MemberId,
+                MemberName = b.Member?.User?.FullName ?? string.Empty,
                 MembershipId = b.MembershipId,
+                MembershipPlanName = b.Membership?.Plan?.Name ?? string.Empty,
+                BookingType = "Class",
                 Type = "Class",
                 ClassSessionId = b.ClassSessionId,
                 AvailabilityId = null,
                 ClassId = gc?.Id,
+                ClassName = gc?.Name ?? "Lớp học nhóm",
                 Status = b.Status.ToString(),
                 CreatedAt = Utc(b.CreatedAt),
                 CancelledAt = Utc(b.CancelledAt),
@@ -218,7 +233,6 @@ internal static class SchedulingHelpers
             };
         }
 
-        // PT Booking
         var avail = b.Availability;
         var ptStart = avail != null ? Utc(avail.StartAt) : Utc(b.CreatedAt);
         var ptEnd = avail != null ? Utc(avail.EndAt) : Utc(b.CreatedAt);
@@ -229,11 +243,15 @@ internal static class SchedulingHelpers
         {
             Id = b.Id,
             MemberId = b.MemberId,
+            MemberName = b.Member?.User?.FullName ?? string.Empty,
             MembershipId = b.MembershipId,
+            MembershipPlanName = b.Membership?.Plan?.Name ?? string.Empty,
+            BookingType = "PersonalTrainer",
             Type = "PersonalTrainer",
             ClassSessionId = null,
             AvailabilityId = b.AvailabilityId,
             ClassId = null,
+            ClassName = $"PT 1-kèm-1 · {avail?.Trainer?.User?.FullName ?? "Huấn luyện viên"}",
             Status = b.Status.ToString(),
             CreatedAt = Utc(b.CreatedAt),
             CancelledAt = Utc(b.CancelledAt),

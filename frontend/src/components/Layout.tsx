@@ -3,8 +3,8 @@ import type { ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard, User as UserIcon, Activity, CreditCard, CalendarDays, Dumbbell, ClipboardList, QrCode, Receipt, Wrench, Bell,
-  LogOut, Menu, CalendarClock, Inbox, Star, ScanLine, Snowflake, History, Users, Building2, Package, BarChart3, Settings, RotateCcw,
-  CheckCircle2, AlertTriangle, Info, XCircle, KeyRound, Zap, Sun, Moon, BookOpen, Sparkles,
+  LogOut, Menu, CalendarClock, Inbox, Star, ScanLine, Snowflake, History, Users, Building2, Package, BarChart3,
+  CheckCircle2, AlertTriangle, Info, XCircle, KeyRound, Zap, Sun, Moon, Sparkles, BookOpen, Settings,
 } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { Avatar, Badge } from './ui';
@@ -16,18 +16,77 @@ import {
   mapNotificationType,
   resolveNotificationLink,
   NOTIFICATIONS_CHANGED_EVENT,
+  NAV_COUNTS_CHANGED_EVENT,
   type NotificationApiDto,
 } from '../api/notificationsApi';
+import { ptApi } from '../api/ptApi';
+import { membershipPlansApi } from '../api/membershipPlansApi';
+import { equipmentsApi } from '../api/equipmentsApi';
 import { startRealtimeConnection, stopRealtimeConnection } from '../services/realtimeService';
 import type { Role, Notification } from '../types';
 
 interface NavItem { to: string; label: string; icon: ReactNode; count?: number; end?: boolean }
 
-function useNav(role: Role): { section: string; items: NavItem[] }[] {
-  const { db, user } = useApp();
-  const unreadPT = db.ptBookings.filter((b) => b.trainerId === user?.id && b.status === 'pending').length;
-  const pendingFreeze = db.freezeRequests.filter((f) => f.status === 'pending').length;
-  const pendingEq = db.equipmentReports.filter((r) => r.status === 'pending' && (!user?.branchId || r.branchId === user.branchId)).length;
+function useNav(role: Role, pathname: string): { section: string; items: NavItem[] }[] {
+  const { user } = useApp();
+  const [counts, setCounts] = useState({ pt: 0, freeze: 0, eq: 0 });
+  const userId = user?.id;
+  const userBranchId = user?.branchId;
+
+  const loadCounts = useCallback(async () => {
+    if (!getAuthToken() || !userId) return;
+    try {
+      if (role === 'trainer') {
+        const reqs = await ptApi.getTrainerPtRequests();
+        setCounts((c) => ({ ...c, pt: reqs.filter((r) => r.status.toLowerCase() === 'pending').length }));
+      } else if (role === 'receptionist') {
+        const [freezes, reps] = await Promise.all([
+          membershipPlansApi.getAllFreezeRequests('Pending').catch(() => []),
+          equipmentsApi.getReports().catch(() => []),
+        ]);
+        setCounts({
+          pt: 0,
+          freeze: freezes.filter((f) => f.status.toLowerCase() === 'pending').length,
+          eq: reps.filter((r) => r.status === 'pending' && (!userBranchId || r.branchId === userBranchId)).length,
+        });
+      } else if (role === 'admin') {
+        const reps = await equipmentsApi.getReports().catch(() => []);
+        setCounts((c) => ({ ...c, eq: reps.filter((r) => r.status === 'pending').length }));
+      }
+    } catch {
+      /* ignore nav badge fetch errors */
+    }
+  }, [role, userId, userBranchId]);
+
+  useEffect(() => {
+    void loadCounts();
+
+    const onRefresh = () => {
+      void loadCounts();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void loadCounts();
+      }
+    };
+
+    window.addEventListener(NAV_COUNTS_CHANGED_EVENT, onRefresh);
+    window.addEventListener('focus', onRefresh);
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadCounts();
+      }
+    }, 60000);
+
+    return () => {
+      window.removeEventListener(NAV_COUNTS_CHANGED_EVENT, onRefresh);
+      window.removeEventListener('focus', onRefresh);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [loadCounts, pathname]);
+
   const s = 18;
   switch (role) {
     case 'member':
@@ -41,13 +100,13 @@ function useNav(role: Role): { section: string; items: NavItem[] }[] {
           { to: '/member/pt', label: 'Đặt lịch PT', icon: <Dumbbell size={s} /> },
           { to: '/member/bookings', label: 'Lịch của tôi', icon: <ClipboardList size={s} /> },
           { to: '/member/progress', label: 'Tiến độ & chỉ số', icon: <Activity size={s} /> },
-          { to: '/member/nutrition-ai', label: 'AI Dinh dưỡng', icon: <Sparkles size={s} /> },
-          { to: '/member/rules', label: 'Nội quy phòng gym', icon: <BookOpen size={s} /> },
+          { to: '/member/nutrition-ai', label: 'Thực đơn AI', icon: <Sparkles size={s} /> },
         ] },
         { section: 'Tài khoản', items: [
           { to: '/member/memberships', label: 'Gói tập', icon: <CreditCard size={s} /> },
           { to: '/member/payments', label: 'Lịch sử giao dịch', icon: <Receipt size={s} /> },
           { to: '/member/equipment', label: 'Báo thiết bị hỏng', icon: <Wrench size={s} /> },
+          { to: '/member/rules', label: 'Nội quy phòng tập', icon: <BookOpen size={s} /> },
           { to: '/member/profile', label: 'Hồ sơ cá nhân', icon: <UserIcon size={s} /> },
         ] },
       ];
@@ -55,7 +114,7 @@ function useNav(role: Role): { section: string; items: NavItem[] }[] {
       return [
         { section: 'Tổng quan', items: [{ to: '/trainer', label: 'Trang chủ', icon: <LayoutDashboard size={s} />, end: true }] },
         { section: 'Công việc', items: [
-          { to: '/trainer/requests', label: 'Lịch hẹn 1-kèm-1', icon: <Inbox size={s} />, count: unreadPT },
+          { to: '/trainer/requests', label: 'Lịch hẹn 1-kèm-1', icon: <Inbox size={s} />, count: counts.pt },
           { to: '/trainer/availability', label: 'Lịch rảnh', icon: <CalendarClock size={s} /> },
           { to: '/trainer/classes', label: 'Lớp dạy & điểm danh', icon: <CalendarDays size={s} /> },
           { to: '/trainer/reviews', label: 'Đánh giá của tôi', icon: <Star size={s} /> },
@@ -69,8 +128,8 @@ function useNav(role: Role): { section: string; items: NavItem[] }[] {
           { to: '/staff/checkin', label: 'Check-in / Check-out', icon: <ScanLine size={s} /> },
           { to: '/staff/member-cards', label: 'Cấp / Khóa thẻ hội viên', icon: <CreditCard size={s} /> },
           { to: '/staff/history', label: 'Lịch sử check-in', icon: <History size={s} /> },
-          { to: '/staff/freeze', label: 'Yêu cầu freeze', icon: <Snowflake size={s} />, count: pendingFreeze },
-          { to: '/staff/equipment', label: 'Thiết bị & sự cố', icon: <Wrench size={s} />, count: pendingEq },
+          { to: '/staff/freeze', label: 'Yêu cầu freeze', icon: <Snowflake size={s} />, count: counts.freeze },
+          { to: '/staff/equipment', label: 'Thiết bị & sự cố', icon: <Wrench size={s} />, count: counts.eq },
           { to: '/staff/members', label: 'Tra cứu hội viên', icon: <Users size={s} /> },
         ] },
         { section: 'Tài khoản', items: [{ to: '/account', label: 'Tài khoản', icon: <KeyRound size={s} /> }] },
@@ -86,10 +145,11 @@ function useNav(role: Role): { section: string; items: NavItem[] }[] {
           { to: '/admin/branches', label: 'Chi nhánh', icon: <Building2 size={s} /> },
           { to: '/admin/plans', label: 'Danh mục gói tập', icon: <Package size={s} /> },
           { to: '/admin/classes', label: 'Lớp học nhóm', icon: <CalendarDays size={s} /> },
-          { to: '/admin/equipment', label: 'Thiết bị', icon: <Wrench size={s} />, count: pendingEq },
+          { to: '/admin/equipment', label: 'Thiết bị', icon: <Wrench size={s} />, count: counts.eq },
           { to: '/admin/checkins', label: 'Lịch sử check-in', icon: <History size={s} /> },
           { to: '/admin/settings', label: 'Cấu hình hệ thống', icon: <Settings size={s} /> },
         ] },
+        { section: 'Tài khoản', items: [{ to: '/account', label: 'Tài khoản', icon: <KeyRound size={s} /> }] },
       ];
   }
 }
@@ -219,13 +279,30 @@ function NotificationBell() {
 }
 
 export function Layout({ role }: { role: Role }) {
-  const { user, logout, reset, db, theme, toggleTheme, toast } = useApp();
+  const { user, logout, theme, toggleTheme, toast } = useApp();
   const nav = useNavigate();
   const loc = useLocation();
   const [open, setOpen] = useState(false);
-  const sections = useNav(role);
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(
+    () => localStorage.getItem('dfgym_sidebar_collapsed') === '1',
+  );
+  const sections = useNav(role, loc.pathname);
   const userId = user?.id;
+
+  const handleToggleMenu = () => {
+    if (window.innerWidth <= 960) {
+      setOpen((prev) => !prev);
+    } else {
+      setDesktopCollapsed((prev) => {
+        const next = !prev;
+        localStorage.setItem('dfgym_sidebar_collapsed', next ? '1' : '0');
+        return next;
+      });
+    }
+  };
+
   useEffect(() => setOpen(false), [loc.pathname]);
+
   useEffect(() => {
     if (!userId || !getAuthToken()) {
       void stopRealtimeConnection();
@@ -240,11 +317,12 @@ export function Layout({ role }: { role: Role }) {
       void stopRealtimeConnection();
     };
   }, [userId, toast]);
+
   if (!user) return <Navigate to="/login" replace />;
   if (user.role !== role) return <Navigate to={homeOf(user.role)} replace />;
-  const branch = db.branches.find((b) => b.id === user.branchId);
+
   return (
-    <div className="app">
+    <div className={`app ${desktopCollapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="brand">
           <div className="brand-logo"><Zap size={22} color="#fff" fill="#fff" /></div>
@@ -267,13 +345,9 @@ export function Layout({ role }: { role: Role }) {
             </div>
           ))}
           <div className="nav-section">Khác</div>
-          <NavLink to="/rules"><BookOpen size={18} />Nội quy & Quy tắc</NavLink>
           <NavLink to="/notifications"><Bell size={18} />Thông báo</NavLink>
         </nav>
         <div className="sidebar-foot col">
-          <button className="btn ghost sm" style={{ justifyContent: 'flex-start' }} onClick={reset} id="reset-demo">
-            <RotateCcw size={15} /> Khôi phục dữ liệu demo
-          </button>
           <button className="btn ghost sm" style={{ justifyContent: 'flex-start' }} onClick={() => { logout(); nav('/login'); }} id="logout-btn">
             <LogOut size={15} /> Đăng xuất
           </button>
@@ -282,11 +356,19 @@ export function Layout({ role }: { role: Role }) {
       <div className={`backdrop-mobile ${open ? 'open' : ''}`} onClick={() => setOpen(false)} />
       <div className="main">
         <header className="topbar">
-          <button className="icon-btn menu-btn" onClick={() => setOpen(true)} aria-label="Menu"><Menu size={18} /></button>
+          <button
+            type="button"
+            className="icon-btn menu-btn"
+            onClick={handleToggleMenu}
+            aria-label="Ẩn hoặc hiện menu điều hướng"
+            title={desktopCollapsed ? 'Mở thanh điều hướng' : 'Thu gọn thanh điều hướng'}
+          >
+            <Menu size={18} />
+          </button>
           <div className="small muted">
             {new Date().toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' })}
           </div>
-          {branch && <Badge color="purple">{branch.name}</Badge>}
+          {user.branchName && <Badge color="purple">{user.branchName}</Badge>}
           <div className="spacer" />
           <button
             className="btn ghost sm theme-toggle-btn"
@@ -308,7 +390,12 @@ export function Layout({ role }: { role: Role }) {
             )}
           </button>
           <NotificationBell />
-          <div className="row" style={{ gap: 10 }}>
+          <div
+            className="row"
+            style={{ gap: 10, cursor: 'pointer' }}
+            onClick={() => nav('/account')}
+            title="Xem & chỉnh sửa hồ sơ cá nhân"
+          >
             <Avatar user={user} />
             <div style={{ lineHeight: 1.25 }}>
               <div className="bold" style={{ fontSize: 13.5 }}>{user.fullName}</div>

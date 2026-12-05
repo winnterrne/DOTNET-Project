@@ -6,10 +6,6 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DFGymCenter.API.Controllers;
 
-/// <summary>
-/// Controller vận hành Check-in / Check-out (Quét thẻ/QR tại Kiosk, nhập thủ công tại quầy lễ tân,
-/// tra cứu người đang tập và lịch sử ra/vào).
-/// </summary>
 [Route("api/checkins")]
 public class CheckinsController : ApiControllerBase
 {
@@ -19,6 +15,8 @@ public class CheckinsController : ApiControllerBase
     {
         _checkinService = checkinService;
     }
+
+    // ================= OOAD KIOSK & RECEPTIONIST ENDPOINTS =================
 
     [HttpPost("card")]
     [AllowAnonymous]
@@ -30,7 +28,6 @@ public class CheckinsController : ApiControllerBase
         var result = await _checkinService.CheckInByCardAsync(request, cancellationToken);
         return Ok(result);
     }
-
     [HttpPost("card/checkout")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -117,21 +114,6 @@ public class CheckinsController : ApiControllerBase
         return Ok(history);
     }
 
-    [HttpGet("staff-dashboard")]
-    [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
-    [ProducesResponseType(typeof(StaffDashboardDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<StaffDashboardDto>> GetStaffDashboard(
-        [FromQuery] Guid? branchId,
-        CancellationToken cancellationToken)
-    {
-        var userId = GetCurrentUserId();
-        if (userId == null)
-            return Unauthorized(new { message = "Vui lòng đăng nhập." });
-
-        var data = await _checkinService.GetStaffDashboardAsync(userId.Value, branchId, cancellationToken);
-        return Ok(data);
-    }
-
     [HttpPost("auto-checkout")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     public async Task<ActionResult> RunAutoCheckout(CancellationToken cancellationToken)
@@ -142,6 +124,24 @@ public class CheckinsController : ApiControllerBase
             closedCount,
             message = $"Đã tự động check-out {closedCount} lượt quá giờ đóng cửa."
         });
+    }
+
+    // ================= DOTNET LEGACY COMPATIBILITY ENDPOINTS =================
+
+    [HttpPost("scan")]
+    [AllowAnonymous]
+    public async Task<IActionResult> Scan([FromBody] CheckinScanRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _checkinService.ScanAsync(request, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpGet("occupancy/{branchId:guid}")]
+    [AllowAnonymous]
+    public async Task<IActionResult> GetOccupancyAsync(Guid branchId, CancellationToken cancellationToken)
+    {
+        var count = await _checkinService.GetOccupancyAsync(branchId, cancellationToken);
+        return Ok(new { branchId, occupancy = count });
     }
 
     private Guid? GetCurrentUserId()

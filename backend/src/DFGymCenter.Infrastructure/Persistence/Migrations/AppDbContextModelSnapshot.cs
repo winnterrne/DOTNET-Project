@@ -158,6 +158,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("Phone");
 
+                    b.Property<string>("RoomsJson")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("Rooms_Json");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -338,7 +343,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("Handled_By");
 
-                    b.Property<Guid>("ReportedBy")
+                    b.Property<Guid?>("ReportedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("Reported_By");
 
@@ -903,10 +908,20 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("Created_At");
 
+                    b.Property<string>("FailureReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("Failure_Reason");
+
                     b.Property<string>("GatewayTxnCode")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)")
                         .HasColumnName("Gateway_Txn_Code");
+
+                    b.Property<string>("IdempotencyKey")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("Idempotency_Key");
 
                     b.Property<Guid>("MembershipId")
                         .HasColumnType("uuid")
@@ -927,6 +942,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(30)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasFilter("\"Idempotency_Key\" IS NOT NULL");
 
                     b.HasIndex("MembershipId");
 
@@ -1149,6 +1168,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<string>("AvatarUrl")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("Avatar_Url");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")
@@ -1377,8 +1401,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.HasOne("DFGymCenter.Domain.Entities.Member", "Reporter")
                         .WithMany("ReportedIssues")
                         .HasForeignKey("ReportedBy")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Equipment");
 

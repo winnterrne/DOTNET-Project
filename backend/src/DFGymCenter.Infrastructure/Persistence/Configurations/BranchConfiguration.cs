@@ -39,6 +39,10 @@ public class BranchConfiguration : IEntityTypeConfiguration<Branch>
         builder.Property(b => b.OperatingHours)
             .HasMaxLength(50);
 
+        builder.Property(b => b.RoomsJson)
+            .HasColumnName("Rooms_Json")
+            .HasMaxLength(2000);
+
         builder.Property(b => b.Status)
             .HasMaxLength(30)
             .HasDefaultValue("ACTIVE");

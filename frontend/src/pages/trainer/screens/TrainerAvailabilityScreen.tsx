@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, ArrowRight, ArrowLeft, Info, CheckCircle2, AlertTriangle, ShieldCheck, Settings, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, ArrowRight, ArrowLeft, Info, AlertTriangle, Settings, RefreshCw, CalendarClock, Clock } from 'lucide-react';
 import { useApp } from '../../../store/AppContext';
 import * as L from '../../../store/logic';
 import { Badge, Modal, PageHead } from '../../../components/ui';
@@ -126,7 +126,7 @@ export function TrainerAvailabilityScreen() {
 
     const withinBranchHours = sameDay && startTimeStr >= openT && endTimeStr <= closeT;
     const advanceHours = (startDt.getTime() - Date.now()) / 3600000;
-    const minAdvanceOk = advanceHours >= db.settings.cancelDeadlineHours;
+    const minAdvanceOk = advanceHours >= 2;
     const quotaOk = slotsInSelectedDate < 8;
     const durationOk = [45, 60, 90].includes(dur);
 
@@ -151,7 +151,7 @@ export function TrainerAvailabilityScreen() {
       hasClassConflict,
       allValid: withinBranchHours && minAdvanceOk && quotaOk && durationOk && noOverlapOk,
     };
-  }, [date, time, dur, openT, closeT, db.settings.cancelDeadlineHours, slotsInSelectedDate, apiMode, apiSlots, localSlots, apiClassSessions, localSessions]);
+  }, [date, time, dur, openT, closeT, slotsInSelectedDate, apiMode, apiSlots, localSlots, apiClassSessions, localSessions]);
 
   const add = async () => {
     if (apiMode) {
@@ -224,7 +224,6 @@ export function TrainerAvailabilityScreen() {
     <>
       <PageHead
         title="Quản Lý Lịch Rảnh & Khung Giờ PT"
-        desc="Thiết lập khung giờ huấn luyện 1-kèm-1 theo bộ quy tắc vận hành chuẩn của OOAD."
         actions={
           <div className="row" style={{ gap: 8 }}>
             {apiMode && (
@@ -239,32 +238,37 @@ export function TrainerAvailabilityScreen() {
         }
       />
 
-      <div className="grid" style={{ gridTemplateColumns: '1.35fr 1fr', gap: 16, marginBottom: 18 }}>
-        <div className="card">
-          <div className="row between wrap mb12">
-            <h3>1. Tạo Khung Giờ Rảnh Mới</h3>
-            <span className="small muted">
-              Khung giờ kết thúc dự kiến: <b className="mono">{liveRuleChecks.endTimeStr}</b>
-            </span>
+      <div className="card avail-card-full">
+        <div className="row between wrap" style={{ gap: 10 }}>
+          <div className="row" style={{ gap: 8 }}>
+            <CalendarClock size={19} color="var(--primary)" />
+            <h2 style={{ fontSize: 17 }}>Tạo Khung Giờ Rảnh Mới</h2>
           </div>
+          <Badge color="purple" plain>
+            <Clock size={13} /> Kết thúc dự kiến: <b className="mono">{time} → {liveRuleChecks.endTimeStr}</b>
+          </Badge>
+        </div>
 
-          <div className="mb12">
-            <div className="small muted mb6">Chọn nhanh giờ bắt đầu phổ biến:</div>
-            <div className="chips">
-              {QUICK_TIME_PRESETS.map((p) => (
-                <button
-                  key={p.time}
-                  type="button"
-                  className={`chip ${time === p.time ? 'on' : ''}`}
-                  onClick={() => setTime(p.time)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+        <div className="avail-preset-box">
+          <div className="small muted bold" style={{ marginBottom: 8 }}>
+            Chọn nhanh giờ bắt đầu phổ biến
           </div>
+          <div className="chips" style={{ gap: 8 }}>
+            {QUICK_TIME_PRESETS.map((p) => (
+              <button
+                key={p.time}
+                type="button"
+                className={`chip ${time === p.time ? 'on' : ''}`}
+                onClick={() => setTime(p.time)}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
 
-          <div className="form-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        <div className="col" style={{ gap: 14 }}>
+          <div className="avail-row-3">
             <div className="field">
               <label>Ngày mở ca</label>
               <input
@@ -294,6 +298,9 @@ export function TrainerAvailabilityScreen() {
                 <option value={90}>90 phút (Chuyên sâu)</option>
               </select>
             </div>
+          </div>
+
+          <div className="avail-row-2">
             <div className="field">
               <label>Chi nhánh làm việc</label>
               <select className="input" value={branch} onChange={(e) => setBranch(e.target.value)} disabled={apiMode && !!apiProfile?.branchId}>
@@ -308,84 +315,46 @@ export function TrainerAvailabilityScreen() {
               <label>Lặp lại hàng tuần</label>
               <select className="input" value={repeat} onChange={(e) => setRepeat(+e.target.value)}>
                 <option value={1}>Chỉ tuần này (1 buổi)</option>
-                <option value={2}>Lặp lại 2 tuần</option>
-                <option value={4}>Lặp lại 4 tuần</option>
+                <option value={2}>Lặp lại 2 tuần (2 buổi)</option>
+                <option value={4}>Lặp lại 4 tuần (4 buổi)</option>
               </select>
             </div>
           </div>
-
-          <div className="row between wrap mt16" style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-            <div className="small muted">
-              Đang chọn: <b>{fmtWeekday(date)}, {fmtDate(date)}</b> · <b className="mono">{time} – {liveRuleChecks.endTimeStr}</b> ({dur}p)
-            </div>
-            <button
-              className="btn primary"
-              onClick={add}
-              id="slot-add"
-              disabled={!liveRuleChecks.allValid || saving}
-              title={!liveRuleChecks.allValid ? 'Vui lòng điều chỉnh khung giờ thỏa mãn các quy tắc bên phải' : undefined}
-            >
-              <Plus size={16} /> {saving ? 'Đang lưu...' : 'Thêm khung giờ rảnh'}
-            </button>
-          </div>
         </div>
 
-        <div className="card" style={{ background: 'var(--surface-2)' }}>
-          <div className="row between mb12">
-            <div className="row" style={{ gap: 8 }}>
-              <ShieldCheck size={18} color="var(--primary)" />
-              <h3>2. Kiểm Tra Quy Tắc Mở Ca (Trực Tiếp)</h3>
+        <div className="avail-summary-bar">
+          <div className="row wrap" style={{ gap: 10 }}>
+            <div className="small">
+              <span className="muted">Đang chọn: </span>
+              <b>{fmtWeekday(date)}, {fmtDate(date)}</b> ·{' '}
+              <span className="mono bold" style={{ color: 'var(--primary)' }}>
+                {time} – {liveRuleChecks.endTimeStr}
+              </span>{' '}
+              <span className="muted">({dur} phút{repeat > 1 ? ` · ${repeat} tuần` : ''})</span>
             </div>
-            <Badge color={liveRuleChecks.allValid ? 'green' : 'amber'}>
-              {liveRuleChecks.allValid ? 'Hợp lệ để mở' : 'Cần điều chỉnh'}
-            </Badge>
+            {!liveRuleChecks.allValid && (
+              <Badge color="red" plain>
+                <AlertTriangle size={13} />
+                {!liveRuleChecks.withinBranchHours
+                  ? `Ngoài giờ hoạt động (${openT} – ${closeT})`
+                  : !liveRuleChecks.minAdvanceOk
+                    ? 'Cần mở trước giờ bắt đầu tối thiểu 2 tiếng'
+                    : !liveRuleChecks.quotaOk
+                      ? `Đã đạt tối đa 8 ca trong ngày (${slotsInSelectedDate}/8)`
+                      : !liveRuleChecks.noOverlapOk
+                        ? (liveRuleChecks.hasClassConflict ? 'Trùng lịch lớp nhóm' : 'Trùng khung giờ PT khác')
+                        : 'Thông số chưa hợp lệ'}
+              </Badge>
+            )}
           </div>
-
-          <div className="col" style={{ gap: 8, fontSize: 13 }}>
-            <div className="row between" style={{ padding: '7px 10px', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <span className="row" style={{ gap: 8 }}>
-                {liveRuleChecks.withinBranchHours ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="var(--red)" />}
-                <span>Giờ mở cửa {branchDisplayName} ({openT}–{closeT})</span>
-              </span>
-              <b style={{ color: liveRuleChecks.withinBranchHours ? 'var(--green)' : 'var(--red)' }}>
-                {liveRuleChecks.withinBranchHours ? 'Đạt' : 'Ngoài giờ'}
-              </b>
-            </div>
-
-            <div className="row between" style={{ padding: '7px 10px', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <span className="row" style={{ gap: 8 }}>
-                {liveRuleChecks.minAdvanceOk ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="var(--red)" />}
-                <span>Mở trước thời điểm bắt đầu ≥ {db.settings.cancelDeadlineHours} giờ</span>
-              </span>
-              <b style={{ color: liveRuleChecks.minAdvanceOk ? 'var(--green)' : 'var(--red)' }}>
-                {liveRuleChecks.minAdvanceOk ? 'Đạt' : 'Quá sát giờ'}
-              </b>
-            </div>
-
-            <div className="row between" style={{ padding: '7px 10px', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <span className="row" style={{ gap: 8 }}>
-                {liveRuleChecks.quotaOk ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="var(--red)" />}
-                <span>Hạn mức ngày {fmtDate(date).slice(0, 5)} (Tối đa 8 ca/ngày)</span>
-              </span>
-              <b style={{ color: liveRuleChecks.quotaOk ? 'var(--green)' : 'var(--red)' }}>
-                {slotsInSelectedDate}/8 ca
-              </b>
-            </div>
-
-            <div className="row between" style={{ padding: '7px 10px', background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
-              <span className="row" style={{ gap: 8 }}>
-                {liveRuleChecks.noOverlapOk ? <CheckCircle2 size={15} color="var(--green)" /> : <AlertTriangle size={15} color="var(--red)" />}
-                <span>Không trùng ca PT khác hoặc Lớp học nhóm</span>
-              </span>
-              <b style={{ color: liveRuleChecks.noOverlapOk ? 'var(--green)' : 'var(--red)' }}>
-                {liveRuleChecks.noOverlapOk
-                  ? 'Không trùng'
-                  : liveRuleChecks.hasClassConflict
-                    ? 'Trùng lớp nhóm'
-                    : 'Trùng ca PT'}
-              </b>
-            </div>
-          </div>
+          <button
+            className="btn primary"
+            onClick={add}
+            id="slot-add"
+            disabled={!liveRuleChecks.allValid || saving}
+          >
+            <Plus size={16} /> {saving ? 'Đang lưu...' : 'Thêm khung giờ rảnh'}
+          </button>
         </div>
       </div>
 
@@ -413,7 +382,7 @@ export function TrainerAvailabilityScreen() {
             <div className="card" style={{ padding: 14, borderLeft: '4px solid var(--blue)' }}>
               <b>4. Thời lượng ca dạy chuẩn (45p / 60p / 90p)</b>
               <div className="muted mt8">
-                Chỉ chấp nhận 3 mốc thời lượng: 45 phút, 60 phút hoặc 90 phút theo giáo án chuẩn của hệ thống OOAD.
+                Chỉ chấp nhận 3 mốc thời lượng: 45 phút, 60 phút hoặc 90 phút theo giáo án chuẩn của hệ thống DFGymCenter.
               </div>
             </div>
             <div className="card" style={{ padding: 14, borderLeft: '4px solid var(--red)' }}>

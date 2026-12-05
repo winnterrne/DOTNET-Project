@@ -35,6 +35,7 @@ obj/
 
 # Internal notes and defense documentation
 docs/
+latex/
 
 # Antigravity & AI Agent artifacts and settings
 .agent/

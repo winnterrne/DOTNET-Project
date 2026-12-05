@@ -18,8 +18,10 @@ public class WaitlistEntryDto
     public string MemberName { get; set; } = string.Empty;
     public string MemberEmail { get; set; } = string.Empty;
     public string? PlanName { get; set; }
-    public int PriorityLevel { get; set; }
+    public int PriorityLevel { get; set; } = 1;
     public int Position { get; set; }
     public DateTime RegisteredAt { get; set; }
     public string Status { get; set; } = "WAITING";
+    public bool HasCheckedInAtBranch { get; set; }
+    public DateTime? CheckInAt { get; set; }
 }

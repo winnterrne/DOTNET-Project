@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: dfgym-pg
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: DFGymCenterDb
+    ports:
+      - "5433:5432"
+    volumes:
+      - dfgym_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d DFGymCenterDb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: dfgym-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:5111
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=DFGymCenterDb;Username=postgres;Password=postgres
+    ports:
+      - "5111:5111"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: /api
+    container_name: dfgym-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+
+volumes:
+  dfgym_pg_data:

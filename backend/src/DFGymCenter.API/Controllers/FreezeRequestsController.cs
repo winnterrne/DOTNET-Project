@@ -1,6 +1,76 @@
+using System.Security.Claims;
+using DFGymCenter.Application.DTOs;
+using DFGymCenter.Application.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
 namespace DFGymCenter.API.Controllers;
 
+[Route("api/freeze-requests")]
 public class FreezeRequestsController : ApiControllerBase
 {
-}
+    private readonly IFreezeRequestService _freezeRequestService;
 
+    public FreezeRequestsController(IFreezeRequestService freezeRequestService)
+    {
+        _freezeRequestService = freezeRequestService;
+    }
+
+    [HttpGet("me")]
+    [Authorize]
+    [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<FreezeRequestDto>>> GetMyFreezeRequests(CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var list = await _freezeRequestService.GetMyFreezeRequestsAsync(userId.Value, cancellationToken);
+        return Ok(list);
+    }
+
+    [HttpGet]
+    [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
+    [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<FreezeRequestDto>>> GetAllFreezeRequests(
+        [FromQuery] string? status,
+        CancellationToken cancellationToken)
+    {
+        var list = await _freezeRequestService.GetAllFreezeRequestsAsync(status, cancellationToken);
+        return Ok(list);
+    }
+
+    [HttpPost]
+    [Authorize]
+    [ProducesResponseType(typeof(FreezeRequestDto), StatusCodes.Status201Created)]
+    public async Task<ActionResult<FreezeRequestDto>> CreateFreezeRequest(
+        [FromBody] CreateFreezeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var created = await _freezeRequestService.CreateFreezeRequestAsync(userId.Value, request, cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPost("{id:guid}/handle")]
+    [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
+    [ProducesResponseType(typeof(FreezeRequestDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<FreezeRequestDto>> HandleFreezeRequest(
+        Guid id,
+        [FromBody] HandleFreezeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var staffUserId = GetCurrentUserId();
+        if (staffUserId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var updated = await _freezeRequestService.HandleFreezeRequestAsync(staffUserId.Value, id, request, cancellationToken);
+        return Ok(updated);
+    }
+
+    private Guid? GetCurrentUserId()
+    {
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        return Guid.TryParse(claim, out var id) ? id : null;
+    }
+}

@@ -10,6 +10,7 @@ public class User : BaseEntity, IAuditableEntity
     public string FullName { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public string? Phone { get; set; }
+    public string? AvatarUrl { get; set; }
     public UserRole Role { get; set; } = UserRole.Member;
     public UserStatus Status { get; set; } = UserStatus.Active;
 

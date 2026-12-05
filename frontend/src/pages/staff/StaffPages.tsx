@@ -1,21 +1,21 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
-import {
-  ScanLine, LogIn, LogOut, CheckCircle2, XCircle, Users, Snowflake, Wrench, History, Search, Keyboard, Check, X, Plus, Building2, Download, Zap, ArrowLeft,
-  RefreshCw, Camera, CameraOff, ImageUp,
-} from 'lucide-react';
+import { equipmentsApi } from '../../api/equipmentsApi';
 import { checkinsApi, type ApiCheckinDto, type ApiCheckinOperationResultDto, type ApiStaffDashboardDto } from '../../api/checkinsApi';
+import { membershipPlansApi, type ApiFreezeRequestDto } from '../../api/membershipPlansApi';
+import { emitAppDataChanged } from '../../api/notificationsApi';
 import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { classesApi, type ApiClassSessionDto } from '../../api/classesApi';
-import { getAuthToken, isApiNetworkError } from '../../api/apiClient';
+import { getAuthToken, isApiNetworkError, request } from '../../api/apiClient';
 import type { ApiMemberDto } from '../../api/user.service';
+import { Link } from 'react-router-dom';
+import { ScanLine, LogIn, LogOut, CheckCircle2, XCircle, Users, Snowflake, Wrench, History, Search, Keyboard, Check, X, Plus, Building2, Download, Zap, ArrowLeft, RefreshCw, Camera, CameraOff, ImageUp } from 'lucide-react';
 import { QrCameraScanner, scanQrFromImageFile } from '../../components/QrCameraScanner';
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
 import { Avatar, Badge, Empty, Modal, PageHead, StatCard, Tabs, ReasonModal } from '../../components/ui';
 import { reqLabel, reportLabel, eqLabel, mStatusLabel } from '../../components/labels';
-import { fmtDate, fmtDateTime, fmtTime, todayStr, atTime, uid as genId } from '../../utils';
-import type { CheckIn, ReportStatus, EquipmentStatus } from '../../types';
+import { fmtDate, fmtDateTime, fmtTime, todayStr, atTime } from '../../utils';
+import type { CheckIn, ReportStatus, EquipmentStatus, Equipment, EquipmentReport } from '../../types';
 
 /* ================= Dashboard lễ tân ================= */
 export function StaffHome() {
@@ -51,7 +51,7 @@ export function StaffHome() {
   }, [br, today]);
 
   useEffect(() => {
-    void loadDashboard();
+    loadDashboard();
   }, [loadDashboard]);
 
   if (apiMode && dash) {
@@ -164,17 +164,17 @@ function ResultPanel({ r }: { r: Result }) {
     const msColor = ar.membershipStatus === 'ACTIVE' ? 'green' : ar.membershipStatus === 'FROZEN' ? 'purple' : 'amber';
     return (
       <div className={`result-panel ${r.ok ? 'ok' : 'no'}`}>
-        <div className="row">
-          {r.ok ? <CheckCircle2 size={34} color="#2ed47a" /> : <XCircle size={34} color="#ff4d6d" />}
-          <div>
+        <div className="row" style={{ alignItems: 'flex-start' }}>
+          {r.ok ? <CheckCircle2 size={34} color="#2ed47a" style={{ flexShrink: 0 }} /> : <XCircle size={34} color="#ff4d6d" style={{ flexShrink: 0 }} />}
+          <div style={{ minWidth: 0 }}>
             <h2>{r.title}</h2>
             {r.msg && <div className="muted">{r.msg}</div>}
           </div>
         </div>
         {ar.memberName && (
-          <div className="row mt16">
+          <div className="row wrap mt16">
             <Avatar user={{ fullName: ar.memberName, avatarColor: r.ok ? '#00d1b2' : '#ff4d6d' }} />
-            <div className="grow">
+            <div className="grow" style={{ minWidth: 0 }}>
               <b>{ar.memberName}</b>
               <div className="small muted">
                 {ar.cardCode || 'Thủ công'} ·{' '}
@@ -198,11 +198,14 @@ function ResultPanel({ r }: { r: Result }) {
   const plan = ms ? L.planById(db, ms.planId) : undefined;
   return (
     <div className={`result-panel ${r.ok ? 'ok' : 'no'}`}>
-      <div className="row">{r.ok ? <CheckCircle2 size={34} color="#2ed47a" /> : <XCircle size={34} color="#ff4d6d" />}<div><h2>{r.title}</h2>{r.msg && <div className="muted">{r.msg}</div>}</div></div>
+      <div className="row" style={{ alignItems: 'flex-start' }}>
+        {r.ok ? <CheckCircle2 size={34} color="#2ed47a" style={{ flexShrink: 0 }} /> : <XCircle size={34} color="#ff4d6d" style={{ flexShrink: 0 }} />}
+        <div style={{ minWidth: 0 }}><h2>{r.title}</h2>{r.msg && <div className="muted">{r.msg}</div>}</div>
+      </div>
       {m && (
-        <div className="row mt16">
+        <div className="row wrap mt16">
           <Avatar user={m} />
-          <div className="grow"><b>{m.fullName}</b><div className="small muted">{m.cardCode} · {plan ? `${plan.name} · HSD ${fmtDate(ms!.endDate)}` : 'Không có gói hiệu lực'}</div></div>
+          <div className="grow" style={{ minWidth: 0 }}><b>{m.fullName}</b><div className="small muted">{m.cardCode} · {plan ? `${plan.name} · HSD ${fmtDate(ms!.endDate)}` : 'Không có gói hiệu lực'}</div></div>
           {ms && <Badge color={mStatusLabel[L.membershipStatus(db, ms)][1]}>{mStatusLabel[L.membershipStatus(db, ms)][0]}</Badge>}
         </div>
       )}
@@ -234,6 +237,16 @@ function Scanner({
   const [scanMode, setScanMode] = useState<'auto' | 'in' | 'out'>('auto');
   const inputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const focusInputOnDesktop = useCallback(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
+      setTimeout(() => inputRef.current?.focus(), 0);
+    }
+  }, []);
+
+  useEffect(() => {
+    focusInputOnDesktop();
+  }, [focusInputOnDesktop]);
 
   const members = db.users.filter((u) => u.role === 'member').slice(0, 10);
 
@@ -277,7 +290,7 @@ function Scanner({
         setBusy(false);
         setCode('');
         if (!cameraOn) {
-          setTimeout(() => inputRef.current?.focus(), 0);
+          focusInputOnDesktop();
         }
       }
       return;
@@ -296,7 +309,7 @@ function Scanner({
     }
     setCode('');
     if (!cameraOn) {
-      setTimeout(() => inputRef.current?.focus(), 0);
+      focusInputOnDesktop();
     }
   };
 
@@ -323,8 +336,8 @@ function Scanner({
   };
 
   return (
-    <div className="grid g2">
-      <div>
+    <div className="grid g2 scanner-grid">
+      <div className="scanner-main">
         <div className="scanner">
           <QrCameraScanner
             active={cameraOn}
@@ -337,37 +350,39 @@ function Scanner({
             onActiveChange={setCameraOn}
           />
           {[[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y], i) => (
-            <span key={i} className="corner" style={{ [x ? 'right' : 'left']: 24, [y ? 'bottom' : 'top']: 24, borderRight: x ? undefined : 'none', borderLeft: x ? 'none' : undefined, borderBottom: y ? undefined : 'none', borderTop: y ? 'none' : undefined, borderRadius: 6, pointerEvents: 'none', zIndex: 2 } as React.CSSProperties} />
+            <span key={i} className="corner" style={{ [x ? 'right' : 'left']: 20, [y ? 'bottom' : 'top']: 20, borderRight: x ? undefined : 'none', borderLeft: x ? 'none' : undefined, borderBottom: y ? undefined : 'none', borderTop: y ? 'none' : undefined, borderRadius: 6, pointerEvents: 'none', zIndex: 2 } as React.CSSProperties} />
           ))}
           <div className="line" />
           {!cameraOn && (
-            <div style={{ textAlign: 'center', zIndex: 2 }}>
-              <ScanLine size={46} color="#00d1b2" />
+            <div style={{ textAlign: 'center', zIndex: 2, padding: '0 16px' }}>
+              <ScanLine size={44} color="#00d1b2" />
               <div className="muted mt8">Đưa thẻ / mã QR vào vùng quét</div>
             </div>
           )}
         </div>
-        <div className="row wrap mt12" style={{ gap: 8, alignItems: 'center' }}>
-          <button
-            type="button"
-            id="toggle-qr-camera"
-            className={`btn sm ${cameraOn ? 'danger' : 'primary'}`}
-            onClick={() => {
-              setCameraErr(null);
-              setCameraOn((prev) => !prev);
-            }}
-          >
-            {cameraOn ? <><CameraOff size={15} /> Tắt Camera</> : <><Camera size={15} /> Bật Camera QR</>}
-          </button>
-          <button
-            type="button"
-            id="upload-qr-image"
-            className="btn sm"
-            disabled={busy}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <ImageUp size={15} /> Quét từ ảnh QR
-          </button>
+        <div className="scanner-toolbar mt12">
+          <div className="scanner-toolbar-actions">
+            <button
+              type="button"
+              id="toggle-qr-camera"
+              className={`btn sm ${cameraOn ? 'danger' : 'primary'}`}
+              onClick={() => {
+                setCameraErr(null);
+                setCameraOn((prev) => !prev);
+              }}
+            >
+              {cameraOn ? <><CameraOff size={15} /> Tắt Camera</> : <><Camera size={15} /> Bật Camera QR</>}
+            </button>
+            <button
+              type="button"
+              id="upload-qr-image"
+              className="btn sm"
+              disabled={busy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <ImageUp size={15} /> Quét từ ảnh QR
+            </button>
+          </div>
           <input
             ref={fileInputRef}
             type="file"
@@ -375,7 +390,7 @@ function Scanner({
             style={{ display: 'none' }}
             onChange={handleUploadQrFile}
           />
-          <div className="chips" style={{ marginLeft: 'auto' }}>
+          <div className="chips scanner-mode-chips">
             {[
               { id: 'auto' as const, label: 'Tự động' },
               { id: 'in' as const, label: 'Vào' },
@@ -397,10 +412,12 @@ function Scanner({
             {cameraErr}
           </div>
         )}
-        <div className="row mt16">
-          <input ref={inputRef} autoFocus className="input grow" placeholder="Mã thẻ hoặc quét USB QR (VD: DF-1001)" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run(resolveModeForCode(code))} id="scan-code" />
-          <button className="btn success" disabled={busy} onClick={() => run('in')} id="scan-in"><LogIn size={16} /> Vào</button>
-          <button className="btn" disabled={busy} onClick={() => run('out')} id="scan-out"><LogOut size={16} /> Ra</button>
+        <div className="scanner-input-row mt16">
+          <input ref={inputRef} className="input grow" placeholder="Mã thẻ hoặc quét USB QR (VD: DF-1001)" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run(resolveModeForCode(code))} id="scan-code" />
+          <div className="scanner-input-actions">
+            <button className="btn success" disabled={busy} onClick={() => run('in')} id="scan-in"><LogIn size={16} /> Vào</button>
+            <button className="btn" disabled={busy} onClick={() => run('out')} id="scan-out"><LogOut size={16} /> Ra</button>
+          </div>
         </div>
         <div className="small dim mt16 mb16" style={{ marginBottom: 6 }}>Mô phỏng quẹt thẻ nhanh:</div>
         <div className="chips">
@@ -428,7 +445,7 @@ function Scanner({
               ))}
         </div>
       </div>
-      <div>{res ? <ResultPanel r={res} /> : <div className="card" style={{ height: '100%' }}><Empty text="Kết quả quét sẽ hiển thị tại đây" icon={<ScanLine size={40} />} /></div>}</div>
+      <div className={`scanner-result${res ? ' has-result' : ''}`}>{res ? <ResultPanel r={res} /> : <div className="card" style={{ height: '100%' }}><Empty text="Kết quả quét sẽ hiển thị tại đây" icon={<ScanLine size={40} />} /></div>}</div>
     </div>
   );
 }
@@ -467,7 +484,7 @@ export function StaffCheckin() {
   }, [br]);
 
   useEffect(() => {
-    void refreshActiveAndBranch();
+    refreshActiveAndBranch();
   }, [refreshActiveAndBranch]);
 
   useEffect(() => {
@@ -626,7 +643,7 @@ export function Kiosk() {
   }, []);
 
   useEffect(() => {
-    void loadKiosk();
+    loadKiosk();
   }, [loadKiosk]);
 
   useEffect(() => {
@@ -637,23 +654,25 @@ export function Kiosk() {
   const curApiBr = branches.find((b) => b.id === br);
 
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: 32 }}>
-      <div className="row between mb16">
+    <div className="kiosk-shell">
+      <div className="kiosk-header mb16">
         <div className="brand" style={{ padding: 0 }}><div className="brand-logo"><Zap size={22} color="#fff" fill="#fff" /></div><div><div className="brand-name">DFGym<span className="grad-text">Center</span></div><div className="brand-sub">Kiosk check-in</div></div></div>
-        <div className="row">
-          <select className="input" value={br} onChange={(e) => setBr(e.target.value)} id="kiosk-branch">
+        <div className="kiosk-header-actions">
+          <select className="input kiosk-branch-select" value={br} onChange={(e) => setBr(e.target.value)} id="kiosk-branch">
             {(apiMode ? branches : db.branches).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
-          <Link to="/login" className="btn"><ArrowLeft size={16} /> Thoát</Link>
+          <Link to="/login" className="btn kiosk-exit-btn"><ArrowLeft size={16} /> Thoát</Link>
         </div>
       </div>
-      <div className="card mb16 row">
-        <span className="live-dot" />{' '}
-        {apiMode ? (
-          <><b>{activeList.length}</b> người đang tập tại {curApiBr?.name} · Giờ mở cửa {curApiBr?.operatingHours}</>
-        ) : (
-          <><b>{L.presentCount(db, br)}</b> người đang tập tại {L.branchById(db, br)?.name} · Giờ mở cửa {L.branchById(db, br)?.openTime}–{L.branchById(db, br)?.closeTime}</>
-        )}
+      <div className="card mb16 kiosk-status-bar">
+        <span className="live-dot" />
+        <div className="small">
+          {apiMode ? (
+            <><b>{activeList.length}</b> người đang tập tại <b>{curApiBr?.name}</b> · Giờ mở cửa {curApiBr?.operatingHours}</>
+          ) : (
+            <><b>{L.presentCount(db, br)}</b> người đang tập tại <b>{L.branchById(db, br)?.name}</b> · Giờ mở cửa {L.branchById(db, br)?.openTime}–{L.branchById(db, br)?.closeTime}</>
+          )}
+        </div>
       </div>
       <Scanner
         branchId={br}
@@ -707,7 +726,7 @@ export function CheckinHistory() {
   }, [br, method, date, q, toast]);
 
   useEffect(() => {
-    void loadHistory();
+    loadHistory();
   }, [loadHistory]);
 
   const handleAutoCheckout = async () => {
@@ -867,9 +886,137 @@ export function CheckinHistory() {
 
 /* ================= Freeze ================= */
 export function StaffFreeze() {
-  const { db, user, act } = useApp();
+  const { db, user, act, toast } = useApp();
   const [tab, setTab] = useState<'pending' | 'done'>('pending');
   const [reject, setReject] = useState<string | null>(null);
+  const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
+  const [apiList, setApiList] = useState<ApiFreezeRequestDto[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+
+  const loadFreezes = useCallback(async () => {
+    if (!getAuthToken()) {
+      setApiMode(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const data = await membershipPlansApi.getAllFreezeRequests();
+      setApiList(data);
+      setApiMode(true);
+    } catch (err) {
+      if (isApiNetworkError(err)) setApiMode(false);
+      else toast((err as Error).message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    loadFreezes();
+  }, [loadFreezes]);
+
+  const handleApiFreeze = async (id: string, approve: boolean, note?: string, days?: number) => {
+    try {
+      await membershipPlansApi.handleFreezeRequest(id, { approve, note });
+      toast(
+        approve ? `Đã duyệt – hạn gói được cộng thêm ${days ?? ''} ngày` : 'Đã từ chối yêu cầu',
+        approve ? 'success' : 'info',
+      );
+      await loadFreezes();
+      emitAppDataChanged();
+    } catch (err) {
+      toast((err as Error).message, 'error');
+    }
+  };
+
+  if (apiMode) {
+    const pendingList = apiList.filter((f) => f.status.toLowerCase() === 'pending');
+    const doneList = apiList.filter((f) => f.status.toLowerCase() !== 'pending');
+    const shown = tab === 'pending' ? pendingList : doneList;
+
+    return (
+      <>
+        <PageHead
+          title="Yêu cầu tạm ngưng (freeze)"
+          desc="Kiểm tra điều kiện gói và xử lý yêu cầu của hội viên."
+          actions={
+            <button className="btn sm" onClick={loadFreezes} disabled={loading}>
+              <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
+            </button>
+          }
+        />
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'pending', label: 'Chờ duyệt', count: pendingList.length },
+            { id: 'done', label: 'Đã xử lý' },
+          ]}
+        />
+        {shown.length === 0 ? (
+          <div className="card"><Empty text="Không có yêu cầu" icon={<Snowflake size={40} />} /></div>
+        ) : (
+          <div className="grid g2">
+            {shown.map((f) => {
+              const stLower = f.status.toLowerCase();
+              const badge: [string, string] = stLower === 'approved' ? ['Đã duyệt', 'green'] : stLower === 'rejected' ? ['Từ chối', 'red'] : ['Chờ duyệt', 'amber'];
+              return (
+                <div className="card" key={f.id}>
+                  <div className="row">
+                    <Avatar user={{ fullName: f.memberName, avatarColor: '#3fa9ff' }} />
+                    <div className="grow">
+                      <b>{f.memberName}</b>
+                      <div className="small dim">{f.memberPhone || '—'} · gửi {fmtDateTime(f.createdAt)}</div>
+                    </div>
+                    <Badge color={badge[1]}>{badge[0]}</Badge>
+                  </div>
+                  <div className="mt16">
+                    <div className="kv"><span>Gói</span><span>{f.planName} (HSD {fmtDate(f.planEndDate.slice(0, 10))})</span></div>
+                    <div className="kv"><span>Khoảng tạm ngưng</span><span>{fmtDate(f.fromDate.slice(0, 10))} → {fmtDate(f.toDate.slice(0, 10))} ({f.days} ngày)</span></div>
+                    <div className="kv"><span>Đã dùng</span><span>{f.freezeCountUsed}/{f.maxFreezeTimes} lần · {f.freezeDaysUsed}/{f.maxFreezeDays} ngày</span></div>
+                    {stLower === 'pending' && (
+                      <div className="kv">
+                        <span>Lịch bị ảnh hưởng</span>
+                        <span style={{ color: f.affectedBookingsCount ? '#ffc857' : undefined }}>{f.affectedBookingsCount} lịch sẽ tự hủy</span>
+                      </div>
+                    )}
+                    <div className="kv"><span>Lý do</span><span>{f.reason}</span></div>
+                    {stLower !== 'pending' && (
+                      <div className="kv"><span>Xử lý bởi</span><span>{f.handledByName || 'Nhân viên lễ tân'}</span></div>
+                    )}
+                  </div>
+                  {stLower === 'pending' && (
+                    <div className="row mt16" style={{ justifyContent: 'flex-end' }}>
+                      <button className="btn danger sm" onClick={() => setReject(f.id)}><X size={14} /> Từ chối</button>
+                      <button className="btn success sm" onClick={() => handleApiFreeze(f.id, true, undefined, f.days)} id={`approve-${f.id}`}>
+                        <Check size={14} /> Duyệt
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {reject && (
+          <ReasonModal
+            title="Từ chối yêu cầu freeze"
+            label="Lý do"
+            confirmText="Từ chối"
+            danger
+            required
+            onClose={() => setReject(null)}
+            onConfirm={(r) => {
+              const id = reject;
+              setReject(null);
+              handleApiFreeze(id, false, r);
+            }}
+          />
+        )}
+      </>
+    );
+  }
+
   const list = db.freezeRequests.filter((f) => (tab === 'pending' ? f.status === 'pending' : f.status !== 'pending'));
   return (
     <>
@@ -910,117 +1057,440 @@ export function StaffFreeze() {
 }
 
 /* ================= Thiết bị (lễ tân & admin) ================= */
+/* ================= Thiết bị (lễ tân & admin) ================= */
+type BadgeColor = Parameters<typeof Badge>[0]['color'];
+
+const getEqInfo = (status: string): [string, BadgeColor] =>
+  (eqLabel as Record<string, [string, BadgeColor]>)[status] ?? [status, 'gray'];
+
+const getReportInfo = (status: string): [string, BadgeColor] =>
+  (reportLabel as Record<string, [string, BadgeColor]>)[status] ?? [status, 'gray'];
+
+const ALL_EQ_STATUSES: EquipmentStatus[] = ['active', 'broken', 'repairing', 'retired'];
+
 export function EquipmentManage() {
-  const { db, user, act } = useApp();
+  const { db, user } = useApp();
   const isAdmin = user!.role === 'admin';
   const [tab, setTab] = useState<'reports' | 'list' | 'summary'>(isAdmin ? 'summary' : 'reports');
-  const [br, setBr] = useState(isAdmin ? 'all' : user!.branchId!);
-  const [upd, setUpd] = useState<string | null>(null);
+  const [br, setBr] = useState(isAdmin ? 'all' : user!.branchId ?? 'all');
+  const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
+  const [allEqs, setAllEqs] = useState<Equipment[]>([]);
+  const [allReports, setAllReports] = useState<EquipmentReport[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [upd, setUpd] = useState<EquipmentReport | null>(null);
   const [add, setAdd] = useState(false);
   const [rec, setRec] = useState(false);
-  const inBr = (b: string) => br === 'all' || b === br;
-  const reports = db.equipmentReports.filter((r) => inBr(r.branchId));
-  const eqs = db.equipment.filter((e) => inBr(e.branchId));
+  const [pendingStatus, setPendingStatus] = useState<{
+    id: string;
+    name: string;
+    code?: string;
+    from: EquipmentStatus;
+    to: EquipmentStatus;
+  } | null>(null);
+  const [updatingStatus, setUpdatingStatus] = useState(false);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const [brList, eqList, repList] = await Promise.all([
+        request<{ id: string; name: string }[]>('/branches').catch(() => db.branches),
+        equipmentsApi.getAll(),
+        equipmentsApi.getReports(),
+      ]);
+      setBranches(brList);
+      setAllEqs(eqList);
+      setAllReports(repList);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không thể tải dữ liệu thiết bị');
+    } finally {
+      setLoading(false);
+    }
+  }, [db.branches]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const validBr = br === 'all' || branches.some((b) => b.id === br) ? br : 'all';
+  const inBr = (b?: string) => validBr === 'all' || !b || b === validBr;
+  const reports = allReports.filter((r) => inBr(r.branchId ?? allEqs.find((e) => e.id === r.equipmentId)?.branchId));
+  const eqs = allEqs.filter((e) => inBr(e.branchId));
+
+  const branchName = (id?: string) =>
+    branches.find((b) => b.id === id)?.name ?? L.branchById(db, id ?? '')?.name ?? '—';
+
+  const confirmChangeStatus = async () => {
+    if (!pendingStatus) return;
+    setUpdatingStatus(true);
+    setErr('');
+    try {
+      await equipmentsApi.updateStatus(pendingStatus.id, pendingStatus.to);
+      setPendingStatus(null);
+      await loadData();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Cập nhật trạng thái thất bại');
+    } finally {
+      setUpdatingStatus(false);
+    }
+  };
+
   return (
     <>
       <PageHead
         title="Thiết bị & sự cố"
         desc={isAdmin ? 'Báo cáo tình trạng thiết bị toàn hệ thống.' : 'Tiếp nhận phản ánh, ghi nhận thiết bị hỏng và cập nhật sau sửa chữa.'}
         actions={<>
-          {isAdmin && <select className="input" style={{ width: 200 }} value={br} onChange={(e) => setBr(e.target.value)}><option value="all">Tất cả chi nhánh</option>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
+          {isAdmin && (
+            <select className="input" style={{ width: 200 }} value={br} onChange={(e) => setBr(e.target.value)}>
+              <option value="all">Tất cả chi nhánh</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+            </select>
+          )}
           {!isAdmin && <button className="btn" onClick={() => setRec(true)} id="record-broken"><Wrench size={16} /> Ghi nhận thiết bị hỏng</button>}
           {isAdmin && <button className="btn primary" onClick={() => setAdd(true)} id="add-equipment"><Plus size={16} /> Thêm thiết bị</button>}
         </>}
       />
-      <Tabs value={tab} onChange={setTab} tabs={[...(isAdmin ? [{ id: 'summary' as const, label: 'Tổng quan' }] : []), { id: 'reports', label: 'Phản ánh / sự cố', count: reports.filter((r) => r.status === 'pending').length }, { id: 'list', label: 'Danh sách thiết bị' }]} />
-      {tab === 'summary' && (
+
+      {err && <div className="card mb16" style={{ borderColor: 'var(--red)', color: 'var(--red)', padding: 12 }}>{err}</div>}
+
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ...(isAdmin ? [{ id: 'summary' as const, label: 'Tổng quan' }] : []),
+          { id: 'reports', label: 'Phản ánh / sự cố', count: reports.filter((r) => r.status === 'pending').length },
+          { id: 'list', label: 'Danh sách thiết bị' },
+        ]}
+      />
+
+      {loading ? (
+        <div className="card" style={{ padding: 24 }}>Đang tải dữ liệu thiết bị...</div>
+      ) : (
         <>
-          <div className="grid g4 mb16">
-            {(['active', 'broken', 'repairing', 'retired'] as EquipmentStatus[]).map((s) => <StatCard key={s} icon={<Wrench size={22} />} label={eqLabel[s][0]} value={eqs.filter((e) => e.status === s).length} color={{ active: '#2ed47a', broken: '#ff4d6d', repairing: '#ffb020', retired: '#6d7290' }[s]} />)}
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Chi nhánh</th><th>Tổng</th><th>Hoạt động</th><th>Hỏng</th><th>Đang sửa</th><th>Thanh lý</th><th>Sự cố mở</th><th>Tỷ lệ sẵn sàng</th></tr></thead>
-              <tbody>{db.branches.map((b) => { const l = db.equipment.filter((e) => e.branchId === b.id); const act2 = l.filter((e) => e.status === 'active').length; const usable = l.filter((e) => e.status !== 'retired').length; return (
-                <tr key={b.id}><td><b>{b.name}</b></td><td>{l.length}</td><td>{act2}</td><td style={{ color: '#ff8aa0' }}>{l.filter((e) => e.status === 'broken').length}</td><td style={{ color: '#ffc857' }}>{l.filter((e) => e.status === 'repairing').length}</td><td>{l.filter((e) => e.status === 'retired').length}</td><td>{db.equipmentReports.filter((r) => r.branchId === b.id && ['pending', 'in_progress'].includes(r.status)).length}</td><td><b>{usable ? Math.round((act2 / usable) * 100) : 0}%</b></td></tr>); })}</tbody>
-            </table>
-          </div>
+          {tab === 'summary' && (
+            <>
+              <div className="grid g4 mb16">
+                {ALL_EQ_STATUSES.map((s) => (
+                  <StatCard
+                    key={s}
+                    icon={<Wrench size={22} />}
+                    label={getEqInfo(s)[0]}
+                    value={eqs.filter((e) => e.status === s).length}
+                    color={{ active: '#2ed47a', broken: '#ff4d6d', repairing: '#ffb020', retired: '#6d7290' }[s]}
+                  />
+                ))}
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Chi nhánh</th><th>Tổng</th><th>Hoạt động</th><th>Hỏng</th><th>Đang sửa</th><th>Thanh lý</th><th>Sự cố mở</th><th>Tỷ lệ sẵn sàng</th></tr></thead>
+                  <tbody>
+                    {branches.map((b) => {
+                      const l = allEqs.filter((e) => e.branchId === b.id);
+                      const act2 = l.filter((e) => e.status === 'active').length;
+                      const usable = l.filter((e) => e.status !== 'retired').length;
+                      const openReps = allReports.filter(
+                        (r) => (r.branchId ?? allEqs.find((e) => e.id === r.equipmentId)?.branchId) === b.id && ['pending', 'in_progress'].includes(r.status),
+                      ).length;
+                      return (
+                        <tr key={b.id}>
+                          <td><b>{b.name}</b></td>
+                          <td>{l.length}</td>
+                          <td>{act2}</td>
+                          <td style={{ color: '#ff8aa0' }}>{l.filter((e) => e.status === 'broken').length}</td>
+                          <td style={{ color: '#ffc857' }}>{l.filter((e) => e.status === 'repairing').length}</td>
+                          <td>{l.filter((e) => e.status === 'retired').length}</td>
+                          <td>{openReps}</td>
+                          <td><b>{usable ? Math.round((act2 / usable) * 100) : 0}%</b></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {tab === 'reports' && (reports.length === 0 ? <div className="card"><Empty text="Không có phản ánh" /></div> : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Thiết bị</th><th>Chi nhánh</th><th>Người báo</th><th>Mô tả</th><th>Thời gian</th><th>Trạng thái</th><th></th></tr></thead>
+                <tbody>
+                  {reports.map((r) => {
+                    const e = allEqs.find((x) => x.id === r.equipmentId);
+                    const [repText, repColor] = getReportInfo(r.status);
+                    const lastNote = r.updates?.at(-1)?.note;
+                    return (
+                      <tr key={r.id}>
+                        <td><b>{e?.name ?? 'Thiết bị'}</b><div className="small dim">{e?.code}</div></td>
+                        <td className="small">{branchName(r.branchId ?? e?.branchId)}</td>
+                        <td className="small">{L.userById(db, r.reporterId)?.fullName ?? r.reporterId ?? '—'}</td>
+                        <td className="small muted" style={{ maxWidth: 260 }}>
+                          {r.description}
+                          {lastNote && lastNote !== r.description && <div className="dim">{lastNote}</div>}
+                        </td>
+                        <td className="small">{fmtDateTime(r.createdAt)}</td>
+                        <td><Badge color={repColor}>{repText}</Badge></td>
+                        <td>
+                          {!isAdmin && r.status !== 'resolved' && r.status !== 'rejected' && (
+                            <button className="btn sm" onClick={() => setUpd(r)} id={`update-${r.id}`}>Cập nhật</button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ))}
+
+          {tab === 'list' && (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Mã</th><th>Thiết bị</th><th>Loại</th><th>Chi nhánh</th><th>Ngày nhập</th><th>Tình trạng</th>{isAdmin && <th>Đổi trạng thái</th>}</tr></thead>
+                <tbody>
+                  {eqs.map((e) => {
+                    const [eqText, eqColor] = getEqInfo(e.status);
+                    return (
+                      <tr key={e.id}>
+                        <td className="small" style={{ fontFamily: 'monospace' }}>{e.code}</td>
+                        <td><b>{e.name}</b></td>
+                        <td className="small">{e.category}</td>
+                        <td className="small">{branchName(e.branchId)}</td>
+                        <td className="small">{fmtDate(e.addedAt)}</td>
+                        <td><Badge color={eqColor}>{eqText}</Badge></td>
+                        {isAdmin && (
+                          <td>
+                            {e.status === 'retired' ? (
+                              <span className="small dim">Đã khóa</span>
+                            ) : (
+                              <select
+                                className="input"
+                                style={{ width: 150, padding: '6px 10px' }}
+                                value={e.status}
+                                onChange={(ev) => {
+                                  const next = ev.target.value as EquipmentStatus;
+                                  if (next !== e.status) {
+                                    setPendingStatus({
+                                      id: e.id,
+                                      name: e.name,
+                                      code: e.code,
+                                      from: e.status,
+                                      to: next,
+                                    });
+                                  }
+                                }}
+                              >
+                                {ALL_EQ_STATUSES.map((s) => (
+                                  <option key={s} value={s}>{getEqInfo(s)[0]}</option>
+                                ))}
+                              </select>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </>
       )}
-      {tab === 'reports' && (reports.length === 0 ? <div className="card"><Empty text="Không có phản ánh" /></div> : (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Thiết bị</th><th>Chi nhánh</th><th>Người báo</th><th>Mô tả</th><th>Thời gian</th><th>Trạng thái</th><th></th></tr></thead>
-            <tbody>{reports.map((r) => { const e = db.equipment.find((x) => x.id === r.equipmentId); return (
-              <tr key={r.id}><td><b>{e?.name}</b><div className="small dim">{e?.code}</div></td><td className="small">{L.branchById(db, r.branchId)?.name}</td><td className="small">{L.userById(db, r.reporterId)?.fullName}</td><td className="small muted" style={{ maxWidth: 260 }}>{r.description}<div className="dim">{r.updates.at(-1)?.note !== r.description && r.updates.at(-1)?.note}</div></td><td className="small">{fmtDateTime(r.createdAt)}</td><td><Badge color={reportLabel[r.status][1]}>{reportLabel[r.status][0]}</Badge></td><td>{!isAdmin && r.status !== 'resolved' && r.status !== 'rejected' && <button className="btn sm" onClick={() => setUpd(r.id)} id={`update-${r.id}`}>Cập nhật</button>}</td></tr>); })}</tbody>
-          </table>
-        </div>
-      ))}
-      {tab === 'list' && (
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Mã</th><th>Thiết bị</th><th>Loại</th><th>Chi nhánh</th><th>Ngày nhập</th><th>Tình trạng</th>{isAdmin && <th></th>}</tr></thead>
-            <tbody>{eqs.map((e) => (
-              <tr key={e.id}><td className="small" style={{ fontFamily: 'monospace' }}>{e.code}</td><td><b>{e.name}</b></td><td className="small">{e.category}</td><td className="small">{L.branchById(db, e.branchId)?.name}</td><td className="small">{fmtDate(e.addedAt)}</td><td><Badge color={eqLabel[e.status][1]}>{eqLabel[e.status][0]}</Badge></td>
-                {isAdmin && <td>{e.status !== 'retired' && <button className="btn ghost sm" onClick={() => act((d) => { d.equipment.find((x) => x.id === e.id)!.status = 'retired'; }, 'Đã chuyển sang thanh lý')}>Thanh lý</button>}</td>}</tr>
-            ))}</tbody>
-          </table>
-        </div>
+
+      {pendingStatus && (
+        <Modal
+          title="Xác nhận đổi trạng thái thiết bị"
+          onClose={() => !updatingStatus && setPendingStatus(null)}
+          footer={
+            <>
+              <button className="btn" disabled={updatingStatus} onClick={() => setPendingStatus(null)}>Hủy</button>
+              <button
+                className={`btn ${pendingStatus.to === 'retired' ? 'danger' : 'primary'}`}
+                disabled={updatingStatus}
+                onClick={confirmChangeStatus}
+                id="confirm-change-eq-status"
+              >
+                {updatingStatus ? 'Đang lưu...' : 'Đồng ý đổi'}
+              </button>
+            </>
+          }
+        >
+          <p className="mb12">
+            Bạn có chắc chắn muốn đổi trạng thái thiết bị <b>{pendingStatus.name}</b>
+            {pendingStatus.code ? ` (${pendingStatus.code})` : ''}?
+          </p>
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            <Badge color={getEqInfo(pendingStatus.from)[1]}>{getEqInfo(pendingStatus.from)[0]}</Badge>
+            <span>→</span>
+            <Badge color={getEqInfo(pendingStatus.to)[1]}>{getEqInfo(pendingStatus.to)[0]}</Badge>
+          </div>
+          {pendingStatus.to === 'retired' && (
+            <p className="small mt12" style={{ color: 'var(--red)' }}>
+              ⚠️ Lưu ý: Sau khi chuyển sang <b>Thanh lý</b>, thiết bị sẽ bị khóa và không thể đổi lại trạng thái khác.
+            </p>
+          )}
+        </Modal>
       )}
-      {upd && <UpdateReportModal id={upd} onClose={() => setUpd(null)} />}
-      {add && <AddEquipmentModal onClose={() => setAdd(false)} />}
-      {rec && <RecordBrokenModal onClose={() => setRec(false)} />}
+
+      {upd && <UpdateReportModal report={upd} onClose={() => setUpd(null)} onSaved={loadData} />}
+      {add && <AddEquipmentModal branches={branches} existingCount={(bid) => allEqs.filter((e) => e.branchId === bid).length} onClose={() => setAdd(false)} onSaved={loadData} />}
+      {rec && <RecordBrokenModal equipments={eqs.filter((e) => e.status === 'active')} onClose={() => setRec(false)} onSaved={loadData} />}
     </>
   );
 }
 
-function UpdateReportModal({ id, onClose }: { id: string; onClose: () => void }) {
-  const { db, user, act } = useApp();
-  const r = db.equipmentReports.find((x) => x.id === id)!;
-  const [status, setStatus] = useState<ReportStatus>(r.status === 'pending' ? 'in_progress' : 'resolved');
+function UpdateReportModal({ report, onClose, onSaved }: { report: EquipmentReport; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [status, setStatus] = useState<ReportStatus>(report.status === 'pending' ? 'in_progress' : 'resolved');
   const [note, setNote] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    setSaving(true);
+    setErr('');
+    try {
+      await equipmentsApi.updateReportStatus(report.id, status, note.trim());
+      await onSaved();
+      emitAppDataChanged();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Cập nhật thất bại');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <Modal title="Cập nhật xử lý sự cố" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Hủy</button><button className="btn primary" onClick={() => { act((d) => L.updateReport(d, id, user!.id, status, note), 'Đã cập nhật'); onClose(); }} id="report-save">Lưu</button></>}>
-      <div className="field"><label>Trạng thái</label><div className="chips">{(['in_progress', 'resolved', 'rejected'] as ReportStatus[]).map((s) => <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>{reportLabel[s][0]}</button>)}</div></div>
-      <div className="field mt16"><label>Ghi chú quá trình xử lý</label><textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="VD: Đã thay dây curoa..." /></div>
+    <Modal
+      title="Cập nhật xử lý sự cố"
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Hủy</button>
+        <button className="btn primary" disabled={saving} onClick={save} id="report-save">{saving ? 'Đang lưu...' : 'Lưu'}</button>
+      </>}
+    >
+      {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
+      <div className="field">
+        <label>Trạng thái</label>
+        <div className="chips">
+          {(['in_progress', 'resolved', 'rejected'] as ReportStatus[]).map((s) => (
+            <button key={s} className={`chip ${status === s ? 'on' : ''}`} onClick={() => setStatus(s)}>{getReportInfo(s)[0]}</button>
+          ))}
+        </div>
+      </div>
+      <div className="field mt16">
+        <label>Ghi chú quá trình xử lý</label>
+        <textarea className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="VD: Đã thay dây curoa..." />
+      </div>
     </Modal>
   );
 }
 
-function RecordBrokenModal({ onClose }: { onClose: () => void }) {
-  const { db, user, act } = useApp();
-  const eqs = db.equipment.filter((e) => e.branchId === user!.branchId && e.status === 'active');
+function RecordBrokenModal({ equipments, onClose, onSaved }: { equipments: Equipment[]; onClose: () => void; onSaved: () => Promise<void> }) {
   const [eq, setEq] = useState('');
   const [desc, setDesc] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    setSaving(true);
+    setErr('');
+    try {
+      await equipmentsApi.createReport({ equipmentId: eq, description: desc.trim() });
+      await onSaved();
+      emitAppDataChanged();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Ghi nhận thất bại');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
-    <Modal title="Ghi nhận thiết bị hỏng" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Hủy</button><button className="btn primary" disabled={!eq || !desc} onClick={() => { act((d) => L.reportEquipment(d, user!.id, eq, desc), 'Đã ghi nhận'); onClose(); }}>Ghi nhận</button></>}>
-      <div className="field"><label>Thiết bị</label><select className="input" value={eq} onChange={(e) => setEq(e.target.value)}><option value="">— Chọn —</option>{eqs.map((e) => <option key={e.id} value={e.id}>{e.code} · {e.name}</option>)}</select></div>
-      <div className="field mt16"><label>Tình trạng</label><textarea className="input" value={desc} onChange={(e) => setDesc(e.target.value)} /></div>
+    <Modal
+      title="Ghi nhận thiết bị hỏng"
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Hủy</button>
+        <button className="btn primary" disabled={!eq || !desc.trim() || saving} onClick={save}>{saving ? 'Đang lưu...' : 'Ghi nhận'}</button>
+      </>}
+    >
+      {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
+      <div className="field">
+        <label>Thiết bị</label>
+        <select className="input" value={eq} onChange={(e) => setEq(e.target.value)}>
+          <option value="">— Chọn —</option>
+          {equipments.map((e) => <option key={e.id} value={e.id}>{e.code ? `${e.code} · ` : ''}{e.name}</option>)}
+        </select>
+      </div>
+      <div className="field mt16">
+        <label>Tình trạng</label>
+        <textarea className="input" value={desc} onChange={(e) => setDesc(e.target.value)} />
+      </div>
     </Modal>
   );
 }
 
-function AddEquipmentModal({ onClose }: { onClose: () => void }) {
-  const { db, act } = useApp();
-  const [f, setF] = useState({ name: '', category: 'Cardio', branchId: db.branches[0].id, qty: 1 });
-  const save = () => {
-    const r = act((d) => {
-      if (!f.name.trim()) throw new Error('Nhập tên thiết bị');
+function AddEquipmentModal({
+  branches,
+  existingCount,
+  onClose,
+  onSaved,
+}: {
+  branches: { id: string; name: string }[];
+  existingCount: (branchId: string) => number;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const [f, setF] = useState({ name: '', category: 'Cardio', branchId: branches[0]?.id ?? '', qty: 1 });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const save = async () => {
+    if (!f.name.trim()) return setErr('Nhập tên thiết bị');
+    if (!f.branchId) return setErr('Chọn chi nhánh');
+
+    setSaving(true);
+    setErr('');
+    try {
+      const base = existingCount(f.branchId);
+      const prefix = f.branchId.slice(0, 6).toUpperCase();
       for (let i = 0; i < f.qty; i++) {
-        const n = d.equipment.filter((e) => e.branchId === f.branchId).length + 1;
-        d.equipment.push({ id: genId('eq'), branchId: f.branchId, name: f.name, category: f.category, code: `${f.branchId.toUpperCase()}-${String(n).padStart(3, '0')}`, status: 'active', addedAt: todayStr() });
+        await equipmentsApi.create({
+          branchId: f.branchId,
+          name: f.name.trim(),
+          category: f.category,
+          code: `${prefix}-${String(base + i + 1).padStart(3, '0')}`,
+          status: 'active',
+        });
       }
-      return true;
-    }, `Đã thêm ${f.qty} thiết bị`);
-    if (r) onClose();
+      await onSaved();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Thêm thiết bị thất bại');
+    } finally {
+      setSaving(false);
+    }
   };
+
   return (
-    <Modal title="Thêm thiết bị mới" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Hủy</button><button className="btn primary" onClick={save} id="equipment-save">Thêm</button></>}>
+    <Modal
+      title="Thêm thiết bị mới"
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Hủy</button>
+        <button className="btn primary" disabled={saving} onClick={save} id="equipment-save">{saving ? 'Đang thêm...' : 'Thêm'}</button>
+      </>}
+    >
+      {err && <div className="small mb12" style={{ color: 'var(--red)' }}>{err}</div>}
       <div className="form-grid">
         <div className="field full"><label>Tên thiết bị</label><input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} id="equipment-name" /></div>
         <div className="field"><label>Loại</label><select className="input" value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>{['Cardio', 'Sức mạnh', 'Tạ tự do', 'Phụ kiện'].map((c) => <option key={c}>{c}</option>)}</select></div>
         <div className="field"><label>Số lượng</label><input type="number" min={1} className="input" value={f.qty} onChange={(e) => setF({ ...f, qty: Math.max(1, +e.target.value) })} /></div>
-        <div className="field full"><label>Chi nhánh</label><select className="input" value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{db.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
+        <div className="field full"><label>Chi nhánh</label><select className="input" value={f.branchId} onChange={(e) => setF({ ...f, branchId: e.target.value })}>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></div>
       </div>
     </Modal>
   );
@@ -1028,8 +1498,34 @@ function AddEquipmentModal({ onClose }: { onClose: () => void }) {
 
 /* ================= Tra cứu hội viên ================= */
 export function StaffMembers() {
-  const { db } = useApp();
+  const { db, toast } = useApp();
   const [q, setQ] = useState('');
+  const [apiMode, setApiMode] = useState<boolean>(!!getAuthToken());
+  const [apiMembers, setApiMembers] = useState<ApiMemberDto[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+
+  const loadMembers = useCallback(async (searchTerm: string) => {
+    if (!getAuthToken()) {
+      setApiMode(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const list = await checkinsApi.searchMembers(searchTerm.trim() || undefined);
+      setApiMembers(list);
+      setApiMode(true);
+    } catch (err) {
+      if (isApiNetworkError(err)) setApiMode(false);
+      else toast((err as Error).message, 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    loadMembers(q);
+  }, [loadMembers, q]);
+
   const term = q.trim().toLowerCase();
   const list = db.users.filter(
     (u) =>
@@ -1040,6 +1536,7 @@ export function StaffMembers() {
         u.phone.includes(term) ||
         u.cardCode?.toLowerCase().includes(term)),
   );
+
   return (
     <>
       <PageHead
@@ -1047,13 +1544,64 @@ export function StaffMembers() {
         desc="Kiểm tra nhanh hiệu lực gói và trạng thái."
         actions={<Link to="/staff/member-cards" className="btn primary">Quản lý Cấp / Khóa Thẻ & QR</Link>}
       />
-      <div className="input-icon mb16" style={{ maxWidth: 420 }}><Search size={17} /><input className="input" placeholder="Tìm theo tên, SĐT, email, mã thẻ..." value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="input-icon mb16" style={{ maxWidth: 420 }}>
+        <Search size={17} />
+        <input className="input" placeholder="Tìm theo tên, SĐT, email, mã thẻ..." value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
       <div className="table-wrap">
         <table>
           <thead><tr><th>Hội viên</th><th>Mã thẻ & Trạng thái</th><th>SĐT / Email</th><th>Gói hiện tại</th><th>Hiệu lực</th><th>Buổi PT</th><th>Trạng thái gói</th></tr></thead>
-          <tbody>{list.map((u) => { const ms = L.membershipOn(db, u.id); const latest = L.latestPaidMembership(db, u.id); const st = ms ? L.membershipStatus(db, ms) : latest ? L.membershipStatus(db, latest) : null; const bal = L.ptBalance(db, u.id); const cardSt = L.activeCardOf(db, u.id)?.status ?? u.cardStatus ?? 'ACTIVE'; return (
-            <tr key={u.id}><td><div className="row"><Avatar user={u} size="sm" /><div><b>{u.fullName}</b>{u.locked && <Badge color="red">Khóa</Badge>}</div></div></td><td><div className="row" style={{ gap: 6 }}><span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.cardCode}</span><Badge color={cardSt === 'ACTIVE' ? 'green' : cardSt === 'LOCKED' ? 'amber' : 'red'}>{cardSt}</Badge></div></td><td className="small"><div>{u.phone}</div><div className="dim">{u.email}</div></td><td>{ms ? L.planById(db, ms.planId)?.name : '—'}</td><td className="small">{latest ? `${fmtDate(latest.startDate)} → ${fmtDate(latest.endDate)}` : '—'}</td><td>{bal.total}</td><td>{st ? <Badge color={mStatusLabel[st][1]}>{mStatusLabel[st][0]}</Badge> : <Badge>Chưa mua</Badge>}</td></tr>); })}</tbody>
+          <tbody>
+            {apiMode ? (
+              apiMembers.map((u) => {
+                const isLocked = u.userStatus === 'LOCKED';
+                const msSt = u.membershipStatus?.toLowerCase();
+                const msColor = msSt === 'active' ? 'green' : msSt === 'frozen' ? 'purple' : msSt === 'pending' ? 'amber' : 'gray';
+                return (
+                  <tr key={u.id}>
+                    <td>
+                      <div className="row">
+                        <Avatar user={{ fullName: u.fullName, avatarColor: '#7c5cff' }} size="sm" />
+                        <div><b>{u.fullName}</b> {isLocked && <Badge color="red">Khóa</Badge>}</div>
+                      </div>
+                    </td>
+                    <td>
+                      <div className="row" style={{ gap: 6 }}>
+                        <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.cardCode || '—'}</span>
+                        {u.cardCode && <Badge color={isLocked ? 'red' : 'green'}>{isLocked ? 'LOCKED' : 'ACTIVE'}</Badge>}
+                      </div>
+                    </td>
+                    <td className="small"><div>{u.phone || '—'}</div><div className="dim">{u.email}</div></td>
+                    <td>{u.currentPlanName || '—'}</td>
+                    <td className="small">{u.startDate && u.endDate ? `${fmtDate(u.startDate.slice(0, 10))} → ${fmtDate(u.endDate.slice(0, 10))}` : '—'}</td>
+                    <td>{u.remainingSessions}</td>
+                    <td>{u.membershipStatus ? <Badge color={msColor}>{u.membershipStatus}</Badge> : <Badge>Chưa mua</Badge>}</td>
+                  </tr>
+                );
+              })
+            ) : (
+              list.map((u) => {
+                const ms = L.membershipOn(db, u.id);
+                const latest = L.latestPaidMembership(db, u.id);
+                const st = ms ? L.membershipStatus(db, ms) : latest ? L.membershipStatus(db, latest) : null;
+                const bal = L.ptBalance(db, u.id);
+                const cardSt = L.activeCardOf(db, u.id)?.status ?? u.cardStatus ?? 'ACTIVE';
+                return (
+                  <tr key={u.id}>
+                    <td><div className="row"><Avatar user={u} size="sm" /><div><b>{u.fullName}</b>{u.locked && <Badge color="red">Khóa</Badge>}</div></div></td>
+                    <td><div className="row" style={{ gap: 6 }}><span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{u.cardCode}</span><Badge color={cardSt === 'ACTIVE' ? 'green' : cardSt === 'LOCKED' ? 'amber' : 'red'}>{cardSt}</Badge></div></td>
+                    <td className="small"><div>{u.phone}</div><div className="dim">{u.email}</div></td>
+                    <td>{ms ? L.planById(db, ms.planId)?.name : '—'}</td>
+                    <td className="small">{latest ? `${fmtDate(latest.startDate)} → ${fmtDate(latest.endDate)}` : '—'}</td>
+                    <td>{bal.total}</td>
+                    <td>{st ? <Badge color={mStatusLabel[st][1]}>{mStatusLabel[st][0]}</Badge> : <Badge>Chưa mua</Badge>}</td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
         </table>
+        {apiMode && !loading && apiMembers.length === 0 && <Empty text="Không tìm thấy hội viên" />}
       </div>
     </>
   );

@@ -74,8 +74,7 @@ export function QrCameraScanner({
 
     const config = {
       fps: 10,
-      qrbox: { width: 220, height: 220 },
-      aspectRatio: 1.333,
+      disableFlip: false,
     };
 
     const startScanner = async () => {
@@ -141,11 +140,9 @@ export function QrCameraScanner({
   }, [active, elementId]);
 
   return (
-    <div
-      id={elementId}
-      className={`qr-camera-mount${active ? '' : ' inactive'}`}
-      aria-hidden={!active}
-    />
+    <div className={`qr-camera-wrap${active ? '' : ' inactive'}`} aria-hidden={!active}>
+      <div id={elementId} className="qr-camera-mount" />
+    </div>
   );
 }
 

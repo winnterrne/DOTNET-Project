@@ -24,6 +24,9 @@ public class CheckinDto
     public int? DurationMinutes { get; set; }
 }
 
+/// <summary>
+/// Kết quả trả về cho Kiosk & Quầy check-in (bao gồm cả trường hợp Hợp lệ lẫn Từ chối kèm lý do).
+/// </summary>
 public class CheckinOperationResultDto
 {
     public bool Allowed { get; set; }
@@ -47,16 +50,9 @@ public class CardCheckinRequest
 {
     public string CardCode { get; set; } = string.Empty;
     public Guid BranchId { get; set; }
+    /// <summary>"QR" hoặc "Card" (mặc định "QR").</summary>
     public string Method { get; set; } = "QR";
 }
-
-public class ManualCheckinRequest
-{
-    public Guid MemberId { get; set; }
-    public Guid? BranchId { get; set; }
-    public string Reason { get; set; } = string.Empty;
-}
-
 public class CardCheckoutRequest
 {
     public string CardCode { get; set; } = string.Empty;
