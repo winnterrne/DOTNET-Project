@@ -1,600 +1,797 @@
+using System.Data;
 using DFGymCenter.Application.Common.Interfaces;
+using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Domain.Interfaces;
-using Microsoft.EntityFrameworkCore;
-
-using INotificationService = DFGymCenter.Application.Common.Interfaces.INotificationService;
 
 namespace DFGymCenter.Application.Services.Implementations;
 
 public class ClassBookingService : IClassBookingService
 {
+    private readonly IClassSessionRepository _classSessionRepository;
+    private readonly IWaitlistEntryRepository _waitlistEntryRepository;
     private readonly IBookingRepository _bookingRepository;
-    private readonly IWaitlistRepository _waitlistRepository;
+    private readonly IMemberRepository _memberRepository;
+    private readonly IMembershipRepository _membershipRepository;
+    private readonly IReviewRepository _reviewRepository;
+    private readonly INotificationRepository _notificationRepository;
     private readonly IPTBookingService _ptBookingService;
-    private readonly INotificationService _notificationService;
-    private readonly IAppDbContext _context;
+    private readonly ISystemSettingService _settingService;
+    private readonly IRealtimeNotifier _realtimeNotifier;
+    private readonly BusinessRuleOptions _ruleOptions;
     private readonly IUnitOfWork _unitOfWork;
 
     public ClassBookingService(
+        IClassSessionRepository classSessionRepository,
+        IWaitlistEntryRepository waitlistEntryRepository,
         IBookingRepository bookingRepository,
-        IWaitlistRepository waitlistRepository,
+        IMemberRepository memberRepository,
+        IMembershipRepository membershipRepository,
+        IReviewRepository reviewRepository,
+        INotificationRepository notificationRepository,
         IPTBookingService ptBookingService,
-        INotificationService notificationService,
-        IAppDbContext context,
+        ISystemSettingService settingService,
+        IRealtimeNotifier realtimeNotifier,
+        BusinessRuleOptions ruleOptions,
         IUnitOfWork unitOfWork)
     {
+        _classSessionRepository = classSessionRepository;
+        _waitlistEntryRepository = waitlistEntryRepository;
         _bookingRepository = bookingRepository;
-        _waitlistRepository = waitlistRepository;
+        _memberRepository = memberRepository;
+        _membershipRepository = membershipRepository;
+        _reviewRepository = reviewRepository;
+        _notificationRepository = notificationRepository;
         _ptBookingService = ptBookingService;
-        _notificationService = notificationService;
-        _context = context;
+        _settingService = settingService;
+        _realtimeNotifier = realtimeNotifier;
+        _ruleOptions = ruleOptions;
         _unitOfWork = unitOfWork;
     }
 
-    public async Task<BookingResultDto> BookClassAsync(ClassBookingRequest request, Guid currentUserId, CancellationToken cancellationToken = default)
+    private async Task<int> GetWaitlistCutoffHoursAsync(Guid? branchId, CancellationToken ct)
     {
-        // 1. Xác định thông tin Hội viên
-        var member = await ResolveMemberAsync(request.MemberId, currentUserId, cancellationToken);
-
-        // 2. Lấy thông tin Buổi học
-        var session = await _context.ClassSessions
-            .Include(cs => cs.GymClass)
-                .ThenInclude(gc => gc.Branch)
-            .Include(cs => cs.Trainer)
-                .ThenInclude(t => t.User)
-            .FirstOrDefaultAsync(cs => cs.Id == request.ClassSessionId, cancellationToken);
-
-        if (session == null)
-        {
-            throw new NotFoundException($"Không tìm thấy buổi học với mã: {request.ClassSessionId}");
-        }
-
-        if (session.Status == "CANCELLED")
-        {
-            throw new ValidationException("Buổi học này đã bị hủy bởi trung tâm, không thể đặt chỗ.");
-        }
-
-        if (session.StartAt <= DateTime.UtcNow)
-        {
-            throw new ValidationException("Không thể đặt chỗ cho buổi học đã bắt đầu hoặc đã qua.");
-        }
-
-        // 3. Kiểm tra xem hội viên đã đặt chỗ hoặc đã trong hàng chờ chưa
-        bool hasActiveBooking = await _bookingRepository.HasActiveBookingForSessionAsync(member.Id, session.Id, cancellationToken);
-        if (hasActiveBooking)
-        {
-            throw new ValidationException("Bạn đã đặt chỗ cho buổi học này rồi.");
-        }
-
-        bool isInWaitlist = await _waitlistRepository.IsMemberInWaitlistAsync(member.Id, session.Id, cancellationToken);
-        if (isInWaitlist)
-        {
-            throw new ValidationException("Bạn đã có trong danh sách chờ của buổi học này rồi.");
-        }
-
-        // 4. Kiểm tra gói tập hợp lệ (IsActiveOn, Freeze, CanAccessBranch, Max_Bookings_Per_Month)
-        var eligibleMembership = await FindEligibleMembershipAsync(member.Id, session, request.MembershipId, cancellationToken);
-
-        // 5. Kiểm tra sức chứa lớp học: Lớp đầy → Waitlist_Entries (Priority_Level giảm dần, Registered_At tăng dần)
-        int currentConfirmedCount = await _bookingRepository.CountConfirmedBySessionAsync(session.Id, cancellationToken);
-
-        if (currentConfirmedCount < session.GymClass.Capacity)
-        {
-            // Sức chứa còn trống -> Đặt chỗ chính thức (CONFIRMED)
-            var booking = new Booking
-            {
-                MemberId = member.Id,
-                MembershipId = eligibleMembership.Id,
-                Type = BookingType.Class,
-                ClassSessionId = session.Id,
-                Status = BookingStatus.Confirmed,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            // Trừ 1 lượt tập
-            eligibleMembership.RemainingSessions -= 1;
-
-            await _bookingRepository.AddAsync(booking, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            // Gửi thông báo đặt chỗ thành công
-            await _notificationService.SendNotificationAsync(
-                member.UserId,
-                "Đặt chỗ thành công!",
-                $"Bạn đã đặt chỗ thành công lớp '{session.GymClass.Name}' vào lúc {session.StartAt:dd/MM/yyyy HH:mm} tại phòng {session.GymClass.Room} ({session.GymClass.Branch.Name}).",
-                "SUCCESS",
-                "Booking",
-                booking.Id,
-                cancellationToken);
-
-            return new BookingResultDto
-            {
-                BookingId = booking.Id,
-                IsWaitlist = false,
-                Status = "CONFIRMED",
-                Message = "Đặt chỗ buổi học thành công!",
-                Booking = MapToBookingDto(booking, member, eligibleMembership, session)
-            };
-        }
-        else
-        {
-            // Lớp đã đầy -> Đưa vào danh sách chờ Waitlist_Entries
-            int priorityLevel = eligibleMembership.Plan.PriorityLevel > 0 ? eligibleMembership.Plan.PriorityLevel : 1;
-            var waitlistEntry = new WaitlistEntry
-            {
-                ClassSessionId = session.Id,
-                MemberId = member.Id,
-                PriorityLevel = priorityLevel,
-                RegisteredAt = DateTime.UtcNow,
-                Status = "WAITING"
-            };
-
-            await _waitlistRepository.AddAsync(waitlistEntry, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            // Tính vị trí trong hàng chờ (PriorityLevel giảm dần, RegisteredAt tăng dần)
-            int position = await _waitlistRepository.GetWaitlistPositionAsync(session.Id, priorityLevel, waitlistEntry.RegisteredAt, cancellationToken);
-
-            // Gửi thông báo đã vào hàng chờ
-            await _notificationService.SendNotificationAsync(
-                member.UserId,
-                "Đã vào danh sách chờ",
-                $"Lớp '{session.GymClass.Name}' lúc {session.StartAt:dd/MM/yyyy HH:mm} hiện đã đủ sĩ số. Bạn đang ở vị trí #{position} trong danh sách chờ. Nếu có người hủy, hệ thống sẽ tự động đôn bạn lên.",
-                "INFO",
-                "WaitlistEntry",
-                waitlistEntry.Id,
-                cancellationToken);
-
-            return new BookingResultDto
-            {
-                WaitlistEntryId = waitlistEntry.Id,
-                IsWaitlist = true,
-                Status = "WAITING",
-                WaitlistPosition = position,
-                Message = $"Lớp học đã đủ sĩ số ({session.GymClass.Capacity}/{session.GymClass.Capacity}). Bạn đã được đưa vào danh sách chờ ở vị trí #{position}."
-            };
-        }
+        var fallback = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var val = await _settingService.GetIntAsync("WAITLIST_CUTOFF_HOURS", fallback, branchId, ct);
+        return val > 0 ? val : fallback;
     }
 
-    public async Task<CancelBookingResultDto> CancelBookingAsync(Guid bookingId, Guid currentUserId, string? reason = null, CancellationToken cancellationToken = default)
+    private async Task<int> GetCancelDeadlineHoursAsync(Guid? branchId, CancellationToken ct)
     {
-        var booking = await _bookingRepository.GetByIdWithDetailsAsync(bookingId, cancellationToken);
-        if (booking == null)
+        var fallback = _ruleOptions.CancelDeadlineHours > 0 ? _ruleOptions.CancelDeadlineHours : 4;
+        var val = await _settingService.GetIntAsync("CANCEL_DEADLINE_HOURS", fallback, branchId, ct);
+        return val > 0 ? val : fallback;
+    }
+
+    private async Task<int> GetMaxWaitlistSizeAsync(Guid? branchId, CancellationToken ct)
+    {
+        var val = await _settingService.GetIntAsync("MAX_WAITLIST_SIZE", 10, branchId, ct);
+        return val > 0 ? val : 0;
+    }
+
+    public async Task<RegisterClassResponseDto> RegisterClassSessionAsync(
+        Guid classSessionId,
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        (RegisterClassResponseDto Response, Guid NotifyUserId, string NotifyTitle, string NotifyContent) outcome =
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                var nowUtc = DateTime.UtcNow;
+                var member = await _memberRepository.GetByUserIdAsync(currentUserId, ct)
+                    ?? throw new NotFoundException("Không tìm thấy hồ sơ hội viên cho tài khoản hiện tại.");
+
+                if (member.User.Status == UserStatus.Locked)
+                    throw new ValidationException("Tài khoản của bạn đang bị khóa. Không thể đặt lịch lớp học.");
+
+                var session = await _classSessionRepository.GetByIdWithDetailsAsync(classSessionId, ct)
+                    ?? throw new NotFoundException($"Không tìm thấy buổi học với mã: {classSessionId}");
+
+                if (session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) ||
+                    session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new ValidationException("Buổi học này đã bị hủy hoặc đã kết thúc.");
+                }
+
+                var startAtUtc = SchedulingHelpers.Utc(session.StartAt);
+                var endAtUtc = SchedulingHelpers.Utc(session.EndAt);
+                if (startAtUtc <= nowUtc)
+                    throw new ValidationException("Buổi học đã bắt đầu hoặc đã qua, không thể đăng ký.");
+
+                var branchId = session.GymClass.BranchId;
+                var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(branchId, ct);
+                var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(branchId, ct);
+                var maxWaitlistSize = await GetMaxWaitlistSizeAsync(branchId, ct);
+
+                var sessionVnDateTime = startAtUtc.Add(SchedulingHelpers.VietnamOffset);
+                var sessionVnDate = sessionVnDateTime.Date;
+
+                var memberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(member.Id, ct);
+                var (ok, eligibleMembership, errorReason) = SchedulingHelpers.EvaluateMembershipForClass(
+                    memberships,
+                    branchId,
+                    session.GymClass.Branch?.Name ?? string.Empty,
+                    sessionVnDate);
+
+                if (!ok || eligibleMembership == null)
+                    throw new ValidationException(errorReason ?? "Gói tập không đủ điều kiện đặt lớp.");
+
+                if (await _bookingRepository.HasActiveClassBookingAsync(member.Id, session.Id, ct) ||
+                    await _waitlistEntryRepository.GetActiveEntryAsync(session.Id, member.Id, ct) != null)
+                {
+                    throw new ValidationException("Bạn đã đăng ký hoặc đang trong danh sách chờ của buổi học này.");
+                }
+
+                if (await _bookingRepository.HasTimeConflictAsync(member.Id, startAtUtc, endAtUtc, null, ct))
+                {
+                    throw new ValidationException("Khung giờ buổi học bị trùng với một lịch tập khác đã đặt của bạn.");
+                }
+
+                if (eligibleMembership.Plan.MaxBookingsPerMonth > 0)
+                {
+                    var usedInMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
+                        member.Id, sessionVnDateTime.Year, sessionVnDateTime.Month, ct);
+
+                    var myWaitlists = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, ct);
+                    var activeWaitlistInMonth = myWaitlists.Count(w =>
+                    {
+                        if (!w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) || w.ClassSession == null) return false;
+                        var wVn = SchedulingHelpers.Utc(w.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset);
+                        return wVn.Year == sessionVnDateTime.Year && wVn.Month == sessionVnDateTime.Month;
+                    });
+
+                    if (usedInMonth + activeWaitlistInMonth >= eligibleMembership.Plan.MaxBookingsPerMonth)
+                    {
+                        throw new ValidationException(
+                            $"Gói '{eligibleMembership.Plan.Name}' giới hạn tối đa {eligibleMembership.Plan.MaxBookingsPerMonth} lượt đặt lớp/tháng. Bạn đã dùng hết hạn mức tháng {sessionVnDateTime.Month}/{sessionVnDateTime.Year}.");
+                    }
+                }
+
+                var currentSeats = await _bookingRepository.CountConfirmedSeatsAsync(session.Id, ct);
+                var startLocalText = sessionVnDateTime.ToString("HH:mm dd/MM/yyyy");
+
+                if (currentSeats < session.GymClass.Capacity)
+                {
+                    var booking = new Booking
+                    {
+                        MemberId = member.Id,
+                        MembershipId = eligibleMembership.Id,
+                        Type = BookingType.Class,
+                        ClassSessionId = session.Id,
+                        Status = BookingStatus.Confirmed,
+                        CreatedAt = nowUtc
+                    };
+
+                    await _bookingRepository.AddAsync(booking, ct);
+
+                    var newSeats = currentSeats + 1;
+                    session.Status = newSeats >= session.GymClass.Capacity ? "FULL" : "SCHEDULED";
+                    _classSessionRepository.Update(session);
+
+                    const string confirmTitle = "Đặt lớp thành công";
+                    var confirmContent = $"Bạn đã đặt chỗ lớp {session.GymClass.Name} lúc {startLocalText} tại {session.GymClass.Room} ({session.GymClass.Branch?.Name}).";
+                    await _notificationRepository.AddAsync(
+                        SchedulingHelpers.BuildNotification(
+                            member.UserId,
+                            "BOOKING_CONFIRMED",
+                            confirmTitle,
+                            confirmContent,
+                            "Booking",
+                            booking.Id),
+                        ct);
+
+                    await _unitOfWork.SaveChangesAsync(ct);
+
+                    var savedBooking = await _bookingRepository.GetByIdWithDetailsAsync(booking.Id, ct) ?? booking;
+                    var resp = new RegisterClassResponseDto
+                    {
+                        Outcome = "CONFIRMED",
+                        Message = $"Đặt lớp {session.GymClass.Name} thành công!",
+                        Booking = SchedulingHelpers.MapBookingDto(savedBooking, cancelDeadlineHours)
+                    };
+                    return (resp, member.UserId, confirmTitle, confirmContent);
+                }
+
+                var hoursUntilStart = (startAtUtc - nowUtc).TotalHours;
+                if (hoursUntilStart <= waitlistCutoffHours)
+                {
+                    throw new ValidationException(
+                        $"Lớp đã đầy và chỉ còn dưới {waitlistCutoffHours} giờ trước giờ học nên danh sách chờ đã đóng. Vui lòng chọn buổi học khác.");
+                }
+
+                var currentQueue = await _waitlistEntryRepository.GetWaitingBySessionOrderedAsync(session.Id, ct);
+                if (maxWaitlistSize > 0 && currentQueue.Count >= maxWaitlistSize)
+                {
+                    throw new ValidationException(
+                        $"Danh sách chờ của buổi học đã đạt giới hạn tối đa ({maxWaitlistSize} người). Vui lòng chọn buổi học khác.");
+                }
+
+                var waitlistEntry = new WaitlistEntry
+                {
+                    ClassSessionId = session.Id,
+                    MemberId = member.Id,
+                    PriorityLevel = eligibleMembership.Plan.PriorityLevel,
+                    RegisteredAt = nowUtc,
+                    Status = "WAITING"
+                };
+
+                await _waitlistEntryRepository.AddAsync(waitlistEntry, ct);
+
+                session.Status = "FULL";
+                _classSessionRepository.Update(session);
+
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                var orderedQueue = await _waitlistEntryRepository.GetWaitingBySessionOrderedAsync(session.Id, ct);
+                var position = orderedQueue
+                    .Select((entry, index) => new { entry.Id, Position = index + 1 })
+                    .FirstOrDefault(x => x.Id == waitlistEntry.Id)?.Position ?? orderedQueue.Count;
+
+                const string waitTitle = "Đã vào danh sách chờ";
+                var waitContent = $"Lớp {session.GymClass.Name} ({startLocalText}) đã đầy. Bạn đang ở vị trí #{position} trong danh sách chờ (ưu tiên hạng gói: {eligibleMembership.Plan.PriorityLevel}).";
+                await _notificationRepository.AddAsync(
+                    SchedulingHelpers.BuildNotification(
+                        member.UserId,
+                        "WAITLIST_JOINED",
+                        waitTitle,
+                        waitContent,
+                        "WaitlistEntry",
+                        waitlistEntry.Id),
+                    ct);
+
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                var hydratedEntry = orderedQueue.FirstOrDefault(x => x.Id == waitlistEntry.Id) ?? waitlistEntry;
+                hydratedEntry.ClassSession = session;
+
+                var waitResp = new RegisterClassResponseDto
+                {
+                    Outcome = "WAITLISTED",
+                    Message = $"Lớp đã đủ sĩ số. Bạn đã được xếp vào danh sách chờ ở vị trí #{position}.",
+                    WaitlistEntry = SchedulingHelpers.MapWaitlistDto(hydratedEntry, position),
+                    WaitlistPosition = position
+                };
+                return (waitResp, member.UserId, waitTitle, waitContent);
+            }, IsolationLevel.Serializable, cancellationToken);
+
+        await _realtimeNotifier.NotifyUsersAsync(new[] { outcome.NotifyUserId }, outcome.NotifyTitle, outcome.NotifyContent, cancellationToken);
+        return outcome.Response;
+    }
+
+    public async Task<CancelBookingResultDto> CancelClassBookingAsync(
+        Guid bookingId,
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        (CancelBookingResultDto Result, List<(Guid UserId, string Title, string Content)> Notifications) tx =
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            {
+                var nowUtc = DateTime.UtcNow;
+                var notifs = new List<(Guid, string, string)>();
+                var booking = await _bookingRepository.GetByIdWithDetailsAsync(bookingId, ct)
+                    ?? throw new NotFoundException($"Không tìm thấy lịch đặt với mã: {bookingId}");
+
+                if (booking.Member.UserId != currentUserId)
+                    throw new UnauthorizedAccessException("Bạn không có quyền hủy lịch đặt của người khác.");
+
+                if (booking.Type != BookingType.Class || booking.ClassSession == null)
+                    throw new ValidationException("Chỉ hỗ trợ hủy lịch đặt lớp học nhóm qua chức năng này.");
+
+                if (booking.Status != BookingStatus.Confirmed)
+                    throw new ValidationException("Chỉ có thể hủy lịch đặt đang ở trạng thái Đã xác nhận.");
+
+                var session = booking.ClassSession;
+                var branchId = session.GymClass.BranchId;
+                var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(branchId, ct);
+                var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(branchId, ct);
+
+                var startAtUtc = SchedulingHelpers.Utc(session.StartAt);
+                if (startAtUtc <= nowUtc)
+                    throw new ValidationException("Buổi học đã bắt đầu hoặc đã kết thúc, không thể hủy.");
+
+                var hoursUntilStart = (startAtUtc - nowUtc).TotalHours;
+                var isTimely = hoursUntilStart >= cancelDeadlineHours;
+
+                booking.Status = isTimely ? BookingStatus.Cancelled : BookingStatus.LateCancelled;
+                booking.CancelledAt = nowUtc;
+                _bookingRepository.Update(booking);
+
+                var startLocalText = startAtUtc.Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy");
+                const string cancelTitle = "Đã hủy lịch lớp học";
+                var cancelContent = isTimely
+                    ? $"Bạn đã hủy lớp {session.GymClass.Name} ({startLocalText}) đúng hạn và được hoàn lại lượt đặt."
+                    : $"Bạn đã hủy lớp {session.GymClass.Name} ({startLocalText}) sát giờ (dưới {cancelDeadlineHours}h), lượt đặt vẫn được tính là đã sử dụng.";
+
+                await _notificationRepository.AddAsync(
+                    SchedulingHelpers.BuildNotification(
+                        booking.Member.UserId,
+                        "BOOKING_CANCELLED",
+                        cancelTitle,
+                        cancelContent,
+                        "Booking",
+                        booking.Id),
+                    ct);
+                notifs.Add((booking.Member.UserId, cancelTitle, cancelContent));
+
+                await _unitOfWork.SaveChangesAsync(ct);
+
+                string? promotedMemberName = null;
+
+                // Option A: Chỉ tự động đôn từ Waitlist nếu còn > T-cutoff (mặc định 8h)
+                if (!session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
+                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) &&
+                    hoursUntilStart > waitlistCutoffHours)
+                {
+                    var promo = await TryPromoteNextFromWaitlistAsync(session, nowUtc, ct);
+                    if (promo != null)
+                    {
+                        promotedMemberName = promo.Value.MemberName;
+                        notifs.Add((promo.Value.UserId, promo.Value.Title, promo.Value.Content));
+                    }
+                }
+
+                var remainingSeats = await _bookingRepository.CountConfirmedSeatsAsync(session.Id, ct);
+                if (!session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
+                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
+                {
+                    session.Status = remainingSeats >= session.GymClass.Capacity ? "FULL" : "SCHEDULED";
+                    _classSessionRepository.Update(session);
+                    await _unitOfWork.SaveChangesAsync(ct);
+                }
+
+                var msg = isTimely
+                    ? $"Đã hủy lịch lớp {session.GymClass.Name} và hoàn lại lượt đặt."
+                    : $"Đã hủy lịch muộn (dưới {cancelDeadlineHours} giờ). Lượt đặt vẫn tính là đã sử dụng.";
+
+                if (!string.IsNullOrEmpty(promotedMemberName))
+                    msg += $" Hệ thống đã tự động xếp hội viên {promotedMemberName} từ danh sách chờ vào lớp.";
+
+                var result = new CancelBookingResultDto
+                {
+                    BookingId = booking.Id,
+                    Status = booking.Status.ToString(),
+                    IsTimely = isTimely,
+                    QuotaRefunded = isTimely,
+                    PromotedWaitlist = !string.IsNullOrEmpty(promotedMemberName),
+                    PromotedMemberName = promotedMemberName,
+                    Message = msg
+                };
+                return (result, notifs);
+            }, IsolationLevel.Serializable, cancellationToken);
+
+        foreach (var n in tx.Notifications)
         {
-            throw new NotFoundException($"Không tìm thấy lượt đặt chỗ với mã: {bookingId}");
+            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
         }
 
-        // Cổng hủy duy nhất: Nếu là PT -> chuyển sang IPTBookingService
+        return tx.Result;
+    }
+
+    public async Task CancelWaitlistEntryAsync(
+        Guid waitlistEntryId,
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var entry = await _waitlistEntryRepository.GetByIdAsync(waitlistEntryId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy đăng ký hàng chờ với mã: {waitlistEntryId}");
+
+        var member = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken)
+            ?? throw new NotFoundException("Không tìm thấy hồ sơ hội viên.");
+
+        if (entry.MemberId != member.Id)
+            throw new UnauthorizedAccessException("Bạn không có quyền hủy danh sách chờ của hội viên khác.");
+
+        if (!entry.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException("Yêu cầu hàng chờ này không còn ở trạng thái đang chờ.");
+
+        entry.Status = "CANCELLED";
+        _waitlistEntryRepository.Update(entry);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task<int> ProcessWaitlistCutoffAsync(CancellationToken cancellationToken = default)
+    {
+        var globalCutoff = await GetWaitlistCutoffHoursAsync(null, cancellationToken);
+        var searchLimitUtc = DateTime.UtcNow.AddHours(Math.Max(globalCutoff, 24));
+
+        var candidateSessions = await _classSessionRepository
+            .GetSessionsPastWaitlistCutoffWithWaitingEntriesAsync(searchLimitUtc, cancellationToken);
+
+        if (candidateSessions.Count == 0)
+            return 0;
+
+        var nowUtc = DateTime.UtcNow;
+        var expiredCount = 0;
+        var notifs = new List<(Guid UserId, string Title, string Content)>();
+
+        foreach (var session in candidateSessions)
+        {
+            var cutoffHours = await GetWaitlistCutoffHoursAsync(session.GymClass.BranchId, cancellationToken);
+            var startUtc = SchedulingHelpers.Utc(session.StartAt);
+            if ((startUtc - nowUtc).TotalHours > cutoffHours)
+                continue;
+
+            var startLocalText = startUtc.Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy");
+
+            foreach (var entry in session.WaitlistEntries.Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
+            {
+                entry.Status = "EXPIRED";
+                _waitlistEntryRepository.Update(entry);
+                expiredCount++;
+
+                const string title = "Lớp đã đầy — Đóng danh sách chờ";
+                var content = $"Rất tiếc, lớp {session.GymClass.Name} lúc {startLocalText} vẫn đủ sĩ số trước mốc {cutoffHours} giờ nên hàng chờ tự động đã đóng. Nếu bạn có mặt trực tiếp tại quầy trước giờ học, HLV vẫn có thể hỗ trợ đôn dự bị nếu có học viên vắng.";
+                await _notificationRepository.AddAsync(
+                    SchedulingHelpers.BuildNotification(
+                        entry.Member.UserId,
+                        "WAITLIST_EXPIRED",
+                        title,
+                        content,
+                        "ClassSession",
+                        session.Id),
+                    cancellationToken);
+
+                notifs.Add((entry.Member.UserId, title, content));
+            }
+        }
+
+        if (expiredCount > 0)
+        {
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+            foreach (var n in notifs)
+            {
+                await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
+            }
+        }
+
+        return expiredCount;
+    }
+
+    public async Task<MyScheduleSummaryDto> GetMyScheduleAsync(
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await ProcessWaitlistCutoffAsync(cancellationToken);
+
+        var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(null, cancellationToken);
+        var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(null, cancellationToken);
+
+        var member = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken);
+        if (member == null)
+        {
+            return new MyScheduleSummaryDto
+            {
+                CancelDeadlineHours = cancelDeadlineHours,
+                WaitlistCutoffHours = waitlistCutoffHours
+            };
+        }
+
+        var todayVn = DateTime.UtcNow.Add(SchedulingHelpers.VietnamOffset).Date;
+
+        var memberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(member.Id, cancellationToken);
+        var gymMemberships = memberships
+            .Where(m => m.Plan != null && !SchedulingHelpers.IsPtPlan(m.Plan.PlanType))
+            .OrderByDescending(m => m.Plan.PriorityLevel)
+            .ThenByDescending(m => m.EndDate)
+            .ToList();
+
+        var currentMembership = gymMemberships.FirstOrDefault(m =>
+                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+                m.StartDate.Date <= todayVn && todayVn <= m.EndDate.Date)
+            ?? gymMemberships.FirstOrDefault();
+
+        var isFrozenToday = currentMembership != null && (
+            currentMembership.Status == MembershipStatus.Frozen ||
+            currentMembership.FreezeRequests.Any(fr =>
+                fr.Status == FreezeRequestStatus.Approved &&
+                fr.FromDate.Date <= todayVn &&
+                todayVn <= fr.ToDate.Date));
+
+        var membershipStatusLabel = currentMembership == null
+            ? null
+            : isFrozenToday ? "FROZEN" : currentMembership.Status.ToString().ToUpperInvariant();
+
+        var bookings = await _bookingRepository.GetByMemberIdWithDetailsAsync(member.Id, null, cancellationToken);
+        var waitlistEntries = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
+
+        var usedThisMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
+            member.Id, todayVn.Year, todayVn.Month, cancellationToken);
+        var waitingThisMonth = waitlistEntries.Count(w =>
+        {
+            if (!w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) || w.ClassSession == null) return false;
+            var wVn = SchedulingHelpers.Utc(w.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset);
+            return wVn.Year == todayVn.Year && wVn.Month == todayVn.Month;
+        });
+
+        var mappedBookings = bookings
+            .Select(b => SchedulingHelpers.MapBookingDto(b, cancelDeadlineHours))
+            .OrderByDescending(b => b.StartAt)
+            .ToList();
+
+        var mappedWaitlist = waitlistEntries
+            .Where(w => !w.Status.Equals("PROMOTED", StringComparison.OrdinalIgnoreCase))
+            .Select(w =>
+            {
+                var pos = 0;
+                if (w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) && w.ClassSession?.WaitlistEntries != null)
+                {
+                    var ordered = w.ClassSession.WaitlistEntries
+                        .Where(x => x.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(x => x.PriorityLevel)
+                        .ThenBy(x => x.RegisteredAt)
+                        .ToList();
+                    var idx = ordered.FindIndex(x => x.Id == w.Id);
+                    pos = idx >= 0 ? idx + 1 : 0;
+                }
+                return SchedulingHelpers.MapWaitlistDto(w, pos);
+            })
+            .ToList();
+
+        return new MyScheduleSummaryDto
+        {
+            ActivePlanName = currentMembership?.Plan?.Name,
+            MembershipStatus = membershipStatusLabel,
+            PriorityLevel = currentMembership?.Plan?.PriorityLevel ?? 0,
+            MaxBookingsPerMonth = currentMembership?.Plan?.MaxBookingsPerMonth ?? 0,
+            UsedBookingsThisMonth = usedThisMonth + waitingThisMonth,
+            CancelDeadlineHours = cancelDeadlineHours,
+            WaitlistCutoffHours = waitlistCutoffHours,
+            Bookings = mappedBookings,
+            WaitlistEntries = mappedWaitlist
+        };
+    }
+
+    public async Task<IReadOnlyList<BookingDto>> GetMyClassBookingsAsync(
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(null, cancellationToken);
+
+        var member = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken);
+        if (member == null) return Array.Empty<BookingDto>();
+
+        var list = await _bookingRepository.GetByMemberIdWithDetailsAsync(member.Id, BookingType.Class, cancellationToken);
+        return list.Select(b => SchedulingHelpers.MapBookingDto(b, cancelDeadlineHours)).ToList();
+    }
+
+    public async Task<BookingReviewDto> SubmitBookingReviewAsync(
+        Guid bookingId,
+        Guid currentUserId,
+        CreateBookingReviewRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Rating < 1 || request.Rating > 5)
+            throw new ValidationException("Điểm đánh giá phải từ 1 đến 5 sao.");
+
+        var booking = await _bookingRepository.GetByIdWithDetailsAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy lượt đặt lịch với mã: {bookingId}");
+
+        if (booking.Member.UserId != currentUserId)
+            throw new UnauthorizedAccessException("Bạn chỉ có thể đánh giá buổi học của chính mình.");
+
+        if (booking.Status != BookingStatus.Attended)
+            throw new ValidationException("Chỉ được đánh giá sau khi đã được xác nhận tham gia buổi tập.");
+
+        if (booking.Review != null)
+            throw new ValidationException("Bạn đã đánh giá buổi tập này trước đó.");
+
+        var review = new Review
+        {
+            MemberId = booking.MemberId,
+            BookingId = booking.Id,
+            ClassId = booking.ClassSession?.ClassId,
+            TrainerId = booking.ClassSession?.TrainerId ?? booking.Availability?.TrainerId,
+            Rating = request.Rating,
+            Comment = string.IsNullOrWhiteSpace(request.Comment) ? null : request.Comment.Trim(),
+            CreatedAt = DateTime.UtcNow
+        };
+
+        await _reviewRepository.AddAsync(review, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return new BookingReviewDto
+        {
+            Id = review.Id,
+            BookingId = booking.Id,
+            Rating = review.Rating,
+            Comment = review.Comment,
+            CreatedAt = SchedulingHelpers.Utc(review.CreatedAt)
+        };
+    }
+
+    // ================= DOTNET LEGACY COMPATIBILITY METHODS =================
+
+    public async Task<BookingResultDto> BookClassAsync(
+        ClassBookingRequest request,
+        Guid currentUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var targetUserId = currentUserId;
+        if (request.MemberId.HasValue && request.MemberId.Value != Guid.Empty)
+        {
+            var m = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId.Value, cancellationToken);
+            if (m != null) targetUserId = m.UserId;
+        }
+
+        var res = await RegisterClassSessionAsync(request.ClassSessionId, targetUserId, cancellationToken);
+        return new BookingResultDto
+        {
+            BookingId = res.Booking?.Id,
+            WaitlistEntryId = res.WaitlistEntry?.Id,
+            IsWaitlist = res.Outcome == "WAITLISTED",
+            Status = res.Outcome,
+            Message = res.Message,
+            WaitlistPosition = res.WaitlistPosition,
+            Booking = res.Booking
+        };
+    }
+
+    public async Task<CancelBookingResultDto> CancelBookingAsync(
+        Guid bookingId,
+        Guid currentUserId,
+        string? reason = null,
+        CancellationToken cancellationToken = default)
+    {
+        var booking = await _bookingRepository.GetByIdWithDetailsAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy lượt đặt chỗ với mã: {bookingId}");
+
         if (booking.Type == BookingType.PersonalTrainer)
         {
             await _ptBookingService.CancelPTBookingAsync(bookingId, currentUserId, reason, cancellationToken);
             return new CancelBookingResultDto
             {
                 BookingId = bookingId,
+                Status = BookingStatus.Cancelled.ToString(),
                 IsRefunded = true,
                 Message = "Buổi tập PT đã được hủy thành công và hoàn lại lượt.",
                 PromotedWaitlist = false
             };
         }
 
-        // Nếu là CLASS -> Xử lý trực tiếp
-        if (booking.Status == BookingStatus.Cancelled)
-        {
-            throw new ValidationException("Lượt đặt chỗ này đã bị hủy trước đó.");
-        }
-
-        var session = booking.ClassSession;
-        if (session == null)
-        {
-            throw new ValidationException("Không tìm thấy thông tin buổi học của lượt đặt chỗ này.");
-        }
-
-        if (session.StartAt <= DateTime.UtcNow)
-        {
-            throw new ValidationException("Không thể hủy buổi học đã diễn ra hoặc đã bắt đầu.");
-        }
-
-        // Đọc cấu hình CANCEL_DEADLINE_HOURS (hoặc CANCEL_BOOKING_MIN_HOURS)
-        int cancelDeadlineHours = await GetCancelDeadlineHoursAsync(cancellationToken);
-        var hoursUntilStart = (session.StartAt - DateTime.UtcNow).TotalHours;
-
-        bool isRefunded = false;
-        // Logic: khi có người hủy (sớm hay muộn): chỉ hoàn lượt nếu trước CANCEL_DEADLINE_HOURS
-        if (hoursUntilStart >= cancelDeadlineHours)
-        {
-            if (booking.Membership != null)
-            {
-                booking.Membership.RemainingSessions += 1;
-            }
-            isRefunded = true;
-        }
-
-        // Đánh dấu hủy booking
-        booking.Status = BookingStatus.Cancelled;
-        booking.CancelledAt = DateTime.UtcNow;
-
-        // Logic: "nhưng luôn đôn người đầu hàng chờ (PROMOTED, kiểm tra lại gói và giới hạn) và thông báo cho hai bên"
-        var waitingEntries = await _waitlistRepository.GetWaitingEntriesBySessionAsync(session.Id, cancellationToken);
-
-        bool promoted = false;
-        string? promotedMemberName = null;
-
-        foreach (var candidate in waitingEntries)
-        {
-            // Kiểm tra lại gói tập và giới hạn của người trong hàng chờ tại thời điểm được đôn
-            var candidateEligibleMembership = await TryFindEligibleMembershipAsync(candidate.MemberId, session, cancellationToken);
-
-            if (candidateEligibleMembership != null)
-            {
-                // Thỏa mãn điều kiện -> ĐÔN LÊN CHÍNH THỨC (PROMOTED)
-                candidate.Status = "PROMOTED";
-
-                var promotedBooking = new Booking
-                {
-                    MemberId = candidate.MemberId,
-                    MembershipId = candidateEligibleMembership.Id,
-                    Type = BookingType.Class,
-                    ClassSessionId = session.Id,
-                    Status = BookingStatus.Confirmed,
-                    CreatedAt = DateTime.UtcNow
-                };
-
-                // Trừ lượt tập của người được đôn
-                candidateEligibleMembership.RemainingSessions -= 1;
-
-                await _bookingRepository.AddAsync(promotedBooking, cancellationToken);
-
-                promoted = true;
-                promotedMemberName = candidate.Member?.User?.FullName ?? "Hội viên";
-
-                // Thông báo cho người được đôn
-                var promotedUserId = candidate.Member?.UserId ?? await _context.Members.Where(m => m.Id == candidate.MemberId).Select(m => m.UserId).FirstOrDefaultAsync(cancellationToken);
-                if (promotedUserId != Guid.Empty)
-                {
-                    await _notificationService.SendNotificationAsync(
-                        promotedUserId,
-                        "Bạn đã được vào lớp học!",
-                        $"Có học viên vừa hủy chỗ, bạn đã được đôn từ danh sách chờ lên danh sách chính thức lớp '{session.GymClass.Name}' vào lúc {session.StartAt:dd/MM/yyyy HH:mm} tại phòng {session.GymClass.Room}.",
-                        "SUCCESS",
-                        "Booking",
-                        promotedBooking.Id,
-                        cancellationToken);
-                }
-
-                break; // Chỉ đôn 1 người cho 1 slot trống
-            }
-            else
-            {
-                // Người này không còn đủ điều kiện gói tập -> đánh dấu không hợp lệ và tiếp tục kiểm tra người kế tiếp
-                candidate.Status = "EXPIRED";
-                var candidateUserId = candidate.Member?.UserId ?? await _context.Members.Where(m => m.Id == candidate.MemberId).Select(m => m.UserId).FirstOrDefaultAsync(cancellationToken);
-                if (candidateUserId != Guid.Empty)
-                {
-                    await _notificationService.SendNotificationAsync(
-                        candidateUserId,
-                        "Thông báo danh sách chờ",
-                        $"Đã đến lượt bạn vào lớp '{session.GymClass.Name}' lúc {session.StartAt:dd/MM/yyyy HH:mm}, nhưng gói tập hiện tại không đủ điều kiện (hết hạn, bảo lưu hoặc hết lượt).",
-                        "WARNING",
-                        "WaitlistEntry",
-                        candidate.Id,
-                        cancellationToken);
-                }
-            }
-        }
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        // Thông báo cho người hủy chỗ
-        var refundMessage = isRefunded
-            ? "Lượt tập đã được hoàn lại vào gói tập của bạn."
-            : $"Bạn đã hủy trong vòng {cancelDeadlineHours} giờ trước giờ học nên không được hoàn lại lượt tập theo quy định.";
-
-        var cancellingUserId = booking.Member?.UserId ?? await _context.Members.Where(m => m.Id == booking.MemberId).Select(m => m.UserId).FirstOrDefaultAsync(cancellationToken);
-        if (cancellingUserId != Guid.Empty)
-        {
-            await _notificationService.SendNotificationAsync(
-                cancellingUserId,
-                "Hủy đặt chỗ thành công",
-                $"Bạn đã hủy đặt chỗ lớp '{session.GymClass.Name}' ngày {session.StartAt:dd/MM/yyyy HH:mm}. {refundMessage}",
-                "INFO",
-                "Booking",
-                booking.Id,
-                cancellationToken);
-        }
-
-        return new CancelBookingResultDto
-        {
-            BookingId = bookingId,
-            IsRefunded = isRefunded,
-            Message = $"Hủy đặt chỗ thành công. {refundMessage}",
-            PromotedWaitlist = promoted,
-            PromotedMemberName = promotedMemberName
-        };
+        return await CancelClassBookingAsync(bookingId, currentUserId, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<MyScheduleItemDto>> GetMySchedulesAsync(Guid currentUserId, DateTime? fromDate = null, DateTime? toDate = null, CancellationToken cancellationToken = default)
+    public async Task<IReadOnlyList<MyScheduleItemDto>> GetMySchedulesAsync(
+        Guid currentUserId,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        CancellationToken cancellationToken = default)
     {
-        var member = await _context.Members
-            .FirstOrDefaultAsync(m => m.UserId == currentUserId, cancellationToken);
+        var summary = await GetMyScheduleAsync(currentUserId, cancellationToken);
+        var items = new List<MyScheduleItemDto>();
 
-        if (member == null)
+        foreach (var b in summary.Bookings)
         {
-            return Array.Empty<MyScheduleItemDto>();
+            if (fromDate.HasValue && b.StartAt < fromDate.Value) continue;
+            if (toDate.HasValue && b.EndAt > toDate.Value) continue;
+
+            items.Add(new MyScheduleItemDto
+            {
+                Id = b.Id,
+                BookingId = b.Id,
+                Type = b.Type,
+                Title = b.Title,
+                StartAt = b.StartAt ?? b.CreatedAt,
+                EndAt = b.EndAt ?? b.CreatedAt,
+                BranchName = b.BranchName ?? string.Empty,
+                Room = b.Room ?? string.Empty,
+                TrainerName = b.TrainerName ?? string.Empty,
+                Status = b.Status,
+                CanCancel = b.CanCancel,
+                IsRefundable = b.IsCancelTimely
+            });
         }
 
-        int cancelDeadlineHours = await GetCancelDeadlineHoursAsync(cancellationToken);
-
-        // 1. Lấy tất cả Bookings (cả Class và PT)
-        var bookings = await _bookingRepository.GetByMemberIdWithDetailsAsync(member.Id, fromDate, toDate, cancellationToken);
-
-        // 2. Lấy danh sách Waitlist của hội viên
-        var waitlistEntries = await _waitlistRepository.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
-
-        var result = new List<MyScheduleItemDto>();
-
-        foreach (var b in bookings)
+        foreach (var w in summary.WaitlistEntries.Where(x => x.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
         {
-            if (b.Type == BookingType.Class && b.ClassSession != null)
-            {
-                var session = b.ClassSession;
-                bool canCancel = b.Status == BookingStatus.Confirmed && session.StartAt > DateTime.UtcNow;
-                bool isRefundable = canCancel && (session.StartAt - DateTime.UtcNow).TotalHours >= cancelDeadlineHours;
+            if (fromDate.HasValue && w.StartAt < fromDate.Value) continue;
+            if (toDate.HasValue && w.EndAt > toDate.Value) continue;
 
-                result.Add(new MyScheduleItemDto
-                {
-                    Id = b.Id,
-                    BookingId = b.Id,
-                    Type = "Class",
-                    Title = session.GymClass?.Name ?? "Lớp học nhóm",
-                    StartAt = session.StartAt,
-                    EndAt = session.EndAt,
-                    BranchName = session.GymClass?.Branch?.Name ?? string.Empty,
-                    Room = session.GymClass?.Room ?? string.Empty,
-                    TrainerName = session.Trainer?.User?.FullName ?? string.Empty,
-                    Status = b.Status.ToString(),
-                    CanCancel = canCancel,
-                    IsRefundable = isRefundable
-                });
-            }
-            else if (b.Type == BookingType.PersonalTrainer && b.Availability != null)
-            {
-                var avail = b.Availability;
-                bool canCancel = b.Status == BookingStatus.Confirmed && avail.StartAt > DateTime.UtcNow;
-
-                result.Add(new MyScheduleItemDto
-                {
-                    Id = b.Id,
-                    BookingId = b.Id,
-                    Type = "PersonalTrainer",
-                    Title = $"Tập PT với HLV {avail.Trainer?.User?.FullName ?? string.Empty}",
-                    StartAt = avail.StartAt,
-                    EndAt = avail.EndAt,
-                    BranchName = avail.Trainer?.Branch?.Name ?? string.Empty,
-                    Room = "Khu vực tập PT",
-                    TrainerName = avail.Trainer?.User?.FullName ?? string.Empty,
-                    Status = b.Status.ToString(),
-                    CanCancel = canCancel,
-                    IsRefundable = canCancel
-                });
-            }
-        }
-
-        // Đưa các buổi đang chờ (Waitlist) vào lịch
-        foreach (var w in waitlistEntries.Where(w => w.Status == "WAITING" && w.ClassSession != null && w.ClassSession.StartAt > DateTime.UtcNow))
-        {
-            var session = w.ClassSession;
-            int position = await _waitlistRepository.GetWaitlistPositionAsync(w.ClassSessionId, w.PriorityLevel, w.RegisteredAt, cancellationToken);
-
-            result.Add(new MyScheduleItemDto
+            items.Add(new MyScheduleItemDto
             {
                 Id = w.Id,
                 WaitlistEntryId = w.Id,
                 Type = "Waitlist",
-                Title = $"[Danh sách chờ #{position}] {session.GymClass?.Name ?? "Lớp học"}",
-                StartAt = session.StartAt,
-                EndAt = session.EndAt,
-                BranchName = session.GymClass?.Branch?.Name ?? string.Empty,
-                Room = session.GymClass?.Room ?? string.Empty,
-                TrainerName = session.Trainer?.User?.FullName ?? string.Empty,
+                Title = $"[Danh sách chờ #{w.Position}] {w.ClassName}",
+                StartAt = w.StartAt,
+                EndAt = w.EndAt,
+                BranchName = w.BranchName,
+                Room = w.Room,
+                TrainerName = w.TrainerName,
                 Status = "WAITING",
                 CanCancel = true,
                 IsRefundable = false,
                 WaitlistPriority = w.PriorityLevel,
-                WaitlistPosition = position
+                WaitlistPosition = w.Position
             });
         }
 
-        return result.OrderBy(r => r.StartAt).ToList();
+        return items.OrderBy(i => i.StartAt).ToList();
     }
 
-    #region Helper Methods
-
-    private async Task<Member> ResolveMemberAsync(Guid? requestMemberId, Guid currentUserId, CancellationToken cancellationToken)
+    private async Task<(Guid UserId, string Title, string Content, string MemberName)?> TryPromoteNextFromWaitlistAsync(
+        ClassSession session,
+        DateTime nowUtc,
+        CancellationToken ct)
     {
-        if (requestMemberId.HasValue && requestMemberId.Value != Guid.Empty)
-        {
-            var m = await _context.Members
-                .Include(x => x.User)
-                .FirstOrDefaultAsync(x => x.Id == requestMemberId.Value, cancellationToken);
-
-            if (m != null) return m;
-        }
-
-        var memberByUser = await _context.Members
-            .Include(x => x.User)
-            .FirstOrDefaultAsync(x => x.UserId == currentUserId, cancellationToken);
-
-        if (memberByUser == null)
-        {
-            throw new NotFoundException("Không tìm thấy thông tin hồ sơ hội viên của người dùng hiện tại.");
-        }
-
-        return memberByUser;
-    }
-
-    private async Task<Membership> FindEligibleMembershipAsync(Guid memberId, ClassSession session, Guid? requestedMembershipId, CancellationToken cancellationToken)
-    {
-        var sessionDate = session.StartAt.Date;
-        var query = _context.Memberships
-            .Include(ms => ms.Plan)
-                .ThenInclude(p => p.PlanBranches)
-            .Include(ms => ms.FreezeRequests)
-            .Where(ms => ms.MemberId == memberId);
-
-        if (requestedMembershipId.HasValue)
-        {
-            query = query.Where(ms => ms.Id == requestedMembershipId.Value);
-        }
-
-        var memberships = await query.ToListAsync(cancellationToken);
-
-        if (!memberships.Any())
-        {
-            throw new ValidationException("Hội viên chưa đăng ký gói tập nào.");
-        }
-
-        string lastFailureReason = string.Empty;
-
-        foreach (var ms in memberships)
-        {
-            // 1. Kiểm tra IsActiveOn theo ngày của buổi
-            if (ms.Status != MembershipStatus.Active)
-            {
-                lastFailureReason = "Gói tập hiện không ở trạng thái hoạt động (ACTIVE).";
-                continue;
-            }
-
-            if (ms.StartDate.Date > sessionDate || sessionDate > ms.EndDate.Date)
-            {
-                lastFailureReason = $"Gói tập không có hiệu lực vào ngày diễn ra buổi học ({sessionDate:dd/MM/yyyy}). Thời hạn gói: {ms.StartDate:dd/MM/yyyy} - {ms.EndDate:dd/MM/yyyy}.";
-                continue;
-            }
-
-            if (ms.RemainingSessions <= 0)
-            {
-                lastFailureReason = "Gói tập của bạn đã hết số lượt tập (RemainingSessions = 0).";
-                continue;
-            }
-
-            // 2. Freeze theo ngày của buổi
-            bool isFrozenOnSessionDate = ms.FreezeRequests.Any(f =>
-                f.Status == FreezeRequestStatus.Approved &&
-                f.FromDate.Date <= sessionDate && sessionDate <= f.ToDate.Date);
-
-            if (isFrozenOnSessionDate)
-            {
-                lastFailureReason = $"Gói tập đang trong thời gian bảo lưu (Freeze) vào ngày {sessionDate:dd/MM/yyyy}, không thể đặt chỗ.";
-                continue;
-            }
-
-            // 3. CanAccessBranchAsync
-            bool canAccessBranch = ms.Plan.IsAllBranches
-                || (ms.BranchId.HasValue && ms.BranchId.Value == session.GymClass.BranchId)
-                || ms.Plan.PlanBranches.Any(pb => pb.BranchId == session.GymClass.BranchId);
-
-            if (!canAccessBranch)
-            {
-                lastFailureReason = $"Gói tập hiện tại không áp dụng tại chi nhánh '{session.GymClass.Branch?.Name}'.";
-                continue;
-            }
-
-            // 4. Max_Bookings_Per_Month theo tháng của buổi
-            int monthlyLimit = ms.Plan.MaxBookingsPerMonth;
-            if (monthlyLimit <= 0)
-            {
-                monthlyLimit = await GetMaxBookingsPerMonthSettingAsync(cancellationToken);
-            }
-
-            if (monthlyLimit > 0)
-            {
-                int bookedInMonth = await _bookingRepository.CountConfirmedBookingsInMonthAsync(
-                    memberId,
-                    session.StartAt.Year,
-                    session.StartAt.Month,
-                    cancellationToken);
-
-                if (bookedInMonth >= monthlyLimit)
-                {
-                    lastFailureReason = $"Bạn đã đạt giới hạn tối đa {monthlyLimit} lượt đặt chỗ trong tháng {session.StartAt.Month}/{session.StartAt.Year}.";
-                    continue;
-                }
-            }
-
-            // Thỏa mãn toàn bộ điều kiện!
-            return ms;
-        }
-
-        throw new ValidationException(lastFailureReason.Length > 0 ? lastFailureReason : "Không tìm thấy gói tập hợp lệ cho buổi học này.");
-    }
-
-    private async Task<Membership?> TryFindEligibleMembershipAsync(Guid memberId, ClassSession session, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await FindEligibleMembershipAsync(memberId, session, null, cancellationToken);
-        }
-        catch
-        {
+        var seats = await _bookingRepository.CountConfirmedSeatsAsync(session.Id, ct);
+        if (seats >= session.GymClass.Capacity)
             return null;
-        }
-    }
 
-    private async Task<int> GetCancelDeadlineHoursAsync(CancellationToken cancellationToken)
-    {
-        var setting = await _context.SystemSettings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.SettingKey == "CANCEL_DEADLINE_HOURS" || s.SettingKey == "CANCEL_BOOKING_MIN_HOURS", cancellationToken);
+        var waitingQueue = await _waitlistEntryRepository.GetWaitingBySessionOrderedAsync(session.Id, ct);
+        if (waitingQueue.Count == 0)
+            return null;
 
-        if (setting != null && int.TryParse(setting.SettingValue, out int hours) && hours > 0)
+        var startAtUtc = SchedulingHelpers.Utc(session.StartAt);
+        var endAtUtc = SchedulingHelpers.Utc(session.EndAt);
+        var sessionVnDateTime = startAtUtc.Add(SchedulingHelpers.VietnamOffset);
+        var sessionVnDate = sessionVnDateTime.Date;
+        var startLocalText = sessionVnDateTime.ToString("HH:mm dd/MM/yyyy");
+
+        foreach (var candidate in waitingQueue)
         {
-            return hours;
+            if (candidate.Member.User.Status == UserStatus.Locked)
+                continue;
+
+            var memberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(candidate.MemberId, ct);
+            var (ok, eligibleMembership, _) = SchedulingHelpers.EvaluateMembershipForClass(
+                memberships,
+                session.GymClass.BranchId,
+                session.GymClass.Branch?.Name ?? string.Empty,
+                sessionVnDate);
+
+            if (!ok || eligibleMembership == null)
+                continue;
+
+            if (await _bookingRepository.HasActiveClassBookingAsync(candidate.MemberId, session.Id, ct))
+                continue;
+
+            if (await _bookingRepository.HasTimeConflictAsync(candidate.MemberId, startAtUtc, endAtUtc, null, ct))
+                continue;
+
+            if (eligibleMembership.Plan.MaxBookingsPerMonth > 0)
+            {
+                var usedInMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
+                    candidate.MemberId, sessionVnDateTime.Year, sessionVnDateTime.Month, ct);
+                if (usedInMonth >= eligibleMembership.Plan.MaxBookingsPerMonth)
+                    continue;
+            }
+
+            candidate.Status = "PROMOTED";
+            _waitlistEntryRepository.Update(candidate);
+
+            var promotedBooking = new Booking
+            {
+                MemberId = candidate.MemberId,
+                MembershipId = eligibleMembership.Id,
+                Type = BookingType.Class,
+                ClassSessionId = session.Id,
+                Status = BookingStatus.Confirmed,
+                CreatedAt = nowUtc
+            };
+            await _bookingRepository.AddAsync(promotedBooking, ct);
+
+            const string title = "Bạn đã được xếp vào lớp!";
+            var content = $"Có chỗ trống ở lớp {session.GymClass.Name} lúc {startLocalText} ({session.GymClass.Room}). Bạn đã được tự động chuyển từ danh sách chờ vào lớp chính thức.";
+
+            await _notificationRepository.AddAsync(
+                SchedulingHelpers.BuildNotification(
+                    candidate.Member.UserId,
+                    "WAITLIST_PROMOTED",
+                    title,
+                    content,
+                    "Booking",
+                    promotedBooking.Id),
+                ct);
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            return (candidate.Member.UserId, title, content, candidate.Member.User.FullName);
         }
 
-        return 2; // Mặc định 2 giờ
+        return null;
     }
-
-    private async Task<int> GetMaxBookingsPerMonthSettingAsync(CancellationToken cancellationToken)
-    {
-        var setting = await _context.SystemSettings
-            .AsNoTracking()
-            .FirstOrDefaultAsync(s => s.SettingKey == "MAX_BOOKINGS_PER_MONTH" || s.SettingKey == "MAX_CLASS_BOOKINGS_PER_MONTH", cancellationToken);
-
-        if (setting != null && int.TryParse(setting.SettingValue, out int max) && max > 0)
-        {
-            return max;
-        }
-
-        return 0; // 0 = Không giới hạn mặc định
-    }
-
-    private static BookingDto MapToBookingDto(Booking b, Member m, Membership ms, ClassSession cs)
-    {
-        return new BookingDto
-        {
-            Id = b.Id,
-            MemberId = m.Id,
-            MemberName = m.User?.FullName ?? string.Empty,
-            MembershipId = ms.Id,
-            MembershipPlanName = ms.Plan?.Name ?? string.Empty,
-            BookingType = "Class",
-            ClassSessionId = cs.Id,
-            ClassName = cs.GymClass?.Name,
-            BranchId = cs.GymClass?.BranchId,
-            BranchName = cs.GymClass?.Branch?.Name,
-            Room = cs.GymClass?.Room,
-            TrainerName = cs.Trainer?.User?.FullName,
-            StartAt = cs.StartAt,
-            EndAt = cs.EndAt,
-            Status = b.Status.ToString(),
-            CreatedAt = b.CreatedAt,
-            CancelledAt = b.CancelledAt
-        };
-    }
-
-    #endregion
 }

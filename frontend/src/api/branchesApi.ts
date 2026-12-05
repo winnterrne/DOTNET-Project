@@ -8,6 +8,7 @@ export interface BranchApiDto {
   phoneNumber: string;
   operatingHours: string;
   isActive: boolean;
+  rooms?: string[];
 }
 
 export interface CreateBranchPayload {
@@ -16,10 +17,12 @@ export interface CreateBranchPayload {
   address: string;
   phoneNumber: string;
   operatingHours: string;
+  rooms?: string[];
 }
 
 export interface UpdateBranchPayload extends CreateBranchPayload {
   isActive: boolean;
+  rooms?: string[];
 }
 
 export const branchesApi = {

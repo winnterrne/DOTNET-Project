@@ -3,21 +3,22 @@ import { AppProvider, useApp } from './store/AppContext';
 import { Toasts } from './components/ui';
 import { Layout, SharedLayout, homeOf } from './components/Layout';
 
-// Auth & Kiosk & Public Pages
-import { Login, Register } from './pages/Auth';
+// Auth & Kiosk
+import { Login, Register, StaffAdminLogin } from './pages/Auth';
 import { Kiosk } from './pages/staff/StaffPages';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { AccountPage } from './pages/AccountPage';
-import { ClassesPage } from './pages/ClassesPage';
-import { MySchedulesPage } from './pages/MySchedulesPage';
+import { PaymentReturnPage } from './pages/member/PaymentReturnPage';
 
 // Member
 import { MemberHome } from './pages/member/MemberHome';
 import { MemberMemberships } from './pages/member/MemberMemberships';
-import { MemberClasses, MemberPT } from './pages/member/MemberBooking';
+import { MemberClasses, MemberPT, MemberBookings } from './pages/member/MemberBooking';
 import { MemberProfile, MemberProgress, MemberCard, MemberPayments, MemberEquipment } from './pages/member/MemberMisc';
 import { MemberNutritionAI } from './pages/member/MemberNutritionAI';
 import { GymRules } from './pages/member/GymRules';
+import { TrainersListPage } from './pages/trainers/TrainersListPage';
+import { TrainerDetailPage } from './pages/trainers/TrainerDetailPage';
 
 // Trainer
 import {
@@ -28,12 +29,6 @@ import {
   TrainerReviews,
   TrainerProfile,
 } from './pages/trainer/TrainerPages';
-
-// Trainers & Trainer Dashboard Modules
-import { TrainersListPage } from './pages/trainers/TrainersListPage';
-import { TrainerDetailPage } from './pages/trainers/TrainerDetailPage';
-import { TrainerDashboardSchedulePage } from './pages/trainer-dashboard/TrainerDashboardSchedulePage';
-import { TrainerDashboardProfilePage } from './pages/trainer-dashboard/TrainerDashboardProfilePage';
 
 // Receptionist
 import {
@@ -53,8 +48,8 @@ import {
   AdminBranches,
   AdminPlans,
   AdminClasses,
-  AdminSettings,
 } from './pages/admin/AdminPages';
+import { AdminSettingsScreen } from './pages/admin/screens/AdminSettingsScreen';
 
 function RootRedirect() {
   const { user } = useApp();
@@ -62,18 +57,29 @@ function RootRedirect() {
   return <Navigate to={homeOf(user.role)} replace />;
 }
 
+function RoleProfileRedirect() {
+  const { user } = useApp();
+  if (!user) return <Navigate to="/login" replace />;
+  if (user.role === 'member') return <Navigate to="/member/profile" replace />;
+  if (user.role === 'trainer') return <Navigate to="/trainer/profile" replace />;
+  return <AccountPage />;
+}
+
 export default function App() {
   return (
     <AppProvider>
       <BrowserRouter>
         <Routes>
-          {/* Public & Booking Routes */}
+          {/* Public Routes */}
           <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/admin/login" element={<StaffAdminLogin />} />
           <Route path="/register" element={<Register />} />
           <Route path="/kiosk" element={<Kiosk />} />
-          <Route path="/classes" element={<ClassesPage />} />
-          <Route path="/bookings/my-schedules" element={<MySchedulesPage />} />
+          <Route path="/payment-return" element={<PaymentReturnPage />} />
+          <Route path="/rules" element={<GymRules />} />
+          <Route path="/trainers" element={<TrainersListPage />} />
+          <Route path="/trainers/:id" element={<TrainerDetailPage />} />
 
           {/* Member Routes */}
           <Route path="/member" element={<Layout role="member" />}>
@@ -81,7 +87,7 @@ export default function App() {
             <Route path="card" element={<MemberCard />} />
             <Route path="classes" element={<MemberClasses />} />
             <Route path="pt" element={<MemberPT />} />
-            <Route path="bookings" element={<MySchedulesPage />} />
+            <Route path="bookings" element={<MemberBookings />} />
             <Route path="progress" element={<MemberProgress />} />
             <Route path="nutrition-ai" element={<MemberNutritionAI />} />
             <Route path="memberships" element={<MemberMemberships />} />
@@ -110,6 +116,7 @@ export default function App() {
             <Route path="equipment" element={<EquipmentManage />} />
             <Route path="members" element={<StaffMembers />} />
             <Route path="member-cards" element={<StaffMemberCards />} />
+            <Route path="profile" element={<AccountPage />} />
           </Route>
 
           {/* Admin Routes */}
@@ -122,21 +129,15 @@ export default function App() {
             <Route path="classes" element={<AdminClasses />} />
             <Route path="equipment" element={<EquipmentManage />} />
             <Route path="checkins" element={<CheckinHistory />} />
-            <Route path="settings" element={<AdminSettings />} />
+            <Route path="settings" element={<AdminSettingsScreen />} />
+            <Route path="profile" element={<AccountPage />} />
           </Route>
 
           {/* Shared Authenticated Routes */}
           <Route element={<SharedLayout />}>
             <Route path="/notifications" element={<NotificationsPage />} />
-            <Route path="/account" element={<AccountPage />} />
-            <Route path="/profile" element={<AccountPage />} />
-            <Route path="/rules" element={<GymRules />} />
-            {/* Trainers Directory for Members */}
-            <Route path="/trainers" element={<TrainersListPage />} />
-            <Route path="/trainers/:id" element={<TrainerDetailPage />} />
-            {/* Trainer Dashboard dedicated routes */}
-            <Route path="/trainer-dashboard/schedule" element={<TrainerDashboardSchedulePage />} />
-            <Route path="/trainer-dashboard/profile" element={<TrainerDashboardProfilePage />} />
+            <Route path="/account" element={<RoleProfileRedirect />} />
+            <Route path="/profile" element={<RoleProfileRedirect />} />
           </Route>
 
           {/* Fallback */}

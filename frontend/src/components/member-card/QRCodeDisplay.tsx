@@ -69,9 +69,36 @@ export function QRCodeDisplay({
       </div>
 
       {showCaption && (
-        <span className="small muted" style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
-          {value}
-        </span>
+        <div className="col" style={{ alignItems: 'center', gap: 6, width: '100%' }}>
+          <svg
+            width={Math.min(size + 24, 210)}
+            height={28}
+            viewBox="0 0 120 28"
+            aria-label={`Mã vạch 1D ${value}`}
+            style={{ background: '#ffffff', borderRadius: 6, padding: '2px 6px' }}
+          >
+            {(() => {
+              const bars: Array<{ key: string; x: number; w: number }> = [];
+              let x = 2;
+              for (let i = 0; i < value.length && x < 114; i++) {
+                const code = value.charCodeAt(i);
+                const w1 = (code % 3) + 1;
+                const gap = ((code >> 2) % 2) + 1;
+                const w2 = ((code >> 4) % 2) + 1;
+                bars.push({ key: `a-${i}`, x, w: w1 });
+                x += w1 + gap;
+                if (x < 114) {
+                  bars.push({ key: `b-${i}`, x, w: w2 });
+                  x += w2 + 1.5;
+                }
+              }
+              return bars.map((b) => <rect key={b.key} x={b.x} y={2} width={b.w} height={24} fill="#0b0d17" />);
+            })()}
+          </svg>
+          <span className="small muted" style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
+            {value}
+          </span>
+        </div>
       )}
     </div>
   );

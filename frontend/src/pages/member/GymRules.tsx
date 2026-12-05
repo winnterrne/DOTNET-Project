@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { gymRulesApi, type BackendGymRule } from '../../api/gymRulesApi';
 import {
   ShieldAlert,
   CheckCircle2,
@@ -247,9 +248,14 @@ export function GymRules() {
   const { toast } = useApp();
   const [activeTab, setActiveTab] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [liveRules, setLiveRules] = useState<BackendGymRule[]>([]);
   const [acknowledged, setAcknowledged] = useState<boolean>(() => {
     return localStorage.getItem('dfgym_rules_ack') === '1';
   });
+
+  useEffect(() => {
+    gymRulesApi.getRules().then(setLiveRules).catch(() => {});
+  }, []);
 
   const handleAck = () => {
     localStorage.setItem('dfgym_rules_ack', '1');
@@ -350,6 +356,47 @@ export function GymRules() {
           </div>
         </div>
       </div>
+
+      {/* Quy định bổ sung từ Quản trị viên (PostgreSQL) */}
+      {liveRules.length > 0 && (
+        <div className="card mb24" style={{ borderLeft: '4px solid var(--primary)' }}>
+          <div className="row between wrap mb12">
+            <div className="row" style={{ gap: 8 }}>
+              <ShieldAlert size={18} color="var(--primary)" />
+              <h3>Quy định cập nhật từ Quản trị viên ({liveRules.length})</h3>
+            </div>
+            <Badge color="purple" plain>Đồng bộ trực tiếp từ hệ thống</Badge>
+          </div>
+          <div className="col" style={{ gap: 10 }}>
+            {liveRules
+              .filter((r) => {
+                if (!search.trim()) return true;
+                const q = search.toLowerCase();
+                return r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q);
+              })
+              .map((r) => (
+                <div
+                  key={r.id}
+                  style={{
+                    background: 'var(--surface-2)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '12px 15px',
+                  }}
+                >
+                  <div className="row between wrap mb4" style={{ gap: 8 }}>
+                    <b>{r.title}</b>
+                    <div className="row" style={{ gap: 6 }}>
+                      <Badge color="purple" plain>{r.category}</Badge>
+                      {r.branchName && <Badge color="blue" plain>{r.branchName}</Badge>}
+                    </div>
+                  </div>
+                  <p className="small muted" style={{ lineHeight: 1.55 }}>{r.content}</p>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
 
       {/* Danh Sách Các Mục Quy Định Chi Tiết */}
       <div className="col" style={{ gap: 20 }}>

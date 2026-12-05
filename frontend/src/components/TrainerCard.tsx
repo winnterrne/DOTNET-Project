@@ -34,7 +34,7 @@ export const TrainerCard: React.FC<TrainerCardProps> = ({ trainer, onSelect, sho
             <div>
               <div className="bold" style={{ fontSize: 16 }}>{trainer.fullName}</div>
               <div className="small muted row" style={{ gap: 4, marginTop: 2 }}>
-                <MapPin size={13} /> {trainer.branchName || 'Chi nhánh DFGym'}
+                <MapPin size={13} /> {trainer.branchName || 'Chi nhánh OOAD'}
               </div>
             </div>
           </div>

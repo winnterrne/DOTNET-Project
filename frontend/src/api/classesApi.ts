@@ -115,6 +115,17 @@ export interface ApiWaitlistEntryDto {
   position: number;
   registeredAt: string;
   status: string;
+  hasCheckedInAtBranch: boolean;
+  checkInAt?: string | null;
+}
+
+export interface StandbyPromoteResultDto {
+  sessionId: string;
+  waitlistEntryId: string;
+  bookingId: string;
+  memberId: string;
+  memberName: string;
+  message: string;
 }
 
 export interface ApiClassSessionDetailDto extends ApiClassSessionDto {
@@ -230,6 +241,12 @@ export const classesApi = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+
+  standbyPromote: (sessionId: string, waitlistEntryId: string) =>
+    request<StandbyPromoteResultDto>(
+      `/classes/sessions/${sessionId}/waitlist/${waitlistEntryId}/standby-promote`,
+      { method: 'POST' },
+    ),
 
   processWaitlistCutoff: () =>
     request<WaitlistCutoffResultDto>('/classes/sessions/process-waitlist-cutoff', {

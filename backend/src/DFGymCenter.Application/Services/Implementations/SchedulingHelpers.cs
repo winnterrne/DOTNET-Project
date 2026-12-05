@@ -119,6 +119,11 @@ internal static class SchedulingHelpers
         return (true, branchEligible, null);
     }
 
+    public static bool IsPtPlan(string? planType) =>
+        !string.IsNullOrWhiteSpace(planType) &&
+        (planType.Trim().Equals("PT", StringComparison.OrdinalIgnoreCase) ||
+         planType.Trim().Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase));
+
     public static Notification BuildNotification(
         Guid userId,
         string type,
@@ -136,4 +141,136 @@ internal static class SchedulingHelpers
         RefType = refType,
         RefId = refId
     };
+
+    public static WaitlistEntryDto MapWaitlistDto(
+        WaitlistEntry w,
+        int position,
+        bool hasCheckedInAtBranch = false,
+        DateTime? checkInAt = null)
+    {
+        var session = w.ClassSession;
+        var gymClass = session?.GymClass;
+        var (category, color) = InferCategoryAndColor(gymClass?.Name ?? string.Empty, gymClass?.Room);
+        var activeMembership = w.Member?.Memberships?
+            .Where(m => m.Status == MembershipStatus.Active)
+            .OrderByDescending(m => m.Plan?.PriorityLevel ?? 0)
+            .ThenByDescending(m => m.EndDate)
+            .FirstOrDefault();
+
+        return new WaitlistEntryDto
+        {
+            Id = w.Id,
+            ClassSessionId = w.ClassSessionId,
+            ClassName = gymClass?.Name ?? string.Empty,
+            Category = category,
+            Color = color,
+            BranchId = gymClass?.BranchId ?? Guid.Empty,
+            BranchName = gymClass?.Branch?.Name ?? string.Empty,
+            Room = gymClass?.Room ?? string.Empty,
+            TrainerName = session?.Trainer?.User?.FullName ?? string.Empty,
+            StartAt = session != null ? Utc(session.StartAt) : DateTime.UtcNow,
+            EndAt = session != null ? Utc(session.EndAt) : DateTime.UtcNow,
+            MemberId = w.MemberId,
+            UserId = w.Member?.UserId ?? Guid.Empty,
+            MemberName = w.Member?.User?.FullName ?? string.Empty,
+            MemberEmail = w.Member?.User?.Email ?? string.Empty,
+            PlanName = activeMembership?.Plan?.Name,
+            PriorityLevel = w.PriorityLevel,
+            Position = position,
+            RegisteredAt = Utc(w.RegisteredAt),
+            Status = w.Status,
+            HasCheckedInAtBranch = hasCheckedInAtBranch,
+            CheckInAt = Utc(checkInAt)
+        };
+    }
+
+    public static BookingDto MapBookingDto(Booking b, int cancelDeadlineHours)
+    {
+        var nowUtc = DateTime.UtcNow;
+
+        if (b.Type == BookingType.Class && b.ClassSession != null)
+        {
+            var s = b.ClassSession;
+            var gc = s.GymClass;
+            var (category, color) = InferCategoryAndColor(gc?.Name ?? string.Empty, gc?.Room);
+            var startAt = Utc(s.StartAt);
+            var endAt = Utc(s.EndAt);
+            var hoursUntil = (startAt - nowUtc).TotalHours;
+            var canCancel = b.Status == BookingStatus.Confirmed && startAt > nowUtc && s.Status != "CANCELLED";
+
+            return new BookingDto
+            {
+                Id = b.Id,
+                MemberId = b.MemberId,
+                MemberName = b.Member?.User?.FullName ?? string.Empty,
+                MembershipId = b.MembershipId,
+                MembershipPlanName = b.Membership?.Plan?.Name ?? string.Empty,
+                BookingType = "Class",
+                Type = "Class",
+                ClassSessionId = b.ClassSessionId,
+                AvailabilityId = null,
+                ClassId = gc?.Id,
+                ClassName = gc?.Name ?? "Lớp học nhóm",
+                Status = b.Status.ToString(),
+                CreatedAt = Utc(b.CreatedAt),
+                CancelledAt = Utc(b.CancelledAt),
+                Title = gc?.Name ?? "Lớp học nhóm",
+                Category = category,
+                Color = color,
+                BranchId = gc?.BranchId ?? Guid.Empty,
+                BranchName = gc?.Branch?.Name ?? string.Empty,
+                Room = gc?.Room ?? string.Empty,
+                TrainerId = s.TrainerId,
+                TrainerName = s.Trainer?.User?.FullName ?? string.Empty,
+                StartAt = startAt,
+                EndAt = endAt,
+                CanCancel = canCancel,
+                IsCancelTimely = hoursUntil >= cancelDeadlineHours,
+                CancelDeadlineHours = cancelDeadlineHours,
+                CanReview = b.Status == BookingStatus.Attended && b.Review == null,
+                IsReviewed = b.Review != null,
+                CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended
+            };
+        }
+
+        var avail = b.Availability;
+        var ptStart = avail != null ? Utc(avail.StartAt) : Utc(b.CreatedAt);
+        var ptEnd = avail != null ? Utc(avail.EndAt) : Utc(b.CreatedAt);
+        var ptHoursUntil = (ptStart - nowUtc).TotalHours;
+        var ptCanCancel = (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed) && ptStart > nowUtc;
+
+        return new BookingDto
+        {
+            Id = b.Id,
+            MemberId = b.MemberId,
+            MemberName = b.Member?.User?.FullName ?? string.Empty,
+            MembershipId = b.MembershipId,
+            MembershipPlanName = b.Membership?.Plan?.Name ?? string.Empty,
+            BookingType = "PersonalTrainer",
+            Type = "PersonalTrainer",
+            ClassSessionId = null,
+            AvailabilityId = b.AvailabilityId,
+            ClassId = null,
+            ClassName = $"PT 1-kèm-1 · {avail?.Trainer?.User?.FullName ?? "Huấn luyện viên"}",
+            Status = b.Status.ToString(),
+            CreatedAt = Utc(b.CreatedAt),
+            CancelledAt = Utc(b.CancelledAt),
+            Title = $"PT 1-kèm-1 · {avail?.Trainer?.User?.FullName ?? "Huấn luyện viên"}",
+            Category = "PT 1-kèm-1",
+            Color = "#00c2a8",
+            BranchId = avail?.Trainer?.BranchId ?? Guid.Empty,
+            BranchName = avail?.Trainer?.Branch?.Name ?? string.Empty,
+            Room = "Khu PT",
+            TrainerId = avail?.TrainerId ?? Guid.Empty,
+            TrainerName = avail?.Trainer?.User?.FullName ?? string.Empty,
+            StartAt = ptStart,
+            EndAt = ptEnd,
+            CanCancel = ptCanCancel,
+            IsCancelTimely = b.Status == BookingStatus.Pending || ptHoursUntil >= cancelDeadlineHours,
+            CancelDeadlineHours = cancelDeadlineHours,
+            CanReview = b.Status == BookingStatus.Attended && b.Review == null,
+            IsReviewed = b.Review != null,
+            CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended
+        };
+    }
 }

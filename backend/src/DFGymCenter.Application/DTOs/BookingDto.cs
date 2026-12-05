@@ -23,7 +23,10 @@ public class BookingResultDto
 public class CancelBookingResultDto
 {
     public Guid BookingId { get; set; }
+    public string Status { get; set; } = string.Empty;
     public bool IsRefunded { get; set; }
+    public bool IsTimely { get => IsRefunded; set => IsRefunded = value; }
+    public bool QuotaRefunded { get => IsRefunded; set => IsRefunded = value; }
     public string Message { get; set; } = string.Empty;
     public bool PromotedWaitlist { get; set; }
     public string? PromotedMemberName { get; set; }
@@ -48,6 +51,62 @@ public class BookingDto
     public string Status { get; set; } = "Confirmed";
     public DateTime CreatedAt { get; set; }
     public DateTime? CancelledAt { get; set; }
+
+    public string Title { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public string Color { get; set; } = "#7c5cff";
+    public Guid? ClassId { get; set; }
+    public Guid? AvailabilityId { get; set; }
+    public Guid TrainerId { get; set; }
+    public string Type { get; set; } = "Class";
+    public bool CanCancel { get; set; }
+    public bool IsCancelTimely { get; set; }
+    public int CancelDeadlineHours { get; set; } = 4;
+    public bool CanReview { get; set; }
+    public bool IsReviewed { get; set; }
+    public bool CheckedIn { get; set; }
+}
+
+public class BookClassRequest
+{
+    public Guid ClassSessionId { get; set; }
+}
+
+public class RegisterClassResponseDto
+{
+    public string Outcome { get; set; } = "CONFIRMED";
+    public string Message { get; set; } = string.Empty;
+    public BookingDto? Booking { get; set; }
+    public WaitlistEntryDto? WaitlistEntry { get; set; }
+    public int? WaitlistPosition { get; set; }
+}
+
+public class MyScheduleSummaryDto
+{
+    public string? ActivePlanName { get; set; }
+    public string? MembershipStatus { get; set; }
+    public int PriorityLevel { get; set; }
+    public int MaxBookingsPerMonth { get; set; }
+    public int UsedBookingsThisMonth { get; set; }
+    public int CancelDeadlineHours { get; set; } = 4;
+    public int WaitlistCutoffHours { get; set; } = 8;
+    public List<BookingDto> Bookings { get; set; } = new();
+    public List<WaitlistEntryDto> WaitlistEntries { get; set; } = new();
+}
+
+public class CreateBookingReviewRequest
+{
+    public int Rating { get; set; } = 5;
+    public string? Comment { get; set; }
+}
+
+public class BookingReviewDto
+{
+    public Guid Id { get; set; }
+    public Guid BookingId { get; set; }
+    public int Rating { get; set; }
+    public string? Comment { get; set; }
+    public DateTime CreatedAt { get; set; }
 }
 
 public class MyScheduleItemDto

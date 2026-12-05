@@ -1,3 +1,4 @@
+using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
@@ -14,7 +15,11 @@ public class ClassAttendanceService : IClassAttendanceService
     private readonly ITrainerRepository _trainerRepository;
     private readonly ICheckinRepository _checkinRepository;
     private readonly IBookingRepository _bookingRepository;
+    private readonly IWaitlistEntryRepository _waitlistEntryRepository;
+    private readonly IMembershipRepository _membershipRepository;
     private readonly INotificationRepository _notificationRepository;
+    private readonly ISystemSettingService _settingService;
+    private readonly IRealtimeNotifier _realtimeNotifier;
     private readonly BusinessRuleOptions _ruleOptions;
     private readonly IUnitOfWork _unitOfWork;
 
@@ -23,7 +28,11 @@ public class ClassAttendanceService : IClassAttendanceService
         ITrainerRepository trainerRepository,
         ICheckinRepository checkinRepository,
         IBookingRepository bookingRepository,
+        IWaitlistEntryRepository waitlistEntryRepository,
+        IMembershipRepository membershipRepository,
         INotificationRepository notificationRepository,
+        ISystemSettingService settingService,
+        IRealtimeNotifier realtimeNotifier,
         BusinessRuleOptions ruleOptions,
         IUnitOfWork unitOfWork)
     {
@@ -31,7 +40,11 @@ public class ClassAttendanceService : IClassAttendanceService
         _trainerRepository = trainerRepository;
         _checkinRepository = checkinRepository;
         _bookingRepository = bookingRepository;
+        _waitlistEntryRepository = waitlistEntryRepository;
+        _membershipRepository = membershipRepository;
         _notificationRepository = notificationRepository;
+        _settingService = settingService;
+        _realtimeNotifier = realtimeNotifier;
         _ruleOptions = ruleOptions;
         _unitOfWork = unitOfWork;
     }
@@ -71,7 +84,8 @@ public class ClassAttendanceService : IClassAttendanceService
             _ => sessions.AsEnumerable()
         };
 
-        var cutoffHours = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var defaultCutoff = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var cutoffHours = await _settingService.GetIntAsync("WAITLIST_CUTOFF_HOURS", defaultCutoff, trainer.BranchId, cancellationToken);
         return filtered.Select(s => MapSessionDto(s, cutoffHours)).ToList();
     }
 
@@ -82,13 +96,30 @@ public class ClassAttendanceService : IClassAttendanceService
         var session = await _classSessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy buổi học với mã: {sessionId}");
 
-        var cancelDeadlineHours = _ruleOptions.CancelDeadlineHours > 0 ? _ruleOptions.CancelDeadlineHours : 4;
-        var waitlistCutoffHours = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var defaultCancel = _ruleOptions.CancelDeadlineHours > 0 ? _ruleOptions.CancelDeadlineHours : 4;
+        var defaultCutoff = _ruleOptions.WaitlistCutoffHours > 0 ? _ruleOptions.WaitlistCutoffHours : 8;
+        var cancelDeadlineHours = await _settingService.GetIntAsync("CANCEL_DEADLINE_HOURS", defaultCancel, session.GymClass.BranchId, cancellationToken);
+        var waitlistCutoffHours = await _settingService.GetIntAsync("WAITLIST_CUTOFF_HOURS", defaultCutoff, session.GymClass.BranchId, cancellationToken);
+
         var baseDto = MapSessionDto(session, waitlistCutoffHours);
 
         var activeBookings = session.Bookings
             .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended || b.Status == BookingStatus.NoShow)
             .OrderBy(b => b.CreatedAt)
+            .ToList();
+
+        var isWithinStandbyWindow = (SchedulingHelpers.Utc(session.StartAt) - DateTime.UtcNow).TotalHours <= waitlistCutoffHours;
+        var candidateWaitlist = session.WaitlistEntries
+            .Where(w =>
+                w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) ||
+                (isWithinStandbyWindow && w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(w => w.PriorityLevel)
+            .ThenBy(w => w.RegisteredAt)
+            .ToList();
+
+        var allMemberIds = activeBookings.Select(b => b.MemberId)
+            .Concat(candidateWaitlist.Select(w => w.MemberId))
+            .Distinct()
             .ToList();
 
         var sessionVnDate = SchedulingHelpers.ToVietnamDate(session.StartAt);
@@ -99,7 +130,7 @@ public class ClassAttendanceService : IClassAttendanceService
             session.GymClass.BranchId,
             dayFromUtc,
             dayToUtc,
-            activeBookings.Select(b => b.MemberId),
+            allMemberIds,
             cancellationToken);
 
         var roster = activeBookings.Select(b =>
@@ -129,20 +160,11 @@ public class ClassAttendanceService : IClassAttendanceService
             };
         }).ToList();
 
-        var orderedWaitlist = session.WaitlistEntries
-            .Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(w => w.PriorityLevel)
-            .ThenBy(w => w.RegisteredAt)
-            .Select(w => new WaitlistEntryDto
+        var orderedWaitlist = candidateWaitlist
+            .Select((w, idx) =>
             {
-                Id = w.Id,
-                ClassSessionId = w.ClassSessionId,
-                ClassName = session.GymClass.Name,
-                MemberId = w.MemberId,
-                MemberName = w.Member?.User?.FullName ?? string.Empty,
-                PriorityLevel = w.PriorityLevel,
-                RegisteredAt = SchedulingHelpers.Utc(w.RegisteredAt),
-                Status = w.Status
+                var hasCheckedIn = checkedInTimes.TryGetValue(w.MemberId, out var checkInTs);
+                return SchedulingHelpers.MapWaitlistDto(w, idx + 1, hasCheckedIn, hasCheckedIn ? checkInTs : null);
             })
             .ToList();
 
@@ -209,8 +231,8 @@ public class ClassAttendanceService : IClassAttendanceService
             .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended || b.Status == BookingStatus.NoShow)
             .ToList();
 
-        var selectedBookingIds = (request.AttendedBookingIds ?? []).ToHashSet();
-        var selectedMemberIds = (request.AttendedMemberIds ?? []).ToHashSet();
+        var selectedBookingIds = (request.AttendedBookingIds ?? new List<Guid>()).ToHashSet();
+        var selectedMemberIds = (request.AttendedMemberIds ?? new List<Guid>()).ToHashSet();
 
         var sessionVnDate = SchedulingHelpers.ToVietnamDate(session.StartAt);
         var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
@@ -226,6 +248,7 @@ public class ClassAttendanceService : IClassAttendanceService
         var attendedCount = 0;
         var noShowCount = 0;
         var rejectedNames = new List<string>();
+        var notifs = new List<(Guid UserId, string Title, string Content)>();
 
         foreach (var booking in targetBookings)
         {
@@ -240,15 +263,18 @@ public class ClassAttendanceService : IClassAttendanceService
 
                 if (previousStatus != BookingStatus.Attended)
                 {
+                    const string attTitle = "Đã xác nhận tham gia buổi học";
+                    var attContent = $"Bạn đã được xác nhận tham gia lớp {session.GymClass.Name}. Hãy để lại đánh giá trải nghiệm buổi tập nhé!";
                     await _notificationRepository.AddAsync(
                         SchedulingHelpers.BuildNotification(
                             booking.Member.UserId,
                             "ATTENDANCE_CONFIRMED",
-                            "Đã xác nhận tham gia buổi học",
-                            $"Bạn đã được xác nhận tham gia lớp {session.GymClass.Name}. Hãy để lại đánh giá trải nghiệm buổi tập nhé!",
+                            attTitle,
+                            attContent,
                             "Booking",
                             booking.Id),
                         cancellationToken);
+                    notifs.Add((booking.Member.UserId, attTitle, attContent));
                 }
             }
             else
@@ -267,6 +293,11 @@ public class ClassAttendanceService : IClassAttendanceService
         _classSessionRepository.Update(session);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
+        foreach (var n in notifs)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
+        }
+
         var message = rejectedNames.Count > 0
             ? $"Đã lưu điểm danh ({attendedCount} có mặt, {noShowCount} vắng). {rejectedNames.Count} hội viên chưa check-in tại chi nhánh bị ghi vắng ({string.Join(", ", rejectedNames)})."
             : $"Đã xác nhận điểm danh thành công: {attendedCount} có mặt, {noShowCount} vắng.";
@@ -282,6 +313,143 @@ public class ClassAttendanceService : IClassAttendanceService
         };
     }
 
+    /// <summary>
+    /// Option A (Standby Walk-in): HLV đôn thủ công học viên từ Waitlist vào chỗ trống / chỗ NoShow khi điểm danh.
+    /// Điều kiện bắt buộc: Học viên trong Waitlist đã Check-in tại chi nhánh trong ngày diễn ra buổi học.
+    /// </summary>
+    public async Task<StandbyPromoteResultDto> StandbyPromoteWaitlistAsync(
+        Guid sessionId,
+        Guid waitlistEntryId,
+        Guid currentUserId,
+        string currentRole,
+        CancellationToken cancellationToken = default)
+    {
+        var session = await _classSessionRepository.GetByIdWithDetailsAsync(sessionId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy buổi học với mã: {sessionId}");
+
+        if (!currentRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase))
+        {
+            var trainer = await _trainerRepository.GetByUserIdAsync(currentUserId, cancellationToken);
+            if (trainer == null || trainer.Id != session.TrainerId)
+                throw new UnauthorizedAccessException("Bạn chỉ được phép đôn học viên dự bị cho buổi học do mình phụ trách.");
+        }
+
+        if (session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException("Không thể đôn học viên vào buổi học đã bị hủy.");
+
+        var nowUtc = DateTime.UtcNow;
+        var startUtc = SchedulingHelpers.Utc(session.StartAt);
+        var endUtc = SchedulingHelpers.Utc(session.EndAt);
+        if ((startUtc - nowUtc).TotalMinutes > 30)
+            throw new ValidationException("Chỉ có thể đôn học viên dự bị trong vòng 30 phút trước giờ học hoặc khi điểm danh tại lớp.");
+
+        var entry = session.WaitlistEntries.FirstOrDefault(w => w.Id == waitlistEntryId)
+            ?? throw new NotFoundException($"Không tìm thấy mục danh sách chờ với mã: {waitlistEntryId}");
+
+        if (entry.Status.Equals("PROMOTED", StringComparison.OrdinalIgnoreCase) ||
+            entry.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException("Học viên hàng chờ này đã được xếp vào lớp hoặc đã hủy trước đó.");
+        }
+
+        // Tính số ghế thực tế đang có người giữ (Confirmed + Attended; KHÔNG tính NoShow)
+        var occupiedSeats = session.Bookings.Count(b =>
+            b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended);
+
+        if (occupiedSeats >= session.GymClass.Capacity)
+        {
+            throw new ValidationException(
+                "Lớp hiện đang đủ sĩ số tham gia. Vui lòng đánh dấu Vắng (NoShow) cho học viên không đến trước khi đôn người dự bị.");
+        }
+
+        if (entry.Member.User.Status == UserStatus.Locked)
+            throw new ValidationException($"Tài khoản của {entry.Member.User.FullName} đang bị khóa.");
+
+        if (await _bookingRepository.HasActiveClassBookingAsync(entry.MemberId, session.Id, cancellationToken))
+            throw new ValidationException("Học viên này đã có chỗ chính thức trong buổi học.");
+
+        var sessionVnDateTime = startUtc.Add(SchedulingHelpers.VietnamOffset);
+        var sessionVnDate = sessionVnDateTime.Date;
+        var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
+        var dayToUtc = sessionVnDate.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
+
+        var checkedInTimes = await _checkinRepository.GetCheckedInMemberTimesOnDateAsync(
+            session.GymClass.BranchId,
+            dayFromUtc,
+            dayToUtc,
+            new[] { entry.MemberId },
+            cancellationToken);
+
+        if (!checkedInTimes.ContainsKey(entry.MemberId))
+        {
+            throw new ValidationException(
+                $"Học viên {entry.Member.User.FullName} chưa check-in tại chi nhánh {session.GymClass.Branch?.Name} hôm nay nên không đủ điều kiện đôn dự bị tại lớp.");
+        }
+
+        var memberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(entry.MemberId, cancellationToken);
+        var (ok, eligibleMembership, errorReason) = SchedulingHelpers.EvaluateMembershipForClass(
+            memberships,
+            session.GymClass.BranchId,
+            session.GymClass.Branch?.Name ?? string.Empty,
+            sessionVnDate);
+
+        if (!ok || eligibleMembership == null)
+            throw new ValidationException(errorReason ?? "Gói tập của học viên không còn đủ điều kiện tham gia lớp.");
+
+        if (await _bookingRepository.HasTimeConflictAsync(entry.MemberId, startUtc, endUtc, null, cancellationToken))
+            throw new ValidationException("Học viên đang có lịch học khác trùng khung giờ này.");
+
+        if (eligibleMembership.Plan.MaxBookingsPerMonth > 0)
+        {
+            var usedInMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
+                entry.MemberId, sessionVnDateTime.Year, sessionVnDateTime.Month, cancellationToken);
+            if (usedInMonth >= eligibleMembership.Plan.MaxBookingsPerMonth)
+                throw new ValidationException($"Học viên đã hết hạn mức {eligibleMembership.Plan.MaxBookingsPerMonth} lượt/tháng.");
+        }
+
+        entry.Status = "PROMOTED";
+        _waitlistEntryRepository.Update(entry);
+
+        var initialBookingStatus = startUtc <= nowUtc ? BookingStatus.Attended : BookingStatus.Confirmed;
+        var promotedBooking = new Booking
+        {
+            MemberId = entry.MemberId,
+            MembershipId = eligibleMembership.Id,
+            Type = BookingType.Class,
+            ClassSessionId = session.Id,
+            Status = initialBookingStatus,
+            CreatedAt = nowUtc
+        };
+        await _bookingRepository.AddAsync(promotedBooking, cancellationToken);
+
+        var startLocal = sessionVnDateTime.ToString("HH:mm dd/MM/yyyy");
+        const string title = "Được HLV đôn vào lớp (Standby)!";
+        var content = $"Huấn luyện viên đã xếp bạn từ danh sách chờ vào lớp {session.GymClass.Name} lúc {startLocal} tại {session.GymClass.Room} vì có chỗ trống tại lớp.";
+
+        await _notificationRepository.AddAsync(
+            SchedulingHelpers.BuildNotification(
+                entry.Member.UserId,
+                "WAITLIST_STANDBY_PROMOTED",
+                title,
+                content,
+                "Booking",
+                promotedBooking.Id),
+            cancellationToken);
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        await _realtimeNotifier.NotifyUsersAsync(new[] { entry.Member.UserId }, title, content, cancellationToken);
+
+        return new StandbyPromoteResultDto
+        {
+            SessionId = session.Id,
+            WaitlistEntryId = entry.Id,
+            BookingId = promotedBooking.Id,
+            MemberId = entry.MemberId,
+            MemberName = entry.Member.User.FullName,
+            Message = $"Đã đôn học viên {entry.Member.User.FullName} từ danh sách chờ vào lớp thành công."
+        };
+    }
+
     private static ClassSessionDto MapSessionDto(ClassSession s, int waitlistCutoffHours)
     {
         var nowUtc = DateTime.UtcNow;
@@ -293,7 +461,7 @@ public class ClassAttendanceService : IClassAttendanceService
 
         var activeSeatBookings = s.Bookings?
             .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Attended || b.Status == BookingStatus.NoShow)
-            .ToList() ?? [];
+            .ToList() ?? new List<Booking>();
 
         var bookedCount = activeSeatBookings.Count;
         var attendedCount = activeSeatBookings.Count(b => b.Status == BookingStatus.Attended);
@@ -302,7 +470,7 @@ public class ClassAttendanceService : IClassAttendanceService
         var hoursUntilStart = (startAt - nowUtc).TotalHours;
         var isCancelled = s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
         var isCompleted = s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase);
-        var reviews = gc.Reviews?.ToList() ?? [];
+        var reviews = gc.Reviews?.ToList() ?? new List<Review>();
         var avgRating = reviews.Count > 0 ? Math.Round(reviews.Average(r => r.Rating), 1) : 5.0;
 
         return new ClassSessionDto

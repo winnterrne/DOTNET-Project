@@ -32,6 +32,12 @@ public class ClassSessionDto : SessionDto
     public double HoursUntilStart { get; set; }
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
+
+    // Ngữ cảnh hội viên đang đăng nhập (nếu có)
+    public Guid? MyBookingId { get; set; }
+    public string? MyBookingStatus { get; set; }
+    public Guid? MyWaitlistEntryId { get; set; }
+    public int? MyWaitlistPosition { get; set; }
 }
 
 public class ClassSessionDetailDto : ClassSessionDto
@@ -88,4 +94,29 @@ public class GenerateSessionsResultDto
     public DateTime GeneratedUpTo { get; set; }
     public IReadOnlyList<SessionDto> GeneratedSessions { get; set; } = new List<SessionDto>();
     public IReadOnlyList<string> ConflictsSkipped { get; set; } = new List<string>();
+}
+
+public class RescheduleSessionRequest
+{
+    public DateTime SessionDate { get; set; }
+    public string StartTime { get; set; } = string.Empty;
+    public string? EndTime { get; set; }
+    public int? DurationMinutes { get; set; }
+    public string? Room { get; set; }
+    public Guid? TrainerId { get; set; }
+}
+
+public class CancelSessionRequest
+{
+    public string? Reason { get; set; }
+}
+
+public class StandbyPromoteResultDto
+{
+    public Guid SessionId { get; set; }
+    public Guid WaitlistEntryId { get; set; }
+    public Guid BookingId { get; set; }
+    public Guid MemberId { get; set; }
+    public string MemberName { get; set; } = string.Empty;
+    public string Message { get; set; } = string.Empty;
 }

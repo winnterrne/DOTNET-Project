@@ -103,6 +103,30 @@ public class UsersController : ApiControllerBase
         return Ok(updated);
     }
 
+    [HttpPut("{id:guid}")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(UserDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<UserDto>> UpdateUserByAdmin(
+        Guid id,
+        [FromBody] UpdateUserAdminRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _authService.UpdateUserByAdminAsync(id, request, cancellationToken);
+        return Ok(updated);
+    }
+
+    [HttpPost("{id:guid}/reset-password")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(UserDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<UserDto>> ResetUserPassword(
+        Guid id,
+        [FromBody] ResetUserPasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _authService.ResetUserPasswordAsync(id, request, cancellationToken);
+        return Ok(updated);
+    }
+
     private Guid? GetCurrentUserId()
     {
         var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");

@@ -153,7 +153,7 @@ public class GymMaintenanceRunner : IGymMaintenanceRunner
                 }
             }
 
-            if (m.Plan.PlanType == "PT_PACKAGE" && m.RemainingSessions > 0 && m.RemainingSessions <= lowPtThreshold)
+            if ((m.Plan.PlanType == "PT" || m.Plan.PlanType == "PT_PACKAGE") && m.RemainingSessions > 0 && m.RemainingSessions <= lowPtThreshold)
             {
                 var alreadyNotified = await notificationService.ExistsRecentAsync(
                     m.Member.UserId, "LOW_PT_SESSIONS", "Membership", m.Id, reminderWindow, ct);

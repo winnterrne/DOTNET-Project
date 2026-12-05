@@ -130,31 +130,40 @@ public class MembershipRepository : GenericRepository<Membership>, IMembershipRe
             .FirstOrDefaultAsync(m => m.Id == id, ct);
 
     public async Task<bool> HasActiveMembershipAsync(Guid memberId, string planType, DateTime onDate, CancellationToken ct = default)
-        => await _context.Memberships.AnyAsync(m =>
+    {
+        var isPt = planType.Equals("PT", StringComparison.OrdinalIgnoreCase) || planType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
+        return await _context.Memberships.AnyAsync(m =>
             m.MemberId == memberId &&
-            m.Plan.PlanType == planType &&
+            (isPt ? (m.Plan.PlanType == "PT" || m.Plan.PlanType == "PT_PACKAGE") : m.Plan.PlanType == planType) &&
             (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
             m.StartDate <= onDate && onDate <= m.EndDate &&
             !m.FreezeRequests.Any(fr =>
                 fr.Status == FreezeRequestStatus.Approved &&
                 fr.FromDate <= onDate && onDate <= fr.ToDate),
             ct);
+    }
 
     public async Task<bool> HasAnyValidMembershipAsync(Guid memberId, string planType, DateTime onDate, CancellationToken ct = default)
-        => await _context.Memberships.AnyAsync(m =>
+    {
+        var isPt = planType.Equals("PT", StringComparison.OrdinalIgnoreCase) || planType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
+        return await _context.Memberships.AnyAsync(m =>
             m.MemberId == memberId &&
-            m.Plan.PlanType == planType &&
+            (isPt ? (m.Plan.PlanType == "PT" || m.Plan.PlanType == "PT_PACKAGE") : m.Plan.PlanType == planType) &&
             (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
             m.StartDate <= onDate && onDate <= m.EndDate,
             ct);
+    }
 
     public async Task<List<Membership>> GetPendingByMemberAndTypeAsync(Guid memberId, string planType, CancellationToken ct = default)
-        => await _context.Memberships
+    {
+        var isPt = planType.Equals("PT", StringComparison.OrdinalIgnoreCase) || planType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
+        return await _context.Memberships
             .Include(m => m.Plan)
             .Where(m => m.MemberId == memberId &&
-                        m.Plan.PlanType == planType &&
+                        (isPt ? (m.Plan.PlanType == "PT" || m.Plan.PlanType == "PT_PACKAGE") : m.Plan.PlanType == planType) &&
                         m.Status == MembershipStatus.Pending)
             .ToListAsync(ct);
+    }
 
     public async Task<List<Membership>> GetActiveMembershipsOnDateAsync(Guid memberId, DateTime onDate, CancellationToken ct = default)
         => await _context.Memberships

@@ -67,7 +67,7 @@ public class PersonalTrainerService : IPersonalTrainerService
                 expiryDate = ms.EndDate;
             }
 
-            if (ms.Plan?.PlanType == "PT")
+            if (SchedulingHelpers.IsPtPlan(ms.Plan?.PlanType))
             {
                 packageSessions += ms.RemainingSessions;
             }

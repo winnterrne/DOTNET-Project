@@ -10,7 +10,7 @@ namespace DFGymCenter.Application.Services.Implementations;
 
 public class BackgroundJobService : IBackgroundJobService
 {
-    private const int DefaultWaitlistCutoffHours = 2;
+    private const int DefaultWaitlistCutoffHours = 8;
     private const int DefaultReminderBeforeHours = 2;
 
     private readonly IAppDbContext _context;

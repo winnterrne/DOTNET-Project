@@ -1,11 +1,15 @@
 using DFGymCenter.API.BackgroundJobs;
 using DFGymCenter.API.Extensions;
+using DFGymCenter.API.Filters;
+using DFGymCenter.API.Hubs;
 using DFGymCenter.API.Middlewares;
 using DFGymCenter.API.Services;
 using DFGymCenter.Application;
+using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
+using Scalar.AspNetCore;
 
 AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
 
@@ -25,6 +29,7 @@ builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpClientFactory>().
 builder.Services.AddApplicationServices();
 builder.Services.AddInfrastructureServices(builder.Configuration);
 builder.Services.AddHostedService<GymMaintenanceHostedService>();
+builder.Services.AddHostedService<PtBookingTimeoutBackgroundService>();
 
 // 2. Cấu hình JWT Authentication & Role-based Authorization
 builder.Services
@@ -37,35 +42,66 @@ builder.Services
 
 builder.Services.AddAuthorization();
 
-// 3. Cấu hình Controllers & OpenAPI
-builder.Services.AddControllers();
+// 3. Cấu hình Controllers, FluentValidation Filter, SignalR & OpenAPI
+builder.Services.AddScoped<ValidationActionFilter>();
+builder.Services.AddControllers(options => options.Filters.AddService<ValidationActionFilter>());
+builder.Services.AddSignalR();
+builder.Services.AddScoped<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddOpenApi();
-builder.Services.AddHostedService<PtBookingTimeoutBackgroundService>();
 
 // 4. Cấu hình CORS cho Frontend React (Vite / Next.js)
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.WithOrigins("http://localhost:5173", "http://localhost:3000")
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
+        if (builder.Environment.IsDevelopment())
+        {
+            policy.SetIsOriginAllowed(origin =>
+                    Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+                    (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host == "127.0.0.1"))
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials();
+        }
+        else
+        {
+            var configuredOrigins = (builder.Configuration["CORS_ALLOWED_ORIGINS"] ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+            policy.SetIsOriginAllowed(origin =>
+                {
+                    if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+                        return false;
+
+                    if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || uri.Host == "127.0.0.1")
+                        return true;
+
+                    return configuredOrigins.Any(o =>
+                        string.Equals(o.TrimEnd('/'), origin.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+                })
+                .AllowAnyHeader()
+                .AllowAnyMethod()
+                .AllowCredentials();
+        }
     });
 });
 
 var app = builder.Build();
 
-// 5. Kích hoạt tự động tạo lại Database (28 bảng Fluent API) & Seed dữ liệu 1-A (Cứu hộ khi thầy xóa DB)
+// 5. Kích hoạt tự động kiểm tra PostgreSQL Migration & Seed dữ liệu chuẩn
 await app.InitialiseDatabaseAsync();
 
 // 6. Cấu hình HTTP Request Pipeline
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
+    app.MapScalarApiReference();
 }
 
-app.UseHttpsRedirection();
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseCors("AllowFrontend");
 
@@ -77,5 +113,6 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapHub<NotificationHub>("/hubs/notifications");
 
 app.Run();

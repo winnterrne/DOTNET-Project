@@ -113,13 +113,17 @@ public class JwtAuthenticationHandler : AuthenticationHandler<AuthenticationSche
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        string? token = null;
         var authHeader = Request.Headers.Authorization.ToString();
-        if (string.IsNullOrWhiteSpace(authHeader) || !authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(authHeader) && authHeader.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
-            return Task.FromResult(AuthenticateResult.NoResult());
+            token = authHeader["Bearer ".Length..].Trim();
+        }
+        else if (Request.Path.StartsWithSegments("/hubs"))
+        {
+            token = Request.Query["access_token"].FirstOrDefault()?.Trim();
         }
 
-        var token = authHeader["Bearer ".Length..].Trim();
         if (string.IsNullOrWhiteSpace(token))
         {
             return Task.FromResult(AuthenticateResult.NoResult());
@@ -148,6 +152,28 @@ public class JwtAuthenticationHandler : AuthenticationHandler<AuthenticationSche
             };
 
             var principal = tokenHandler.ValidateToken(token, validationParameters, out _);
+            if (principal.Identity is ClaimsIdentity identity)
+            {
+                string? roleValue = identity.FindFirst(ClaimTypes.Role)?.Value
+                    ?? identity.FindFirst("role")?.Value
+                    ?? identity.FindFirst("http://schemas.microsoft.com/ws/2008/06/identity/claims/role")?.Value;
+
+                var newClaims = new List<Claim>(identity.Claims);
+                if (!string.IsNullOrEmpty(roleValue))
+                {
+                    var upperRole = roleValue.ToUpperInvariant();
+                    var pascalRole = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(roleValue.ToLowerInvariant());
+
+                    if (!newClaims.Any(c => c.Type == ClaimTypes.Role && c.Value == upperRole))
+                        newClaims.Add(new Claim(ClaimTypes.Role, upperRole));
+                    if (!newClaims.Any(c => c.Type == ClaimTypes.Role && c.Value == pascalRole))
+                        newClaims.Add(new Claim(ClaimTypes.Role, pascalRole));
+                }
+
+                var newIdentity = new ClaimsIdentity(newClaims, Scheme.Name, ClaimTypes.NameIdentifier, ClaimTypes.Role);
+                principal = new ClaimsPrincipal(newIdentity);
+            }
+
             var ticket = new AuthenticationTicket(principal, Scheme.Name);
             return Task.FromResult(AuthenticateResult.Success(ticket));
         }

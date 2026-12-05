@@ -6,75 +6,123 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace DFGymCenter.API.Controllers;
 
-[ApiController]
 [Route("api/classes")]
 public class ClassesController : ApiControllerBase
 {
     private readonly IGymClassService _gymClassService;
     private readonly IClassAttendanceService _attendanceService;
+    private readonly IClassBookingService _classBookingService;
 
-    public ClassesController(IGymClassService gymClassService, IClassAttendanceService attendanceService)
+    public ClassesController(
+        IGymClassService gymClassService,
+        IClassAttendanceService attendanceService,
+        IClassBookingService classBookingService)
     {
         _gymClassService = gymClassService;
         _attendanceService = attendanceService;
+        _classBookingService = classBookingService;
     }
 
     [HttpGet]
-    [ProducesResponseType(typeof(IReadOnlyList<ClassDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<IReadOnlyList<ClassDto>>> GetAllClasses([FromQuery] Guid? branchId, CancellationToken cancellationToken)
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(IReadOnlyList<GymClassDetailDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<GymClassDetailDto>>> GetAll(
+        [FromQuery] Guid? branchId,
+        [FromQuery] Guid? trainerId,
+        CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.GetAllClassesAsync(branchId, cancellationToken);
-        return Ok(result);
+        var classes = await _gymClassService.GetAllClassDetailsAsync(branchId, trainerId, cancellationToken);
+        return Ok(classes);
     }
 
     [HttpGet("{id:guid}")]
-    [ProducesResponseType(typeof(ClassDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ClassDto>> GetClassById(Guid id, CancellationToken cancellationToken)
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<GymClassDetailDto>> GetById(Guid id, CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.GetClassByIdAsync(id, cancellationToken);
-        return Ok(result);
+        var gymClass = await _gymClassService.GetClassDetailByIdAsync(id, cancellationToken);
+        return Ok(gymClass);
     }
 
     [HttpPost]
-    [ProducesResponseType(typeof(ClassDto), StatusCodes.Status201Created)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    public async Task<ActionResult<ClassDto>> CreateClass([FromBody] CreateClassRequest request, CancellationToken cancellationToken)
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status201Created)]
+    public async Task<ActionResult<GymClassDetailDto>> Create(
+        [FromBody] CreateGymClassRequest request,
+        CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.CreateClassAsync(request, cancellationToken);
-        return CreatedAtAction(nameof(GetClassById), new { id = result.Id }, result);
+        var created = await _gymClassService.CreateGymClassAsync(request, cancellationToken);
+        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
     [HttpPut("{id:guid}")]
-    [ProducesResponseType(typeof(ClassDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<ClassDto>> UpdateClass(Guid id, [FromBody] UpdateClassRequest request, CancellationToken cancellationToken)
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<GymClassDetailDto>> Update(
+        Guid id,
+        [FromBody] UpdateGymClassRequest request,
+        CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.UpdateClassAsync(id, request, cancellationToken);
-        return Ok(result);
+        var updated = await _gymClassService.UpdateGymClassAsync(id, request, cancellationToken);
+        return Ok(updated);
+    }
+
+    [HttpDelete("{id:guid}")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        await _gymClassService.DeleteClassAsync(id, cancellationToken);
+        return NoContent();
     }
 
     [HttpPost("{id:guid}/generate-sessions")]
-    [ProducesResponseType(typeof(GenerateSessionsResultDto), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<GenerateSessionsResultDto>> GenerateSessions(Guid id, CancellationToken cancellationToken)
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ClassSessionDto>>> GenerateSessions(
+        Guid id,
+        [FromBody] GenerateSessionsRequest? request,
+        CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.GenerateSessionsAsync(id, cancellationToken);
-        return Ok(result);
+        var sessions = await _gymClassService.GenerateSessionsAsync(
+            id, request ?? new GenerateSessionsRequest(), cancellationToken);
+        return Ok(sessions);
     }
 
     [HttpGet("{id:guid}/sessions")]
-    [ProducesResponseType(typeof(IReadOnlyList<SessionDto>), StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult<IReadOnlyList<SessionDto>>> GetClassSessions(
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ClassSessionDto>>> GetClassSessions(
         Guid id,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
         [FromQuery] DateTime? fromDate,
         [FromQuery] DateTime? toDate,
+        [FromQuery] string? status,
         CancellationToken cancellationToken)
     {
-        var result = await _gymClassService.GetClassSessionsAsync(id, fromDate, toDate, cancellationToken);
-        return Ok(result);
+        var userId = GetCurrentUserId();
+        var sessions = await _gymClassService.GetSessionsAsync(
+            null, id, null, from ?? fromDate, to ?? toDate, status, userId, cancellationToken);
+        return Ok(sessions);
+    }
+
+    [HttpGet("sessions")]
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ClassSessionDto>>> GetSessions(
+        [FromQuery] Guid? branchId,
+        [FromQuery] Guid? classId,
+        [FromQuery] Guid? trainerId,
+        [FromQuery] DateTime? from,
+        [FromQuery] DateTime? to,
+        [FromQuery] string? status,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        var sessions = await _gymClassService.GetSessionsAsync(
+            branchId, classId, trainerId, from, to, status, userId, cancellationToken);
+        return Ok(sessions);
     }
 
     [HttpGet("sessions/{sessionId:guid}")]
@@ -84,7 +132,8 @@ public class ClassesController : ApiControllerBase
         Guid sessionId,
         CancellationToken cancellationToken)
     {
-        var detail = await _attendanceService.GetSessionDetailAsync(sessionId, cancellationToken);
+        var userId = GetCurrentUserId();
+        var detail = await _gymClassService.GetSessionDetailAsync(sessionId, userId, cancellationToken);
         return Ok(detail);
     }
 
@@ -103,6 +152,31 @@ public class ClassesController : ApiControllerBase
         return Ok(sessions);
     }
 
+    [HttpPut("sessions/{sessionId:guid}/reschedule")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(ClassSessionDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ClassSessionDto>> RescheduleSession(
+        Guid sessionId,
+        [FromBody] RescheduleSessionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _gymClassService.RescheduleSessionAsync(sessionId, request, cancellationToken);
+        return Ok(updated);
+    }
+
+    [HttpPost("sessions/{sessionId:guid}/cancel")]
+    [Authorize(Roles = "ADMIN,Admin")]
+    [ProducesResponseType(typeof(ClassSessionDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ClassSessionDto>> CancelSession(
+        Guid sessionId,
+        [FromBody] CancelSessionRequest? request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await _gymClassService.CancelSessionAsync(
+            sessionId, request ?? new CancelSessionRequest(), cancellationToken);
+        return Ok(updated);
+    }
+
     [HttpPost("sessions/{sessionId:guid}/attendance")]
     [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
     [ProducesResponseType(typeof(ConfirmAttendanceResultDto), StatusCodes.Status200OK)]
@@ -119,6 +193,40 @@ public class ClassesController : ApiControllerBase
         var result = await _attendanceService.ConfirmAttendanceAsync(
             sessionId, userId.Value, role, request, cancellationToken);
         return Ok(result);
+    }
+
+    /// <summary>
+    /// Option A (III.4): HLV đôn học viên từ danh sách chờ (Standby) vào chỗ trống / chỗ NoShow khi điểm danh.
+    /// Yêu cầu học viên hàng chờ đã check-in tại chi nhánh hôm nay.
+    /// </summary>
+    [HttpPost("sessions/{sessionId:guid}/waitlist/{waitlistEntryId:guid}/standby-promote")]
+    [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
+    [ProducesResponseType(typeof(StandbyPromoteResultDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<StandbyPromoteResultDto>> StandbyPromoteWaitlist(
+        Guid sessionId,
+        Guid waitlistEntryId,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null)
+            return Unauthorized(new { message = "Vui lòng đăng nhập với tài khoản Huấn luyện viên." });
+
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? "TRAINER";
+        var result = await _attendanceService.StandbyPromoteWaitlistAsync(
+            sessionId, waitlistEntryId, userId.Value, role, cancellationToken);
+        return Ok(result);
+    }
+
+    [HttpPost("sessions/process-waitlist-cutoff")]
+    [Authorize(Roles = "ADMIN,STAFF,TRAINER,Admin,Staff,Trainer")]
+    public async Task<ActionResult> ProcessWaitlistCutoff(CancellationToken cancellationToken)
+    {
+        var expiredCount = await _classBookingService.ProcessWaitlistCutoffAsync(cancellationToken);
+        return Ok(new
+        {
+            expiredCount,
+            message = $"Đã đóng {expiredCount} lượt chờ tại các lớp vượt mốc cutoff."
+        });
     }
 
     private Guid? GetCurrentUserId()

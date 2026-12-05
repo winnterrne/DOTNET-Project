@@ -1,5 +1,6 @@
 using DFGymCenter.Application.Services.Implementations;
 using DFGymCenter.Application.Services.Interfaces;
+using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DFGymCenter.Application;
@@ -8,9 +9,12 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddApplicationServices(this IServiceCollection services)
     {
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly);
+
         services.AddScoped<IBranchService, BranchService>();
         services.AddScoped<IMembershipPlanService, MembershipPlanService>();
         services.AddScoped<IMembershipService, MembershipService>();
+        services.AddScoped<IFreezeRequestService, FreezeRequestService>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<ISystemSettingService, SystemSettingService>();
         services.AddScoped<IPaymentService, PaymentService>();
@@ -27,6 +31,9 @@ public static class DependencyInjection
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<INutritionService, NutritionService>();
         services.AddScoped<ICheckinService, CheckinService>();
+        services.AddScoped<IBodyMeasurementService, BodyMeasurementService>();
+        services.AddScoped<IEquipmentService, EquipmentService>();
+        services.AddScoped<IReportService, ReportService>();
 
         return services;
     }

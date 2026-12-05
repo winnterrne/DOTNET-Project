@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Star, MapPin, Award, Calendar, CheckCircle2 } from 'lucide-react';
 import { trainerService, type TrainerItem, type TrainerAvailabilityItem } from '../../services/trainer.service';
+import { ptApi } from '../../api/ptApi';
 import { AvailabilityGrid } from '../../components/AvailabilityGrid';
 import { Badge, Modal } from '../../components/ui';
 import { useApp } from '../../store/AppContext';
@@ -9,7 +10,7 @@ import { useApp } from '../../store/AppContext';
 export const TrainerDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const { db, user, toast } = useApp();
+  const { user, toast } = useApp();
 
   const [trainer, setTrainer] = useState<TrainerItem | null>(null);
   const [availabilities, setAvailabilities] = useState<TrainerAvailabilityItem[]>([]);
@@ -32,37 +33,8 @@ export const TrainerDetailPage: React.FC = () => {
 
       const slots = await trainerService.getAvailability(trainerId);
       setAvailabilities(slots);
-    } catch {
-      // Fallback từ mock DB
-      const u = db.users.find((x: any) => x.id === trainerId && x.role === 'trainer')
-        || db.users.find((x: any) => x.role === 'trainer');
-      if (u) {
-        const b = db.branches.find((x: any) => x.id === u.branchId);
-        setTrainer({
-          id: u.id,
-          userId: u.id,
-          branchId: u.branchId || db.branches[0]?.id || '',
-          fullName: u.fullName || 'Huấn luyện viên',
-          email: u.email || '',
-          phone: u.phone,
-          branchName: b?.name,
-          specialty: u.trainer?.specialties?.join(', ') || 'Thể hình, PT',
-          experienceYears: u.trainer?.experienceYears || 3,
-          bio: u.trainer?.bio || 'Huấn luyện viên tận tâm, nhiều năm kinh nghiệm.',
-          averageRating: 5.0,
-          reviewCount: 15,
-        });
-
-        // Mock slots
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const dayStr = tomorrow.toISOString().slice(0, 10);
-        setAvailabilities([
-          { id: 'av-1', trainerId, startAt: `${dayStr}T08:00:00Z`, endAt: `${dayStr}T09:00:00Z`, isBooked: false },
-          { id: 'av-2', trainerId, startAt: `${dayStr}T15:00:00Z`, endAt: `${dayStr}T16:00:00Z`, isBooked: false },
-          { id: 'av-3', trainerId, startAt: `${dayStr}T17:00:00Z`, endAt: `${dayStr}T18:00:00Z`, isBooked: true },
-        ]);
-      }
+    } catch (err) {
+      toast((err as Error).message || 'Không tải được thông tin huấn luyện viên', 'error');
     } finally {
       setLoading(false);
     }
@@ -79,15 +51,15 @@ export const TrainerDetailPage: React.FC = () => {
 
     try {
       setBookingLoading(true);
-      // Giả lập đặt lịch thành công
+      await ptApi.bookPt({ availabilityId: selectedSlot.id, note: note.trim() || undefined });
       toast(`Đặt lịch PT với ${trainer.fullName} thành công! Lịch tập đang chờ HLV xác nhận.`);
       setSelectedSlot(null);
-      // Đánh dấu slot đã đặt
+      setNote('');
       setAvailabilities((prev) =>
         prev.map((s) => (s.id === selectedSlot.id ? { ...s, isBooked: true } : s))
       );
-    } catch (err: any) {
-      toast(err.message || 'Lỗi khi đặt lịch', 'error');
+    } catch (err: unknown) {
+      toast((err as Error).message || 'Lỗi khi đặt lịch', 'error');
     } finally {
       setBookingLoading(false);
     }

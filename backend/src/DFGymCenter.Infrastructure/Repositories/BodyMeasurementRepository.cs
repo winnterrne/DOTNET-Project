@@ -46,4 +46,44 @@ public class BodyMeasurementRepository : GenericRepository<BodyMeasurement>, IBo
             .Select(v => (decimal?)v.Value)
             .FirstOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<BodyMeasurement>> GetByMemberIdWithValuesAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.BodyMeasurements
+            .AsNoTracking()
+            .Include(m => m.Values)
+                .ThenInclude(v => v.MetricType)
+            .Where(m => m.MemberId == memberId)
+            .OrderBy(m => m.MeasuredAt)
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<BodyMeasurement?> GetByIdWithValuesAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.BodyMeasurements
+            .AsNoTracking()
+            .Include(m => m.Values)
+                .ThenInclude(v => v.MetricType)
+            .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+    }
+
+    public async Task<BodyMeasurement?> GetByIdAndMemberIdAsync(
+        Guid measurementId,
+        Guid memberId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.BodyMeasurements
+            .FirstOrDefaultAsync(m => m.Id == measurementId && m.MemberId == memberId, cancellationToken);
+    }
+
+    public async Task<bool> HasAnyForMemberAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.BodyMeasurements.AnyAsync(m => m.MemberId == memberId, cancellationToken);
+    }
 }

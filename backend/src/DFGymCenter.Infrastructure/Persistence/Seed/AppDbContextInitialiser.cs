@@ -101,6 +101,7 @@ public class AppDbContextInitialiser
                     OpenTime = new TimeSpan(5, 30, 0),
                     CloseTime = new TimeSpan(22, 30, 0),
                     OperatingHours = "05:30 - 22:30",
+                    RoomsJson = "[\"Studio A (Yoga/Pilates)\",\"Studio B (Boxing/HIIT)\",\"Khu Cardio\",\"Khu Tạ Tự Do\",\"Phòng PT Private\"]",
                     Status = "ACTIVE",
                     IsActive = true
                 },
@@ -113,6 +114,7 @@ public class AppDbContextInitialiser
                     OpenTime = new TimeSpan(5, 30, 0),
                     CloseTime = new TimeSpan(22, 0, 0),
                     OperatingHours = "05:30 - 22:00",
+                    RoomsJson = "[\"Studio A\",\"Phòng Cycling\",\"Khu Tạ Tự Do\",\"Khu Stretching\"]",
                     Status = "ACTIVE",
                     IsActive = true
                 },
@@ -125,6 +127,7 @@ public class AppDbContextInitialiser
                     OpenTime = new TimeSpan(5, 0, 0),
                     CloseTime = new TimeSpan(23, 0, 0),
                     OperatingHours = "05:00 - 23:00",
+                    RoomsJson = "[\"Studio A\",\"Studio HIIT\",\"Khu Máy Strength\"]",
                     Status = "ACTIVE",
                     IsActive = true
                 },
@@ -137,6 +140,7 @@ public class AppDbContextInitialiser
                     OpenTime = new TimeSpan(5, 30, 0),
                     CloseTime = new TimeSpan(22, 0, 0),
                     OperatingHours = "05:30 - 22:00",
+                    RoomsJson = "[\"Studio Panorama\",\"Phòng Pilates\",\"Phòng PT VIP\"]",
                     Status = "ACTIVE",
                     IsActive = true
                 }
@@ -314,7 +318,7 @@ public class AppDbContextInitialiser
                 {
                     MembershipId = activeMembership.Id,
                     Amount = planVip.Price,
-                    Method = "TRANSFER",
+                    Method = "ZaloPay",
                     Status = PaymentStatus.Completed,
                     GatewayTxnCode = "TXN-SEED-001",
                     CreatedAt = DateTime.UtcNow.AddDays(-15),
@@ -326,17 +330,77 @@ public class AppDbContextInitialiser
                 await _context.SaveChangesAsync();
             }
 
-            // 4. Seed MetricTypes, GymRules, SystemSettings
-            if (!await _context.MetricTypes.AnyAsync())
+            // Bổ sung gói PT 1-kèm-1 nếu chưa có
+            if (!await _context.MembershipPlans.AnyAsync(p => p.PlanType == "PT" || p.PlanType == "PT_PACKAGE"))
             {
-                await _context.MetricTypes.AddRangeAsync(
-                    new MetricType { Code = "WEIGHT", Name = "Cân nặng", Unit = "kg", IsActive = true },
-                    new MetricType { Code = "BMI", Name = "Chỉ số BMI", Unit = "kg/m2", IsActive = true },
-                    new MetricType { Code = "BODY_FAT", Name = "Tỷ lệ mỡ cơ thể", Unit = "%", IsActive = true },
-                    new MetricType { Code = "MUSCLE_MASS", Name = "Khối lượng cơ", Unit = "kg", IsActive = true },
-                    new MetricType { Code = "WAIST", Name = "Vòng eo", Unit = "cm", IsActive = true }
+                await _context.MembershipPlans.AddRangeAsync(
+                    new MembershipPlan
+                    {
+                        Name = "Gói PT 10 Buổi Cá Nhân",
+                        DurationDays = 60,
+                        Price = 3_500_000m,
+                        PriorityLevel = 1,
+                        MaxBookingsPerMonth = 0,
+                        MaxFreezeTimes = 0,
+                        MaxFreezeDays = 0,
+                        IsAllBranches = true,
+                        PlanType = "PT",
+                        PtSessions = 10
+                    },
+                    new MembershipPlan
+                    {
+                        Name = "Gói PT 20 Buổi Chuyên Sâu",
+                        DurationDays = 120,
+                        Price = 6_400_000m,
+                        PriorityLevel = 1,
+                        MaxBookingsPerMonth = 0,
+                        MaxFreezeTimes = 0,
+                        MaxFreezeDays = 0,
+                        IsAllBranches = true,
+                        PlanType = "PT",
+                        PtSessions = 20
+                    }
                 );
+                await _context.SaveChangesAsync();
             }
+
+            // Đảm bảo tất cả chi nhánh đều có RoomsJson mặc định nếu chưa có
+            var branchesWithoutRooms = await _context.Branches.Where(b => string.IsNullOrEmpty(b.RoomsJson)).ToListAsync();
+            foreach (var b in branchesWithoutRooms)
+            {
+                b.RoomsJson = "[\"Studio A\",\"Studio B\",\"Khu Cardio\",\"Phòng PT Private\"]";
+            }
+            if (branchesWithoutRooms.Count > 0)
+                await _context.SaveChangesAsync();
+
+            // 4. Seed đủ 8 MetricTypes, GymRules, SystemSettings
+            var requiredMetrics = new[]
+            {
+                ("WEIGHT", "Cân nặng", "kg"),
+                ("HEIGHT", "Chiều cao", "cm"),
+                ("BMI", "Chỉ số BMI", "kg/m2"),
+                ("BODY_FAT", "Tỷ lệ mỡ cơ thể", "%"),
+                ("MUSCLE_MASS", "Khối lượng cơ", "kg"),
+                ("WAIST", "Vòng eo", "cm"),
+                ("CHEST", "Vòng ngực", "cm"),
+                ("HIPS", "Vòng mông", "cm")
+            };
+            var existingMetricTypes = await _context.MetricTypes.ToListAsync();
+            foreach (var (code, name, unit) in requiredMetrics)
+            {
+                if (!existingMetricTypes.Any(m => m.Code.Equals(code, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var mt = new MetricType { Code = code, Name = name, Unit = unit, IsActive = true };
+                    await _context.MetricTypes.AddAsync(mt);
+                    existingMetricTypes.Add(mt);
+                }
+            }
+            await _context.SaveChangesAsync();
+
+            var firstAdminId = await _context.Users
+                .Where(u => u.Role == UserRole.Admin)
+                .Select(u => (Guid?)u.Id)
+                .FirstOrDefaultAsync();
 
             if (!await _context.GymRules.AnyAsync())
             {
@@ -344,7 +408,7 @@ public class AppDbContextInitialiser
                     new GymRule
                     {
                         BranchId = firstBranch.Id,
-                        CreatedBy = adminUser.Id,
+                        CreatedBy = firstAdminId,
                         Title = "Trang phục & Giày tập tiêu chuẩn",
                         Content = "Hội viên bắt buộc mang giày thể thao đế mềm và khăn tập cá nhân khi sử dụng khu vực máy tập.",
                         Category = "ATTIRE",
@@ -353,68 +417,160 @@ public class AppDbContextInitialiser
                     new GymRule
                     {
                         BranchId = firstBranch.Id,
-                        CreatedBy = adminUser.Id,
+                        CreatedBy = firstAdminId,
                         Title = "Quy định hoàn trả tạ sau khi tập",
                         Content = "Vui lòng tháo bánh tạ và đặt lại đúng kệ sau khi hoàn thành bài tập để đảm bảo an toàn chung.",
                         Category = "SAFETY",
+                        IsActive = true
+                    },
+                    new GymRule
+                    {
+                        BranchId = null,
+                        CreatedBy = firstAdminId,
+                        Title = "Quy định hủy lớp nhóm & danh sách chờ (T-8h / T-4h)",
+                        Content = "Hội viên cần hủy lớp trước giờ học ít nhất 4 giờ để được hoàn lượt. Danh sách chờ tự động đóng trước giờ học 8 giờ; nếu đến quầy check-in sớm, HLV có thể đôn dự bị tại lớp khi có chỗ trống.",
+                        Category = "BOOKING",
                         IsActive = true
                     }
                 );
             }
 
-            if (!await _context.SystemSettings.AnyAsync())
+            // Upsert toàn bộ SystemSettings chuẩn theo bảng phân tích & PDF I.9
+            var requiredSettings = new[]
             {
-                await _context.SystemSettings.AddRangeAsync(
-                    new SystemSetting
+                ("CANCEL_DEADLINE_HOURS", "4", "INT", "Số giờ tối thiểu trước giờ học được phép hủy lịch miễn phí (hoàn lượt)"),
+                ("WAITLIST_CUTOFF_HOURS", "8", "INT", "Mốc T-8h trước giờ học: đóng danh sách chờ tự động & ngừng tự đôn"),
+                ("MAX_WAITLIST_SIZE", "10", "INT", "Số lượng tối đa hội viên trong hàng chờ của 1 buổi học"),
+                ("AUTO_CHECKOUT_TIME", "22:30", "STRING", "Giờ tự động check-out hàng ngày cho các lượt chưa quét ra"),
+                ("REMINDER_BEFORE_HOURS", "2", "INT", "Số giờ trước buổi học/tập PT để gửi thông báo nhắc lịch"),
+                ("PAYMENT_TIMEOUT_MINUTES", "15", "INT", "Thời gian hết hạn giao dịch thanh toán PENDING (phút)"),
+                ("EXPIRY_REMINDER_DAYS", "7", "INT", "Số ngày trước hạn gói để nhắc gia hạn"),
+                ("LOW_PT_SESSIONS_THRESHOLD", "2", "INT", "Ngưỡng số buổi PT còn lại để nhắc mua thêm"),
+                ("PT_CONFIRM_TIMEOUT_HOURS", "4", "INT", "Thời gian tối đa HLV phải xác nhận lịch hẹn PT trước giờ tập"),
+                ("CLASS_GENERATE_WEEKS_AHEAD", "4", "INT", "Số tuần tự động sinh trước lịch buổi học (ClassSession)")
+            };
+            var existingSettingKeys = await _context.SystemSettings
+                .Where(s => s.BranchId == null || s.BranchId == firstBranch.Id)
+                .Select(s => s.SettingKey.ToUpper())
+                .ToListAsync();
+
+            foreach (var (key, val, dataType, desc) in requiredSettings)
+            {
+                if (!existingSettingKeys.Contains(key))
+                {
+                    await _context.SystemSettings.AddAsync(new SystemSetting
                     {
-                        BranchId = firstBranch.Id,
-                        UpdatedBy = adminUser.Id,
-                        SettingKey = "CANCEL_BOOKING_MIN_HOURS",
-                        SettingValue = "2",
-                        DataType = "INT",
-                        Description = "Số giờ tối thiểu trước giờ học được phép hủy lịch miễn phí"
-                    },
-                    new SystemSetting
-                    {
-                        BranchId = firstBranch.Id,
-                        UpdatedBy = adminUser.Id,
-                        SettingKey = "AUTO_CHECKOUT_HOURS",
-                        SettingValue = "4",
-                        DataType = "INT",
-                        Description = "Số giờ tối đa tự động check-out nếu hội viên quên quét ra"
-                    },
-                    new SystemSetting
-                    {
-                        BranchId = firstBranch.Id,
-                        UpdatedBy = adminUser.Id,
-                        SettingKey = "WAITLIST_CUTOFF_HOURS",
-                        SettingValue = "2",
-                        DataType = "INT",
-                        Description = "Số giờ trước buổi học để đóng danh sách chờ và chuyển sang EXPIRED"
-                    },
-                    new SystemSetting
-                    {
-                        BranchId = firstBranch.Id,
-                        UpdatedBy = adminUser.Id,
-                        SettingKey = "REMINDER_BEFORE_HOURS",
-                        SettingValue = "2",
-                        DataType = "INT",
-                        Description = "Số giờ trước buổi học/tập PT để gửi thông báo nhắc lịch cho Hội viên và HLV"
-                    },
-                    new SystemSetting
-                    {
-                        BranchId = firstBranch.Id,
-                        UpdatedBy = adminUser.Id,
-                        SettingKey = "CLASS_GENERATE_WEEKS_AHEAD",
-                        SettingValue = "4",
-                        DataType = "INT",
-                        Description = "Số tuần tự động sinh trước lịch buổi học (ClassSession)"
-                    }
+                        BranchId = null,
+                        UpdatedBy = firstAdminId,
+                        SettingKey = key,
+                        SettingValue = val,
+                        DataType = dataType,
+                        Description = desc,
+                        UpdatedAt = DateTime.UtcNow
+                    });
+                }
+            }
+
+            // 5. Seed Thiết bị mẫu (Equipments), 3 mốc InBody & 1 FreezeRequest mẫu
+            if (!await _context.Equipments.AnyAsync())
+            {
+                await _context.Equipments.AddRangeAsync(
+                    new Equipment { BranchId = firstBranch.Id, Name = "Máy chạy bộ Technogym Run #01", Type = "Cardio", Status = EquipmentStatus.Operational },
+                    new Equipment { BranchId = firstBranch.Id, Name = "Khung Squat & Deadlift Olympic #01", Type = "Strength", Status = EquipmentStatus.Operational },
+                    new Equipment { BranchId = firstBranch.Id, Name = "Giàn kéo xô Cable Crossover #02", Type = "Machine", Status = EquipmentStatus.UnderMaintenance }
                 );
             }
 
+            var demoMember = await _context.Members
+                .Include(m => m.User)
+                .FirstOrDefaultAsync(m => m.User.Email == "hoivien@dfgym.vn");
+
+            if (demoMember != null && !await _context.BodyMeasurements.AnyAsync(bm => bm.MemberId == demoMember.Id))
+            {
+                var now = DateTime.UtcNow;
+                var map = existingMetricTypes.ToDictionary(t => t.Code.ToUpperInvariant());
+
+                BodyMeasurement MakeMeasurement(DateTime at, bool isInitial, string note, decimal w, decimal h, decimal bmi, decimal fat, decimal muscle, decimal waist, decimal chest, decimal hips)
+                {
+                    var bm = new BodyMeasurement { MemberId = demoMember.Id, MeasuredAt = at, IsInitial = isInitial, Note = note };
+                    void Push(string code, decimal val)
+                    {
+                        if (map.TryGetValue(code, out var mt))
+                            bm.Values.Add(new MeasurementValue { MetricTypeId = mt.Id, Value = val });
+                    }
+                    Push("WEIGHT", w); Push("HEIGHT", h); Push("BMI", bmi); Push("BODY_FAT", fat);
+                    Push("MUSCLE_MASS", muscle); Push("WAIST", waist); Push("CHEST", chest); Push("HIPS", hips);
+                    return bm;
+                }
+
+                await _context.BodyMeasurements.AddRangeAsync(
+                    MakeMeasurement(now.AddDays(-30), true, "Mốc đo ban đầu khi đăng ký tập luyện", 78.5m, 175m, 25.6m, 22.5m, 31.8m, 86m, 95m, 98m),
+                    MakeMeasurement(now.AddDays(-14), false, "Kiểm tra giữa kỳ sau 2 tuần tập luyện", 76.6m, 175m, 25.0m, 21.0m, 32.4m, 83.5m, 96m, 97m),
+                    MakeMeasurement(now.AddDays(-1), false, "Mốc InBody gần nhất: giảm mỡ tăng cơ tốt", 74.8m, 175m, 24.4m, 19.5m, 33.1m, 81m, 97.5m, 96m)
+                );
+            }
+
+            if (!await _context.Classes.AnyAsync())
+            {
+                var trainer = await _context.Trainers.FirstOrDefaultAsync();
+                if (trainer != null)
+                {
+                    var vnNow = DateTime.UtcNow.AddHours(7);
+                    var yoga = new GymClass
+                    {
+                        BranchId = firstBranch.Id,
+                        TrainerId = trainer.Id,
+                        Name = "Vinyasa Flow Yoga",
+                        Room = "Studio A (Yoga/Pilates)",
+                        Capacity = 15,
+                        DayOfWeek = (int)vnNow.AddDays(1).DayOfWeek,
+                        StartTime = new TimeSpan(18, 0, 0),
+                        EndTime = new TimeSpan(19, 0, 0)
+                    };
+                    var hiit = new GymClass
+                    {
+                        BranchId = firstBranch.Id,
+                        TrainerId = trainer.Id,
+                        Name = "HIIT Đốt Mỡ Toàn Thân",
+                        Room = "Studio B (Boxing/HIIT)",
+                        Capacity = 12,
+                        DayOfWeek = (int)vnNow.AddDays(2).DayOfWeek,
+                        StartTime = new TimeSpan(19, 15, 0),
+                        EndTime = new TimeSpan(20, 15, 0)
+                    };
+                    await _context.Classes.AddRangeAsync(yoga, hiit);
+
+                    for (int d = 1; d <= 10; d += 3)
+                    {
+                        var dateVn = vnNow.Date.AddDays(d);
+                        var s1Start = dateVn.AddHours(18).AddHours(-7);
+                        await _context.ClassSessions.AddAsync(new ClassSession
+                        {
+                            ClassId = yoga.Id,
+                            TrainerId = trainer.Id,
+                            SessionDate = dateVn,
+                            StartAt = s1Start,
+                            EndAt = s1Start.AddHours(1),
+                            Status = "SCHEDULED"
+                        });
+
+                        var d2Vn = vnNow.Date.AddDays(d + 1);
+                        var s2Start = d2Vn.AddHours(19).AddMinutes(15).AddHours(-7);
+                        await _context.ClassSessions.AddAsync(new ClassSession
+                        {
+                            ClassId = hiit.Id,
+                            TrainerId = trainer.Id,
+                            SessionDate = d2Vn,
+                            StartAt = s2Start,
+                            EndAt = s2Start.AddHours(1),
+                            Status = "SCHEDULED"
+                        });
+                    }
+                }
+            }
+
             await _context.SaveChangesAsync();
-            _logger.LogInformation("Seed dữ liệu mẫu (1-A) vào AppDbContext hoàn tất thành công.");
+            _logger.LogInformation("Seed dữ liệu mẫu vào AppDbContext hoàn tất thành công.");
         }
     }
 }

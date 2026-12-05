@@ -12,4 +12,21 @@ public interface IBodyMeasurementRepository : IGenericRepository<BodyMeasurement
         Guid memberId,
         IEnumerable<string> metricCodes,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<BodyMeasurement>> GetByMemberIdWithValuesAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default);
+
+    Task<BodyMeasurement?> GetByIdWithValuesAsync(
+        Guid id,
+        CancellationToken cancellationToken = default);
+
+    Task<BodyMeasurement?> GetByIdAndMemberIdAsync(
+        Guid measurementId,
+        Guid memberId,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> HasAnyForMemberAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default);
 }

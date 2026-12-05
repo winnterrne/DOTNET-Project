@@ -1,5 +1,5 @@
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-export const TOKEN_KEY = 'dfgym_jwt_token';
+const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '/api' : 'http://localhost:5111/api');
+export const TOKEN_KEY = 'ooad_jwt_token';
 
 export function getAuthToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -43,9 +43,10 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
     headers,
   });
 
+  // Đọc response body dưới dạng text đúng 1 lần duy nhất để tránh lỗi stream already read
   const responseText = await response.text();
   let data: any = null;
-
+  
   if (responseText) {
     try {
       data = JSON.parse(responseText);

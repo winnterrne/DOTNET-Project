@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace DFGymCenter.API.Controllers;
 
 [Authorize]
+[Route("api/memberships")]
 public class MembershipsController : ApiControllerBase
 {
     private readonly IMembershipService _membershipService;
@@ -22,6 +23,61 @@ public class MembershipsController : ApiControllerBase
         _context = context;
     }
 
+    [HttpGet("me")]
+    [ProducesResponseType(typeof(IReadOnlyList<MembershipDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<MembershipDto>>> GetMyMemberships(CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var list = await _membershipService.GetMyMembershipsByUserAsync(userId.Value, cancellationToken);
+        return Ok(list);
+    }
+
+    [HttpPost("purchase")]
+    public async Task<ActionResult> Purchase(
+        [FromBody] PurchaseMembershipRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập để mua gói tập." });
+
+        var (membership, payment) = await _membershipService.PurchaseAsync(userId.Value, request, cancellationToken);
+        return Ok(new
+        {
+            membership,
+            payment,
+            success = request.SimulateSuccess,
+            message = request.SimulateSuccess
+                ? "Thanh toán thành công – gói đã được kích hoạt!"
+                : request.DeferPayment
+                    ? "Đã tạo đơn gói tập ở trạng thái chờ thanh toán."
+                    : "Thanh toán thất bại – gói đang chờ thanh toán lại."
+        });
+    }
+
+    [HttpPost("{id:guid}/retry-payment")]
+    public async Task<ActionResult> RetryPayment(
+        Guid id,
+        [FromBody] RetryPaymentRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var (membership, payment) = await _membershipService.RetryPaymentAsync(userId.Value, id, request, cancellationToken);
+        return Ok(new
+        {
+            membership,
+            payment,
+            success = request.SimulateSuccess,
+            message = request.SimulateSuccess
+                ? "Thanh toán thành công – gói đã được kích hoạt!"
+                : "Thanh toán thất bại – bạn có thể thử thanh toán lại."
+        });
+    }
+
+    // Legacy endpoints kept for compatibility
     [HttpPost]
     [ProducesResponseType(typeof(MembershipDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<MembershipDto>> BuyMembership([FromBody] BuyMembershipDto dto, CancellationToken ct)
@@ -40,12 +96,10 @@ public class MembershipsController : ApiControllerBase
         return CreatedAtAction(nameof(GetMyMemberships), result);
     }
 
-    [HttpGet("me")]
-    [ProducesResponseType(typeof(List<MembershipDto>), StatusCodes.Status200OK)]
-    public async Task<ActionResult<List<MembershipDto>>> GetMyMemberships(CancellationToken ct)
+    private Guid? GetCurrentUserId()
     {
-        var memberId = await GetCurrentMemberIdAsync(ct);
-        return Ok(await _membershipService.GetMyMembershipsAsync(memberId, ct));
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        return Guid.TryParse(claim, out var id) ? id : null;
     }
 
     private async Task<Guid> GetCurrentMemberIdAsync(CancellationToken ct)

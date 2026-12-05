@@ -7,7 +7,6 @@ using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Domain.Interfaces;
-using Microsoft.EntityFrameworkCore;
 
 using INotificationService = DFGymCenter.Application.Services.Interfaces.INotificationService;
 
@@ -17,22 +16,25 @@ public class PaymentService : IPaymentService
 {
     private readonly IPaymentRepository _paymentRepo;
     private readonly IMembershipRepository _membershipRepo;
+    private readonly IMemberRepository _memberRepo;
     private readonly INotificationService _notificationService;
     private readonly ISystemSettingService _settingService;
-    private readonly IAppDbContext _context;
+    private readonly IUnitOfWork _unitOfWork;
 
     public PaymentService(
         IPaymentRepository paymentRepo,
         IMembershipRepository membershipRepo,
+        IMemberRepository memberRepo,
         INotificationService notificationService,
         ISystemSettingService settingService,
-        IAppDbContext context)
+        IUnitOfWork unitOfWork)
     {
         _paymentRepo = paymentRepo;
         _membershipRepo = membershipRepo;
+        _memberRepo = memberRepo;
         _notificationService = notificationService;
         _settingService = settingService;
-        _context = context;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task<CreatePaymentResultDto> CreatePaymentAsync(Guid memberId, CreatePaymentDto dto, CancellationToken ct = default)
@@ -51,7 +53,6 @@ public class PaymentService : IPaymentService
 
         var method = NormalizeMethod(dto.Method);
 
-        // Chuyển các giao dịch PENDING cũ của cùng membership sang FAILED trước khi tạo giao dịch mới
         var oldPendings = await _paymentRepo.GetPendingByMembershipIdAsync(membership.Id, ct);
         foreach (var old in oldPendings)
         {
@@ -68,17 +69,16 @@ public class PaymentService : IPaymentService
         };
 
         await _paymentRepo.AddAsync(payment, ct);
-        await _context.SaveChangesAsync(ct);
+        await _unitOfWork.SaveChangesAsync(ct);
 
         var created = await _paymentRepo.GetByIdWithDetailsAsync(payment.Id, ct);
         var paymentUrl = await BuildSignedPaymentUrlAsync(payment.Id, payment.Amount, method, ct);
 
-        return new CreatePaymentResultDto(MapToDto(created!), paymentUrl);
+        return new CreatePaymentResultDto(MembershipMappingHelpers.MapPaymentDto(created!), paymentUrl);
     }
 
     public async Task<PaymentCallbackResultDto> ProcessCallbackAsync(IDictionary<string, string> queryParams, CancellationToken ct = default)
     {
-        // 1. Validate chữ ký cổng thanh toán
         if (!ValidateGatewaySignature(queryParams))
             throw new ValidationException("Chữ ký xác thực từ cổng thanh toán không hợp lệ.");
 
@@ -89,7 +89,6 @@ public class PaymentService : IPaymentService
         var payment = await _paymentRepo.GetByIdWithDetailsAsync(paymentId, ct)
             ?? throw new NotFoundException($"Không tìm thấy giao dịch thanh toán: {paymentId}");
 
-        // 2. Idempotent: Nếu giao dịch đã SUCCESS thì trả về ngay, không xử lý lại hay cộng dồn buổi tập
         if (payment.Status == PaymentStatus.Completed)
         {
             return new PaymentCallbackResultDto(
@@ -116,7 +115,7 @@ public class PaymentService : IPaymentService
             payment.Membership.Status = MembershipStatus.Active;
             payment.Membership.RemainingSessions = payment.Membership.Plan.PtSessions;
 
-            await _context.SaveChangesAsync(ct);
+            await _unitOfWork.SaveChangesAsync(ct);
 
             await _notificationService.SendAsync(
                 payment.Membership.Member.UserId,
@@ -138,12 +137,11 @@ public class PaymentService : IPaymentService
             );
         }
 
-        // Thanh toán thất bại: Payment -> FAILED, giữ Membership ở PENDING để hội viên có thể Retry
         payment.Status = PaymentStatus.Failed;
         if (!string.IsNullOrWhiteSpace(txnCode))
             payment.GatewayTxnCode = txnCode;
 
-        await _context.SaveChangesAsync(ct);
+        await _unitOfWork.SaveChangesAsync(ct);
 
         await _notificationService.SendAsync(
             payment.Membership.Member.UserId,
@@ -184,20 +182,33 @@ public class PaymentService : IPaymentService
 
     public async Task<List<PaymentDto>> GetMyPaymentsAsync(Guid memberId, CancellationToken ct = default)
     {
-        var list = await _paymentRepo.GetByMemberIdAsync(memberId, ct);
-        return list.Select(MapToDto).ToList();
+        var list = await _paymentRepo.GetByMemberIdWithDetailsAsync(memberId, ct);
+        return list.Select(p => MembershipMappingHelpers.MapPaymentDto(p)).ToList();
+    }
+
+    public async Task<IReadOnlyList<PaymentDto>> GetMyPaymentsByUserAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        var member = await _memberRepo.GetByUserIdWithUserAsync(userId, asNoTracking: true, cancellationToken);
+        if (member == null) return Array.Empty<PaymentDto>();
+
+        var payments = await _paymentRepo.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
+        return payments.Select(p => MembershipMappingHelpers.MapPaymentDto(p, member.User.FullName)).ToList();
     }
 
     public async Task<List<PaymentDto>> GetAllPaymentsAsync(Guid? branchId = null, PaymentStatus? status = null, CancellationToken ct = default)
     {
-        var list = await _paymentRepo.GetAllWithDetailsAsync(branchId, status, ct);
-        return list.Select(MapToDto).ToList();
+        var list = status.HasValue
+            ? await _paymentRepo.GetAllWithDetailsAsync(branchId, status, ct)
+            : (await _paymentRepo.GetAllWithDetailsAsync(branchId, take: 300, ct)).ToList();
+
+        return list.Select(p => MembershipMappingHelpers.MapPaymentDto(p)).ToList();
     }
 
     private async Task<string> BuildSignedPaymentUrlAsync(Guid paymentId, decimal amount, string method, CancellationToken ct)
     {
         var returnUrl = Environment.GetEnvironmentVariable("PAYMENT_RETURN_URL")
-            ?? await _settingService.GetValueAsync("PAYMENT_RETURN_URL", "http://localhost:3000/payment/checkout", null, ct);
+            ?? await _settingService.GetValueAsync("PAYMENT_RETURN_URL", "http://localhost:5173/payment-return", null, ct);
+
         var rawData = $"paymentId={paymentId}&amount={amount:0}&method={method}";
         var signature = ComputeHmacSha256(rawData, GetHashSecret());
         return $"{returnUrl}?{rawData}&signature={signature}";
@@ -209,7 +220,6 @@ public class PaymentService : IPaymentService
         if (string.IsNullOrWhiteSpace(receivedSig))
             return false;
 
-        // Loại bỏ trường chữ ký và sắp xếp key theo alphabet để đối chiếu HMAC
         var filtered = queryParams
             .Where(kv => !string.Equals(kv.Key, "signature", StringComparison.OrdinalIgnoreCase) &&
                          !string.Equals(kv.Key, "vnp_SecureHash", StringComparison.OrdinalIgnoreCase) &&
@@ -259,22 +269,18 @@ public class PaymentService : IPaymentService
 
     private static string NormalizeMethod(string method)
     {
-        var normalized = (method ?? string.Empty).Trim().ToUpperInvariant();
-        if (normalized != "VNPAY" && normalized != "MOMO" && normalized != "CASH")
-            throw new ValidationException("Phương thức thanh toán chỉ hỗ trợ VNPAY, MOMO hoặc CASH.");
-        return normalized;
-    }
+        var normalized = (method ?? "ZALOPAY").Trim().ToUpperInvariant();
+        if (normalized is not ("ZALOPAY" or "VNPAY" or "MOMO" or "CASH" or "CARD" or "BANKING"))
+            throw new ValidationException("Phương thức thanh toán chỉ hỗ trợ ZALOPAY, VNPAY, MOMO, CARD, BANKING hoặc CASH.");
 
-    private static PaymentDto MapToDto(Payment p) => new(
-        p.Id,
-        p.MembershipId,
-        p.Membership.Plan.Name,
-        p.Membership.Branch?.Name,
-        p.Amount,
-        p.Method,
-        p.Status,
-        p.GatewayTxnCode,
-        p.CreatedAt,
-        p.PaidAt
-    );
+        return normalized switch
+        {
+            "ZALOPAY" => "ZaloPay",
+            "VNPAY" => "VNPay",
+            "MOMO" => "MoMo",
+            "CARD" => "Card",
+            "BANKING" => "Banking",
+            _ => "Cash"
+        };
+    }
 }

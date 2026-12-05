@@ -16,8 +16,7 @@ public class EquipmentIssueConfiguration : IEntityTypeConfiguration<EquipmentIss
             .IsRequired();
 
         builder.Property(ei => ei.ReportedBy)
-            .HasColumnName("Reported_By")
-            .IsRequired();
+            .HasColumnName("Reported_By");
 
         builder.Property(ei => ei.HandledBy)
             .HasColumnName("Handled_By");
@@ -43,7 +42,7 @@ public class EquipmentIssueConfiguration : IEntityTypeConfiguration<EquipmentIss
         builder.HasOne(ei => ei.Reporter)
             .WithMany(m => m.ReportedIssues)
             .HasForeignKey(ei => ei.ReportedBy)
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.SetNull);
 
         builder.HasOne(ei => ei.Handler)
             .WithMany(s => s.HandledIssues)

@@ -1,35 +1,49 @@
-using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Domain.Interfaces;
-using Microsoft.EntityFrameworkCore;
 
 namespace DFGymCenter.Application.Services.Implementations;
 
 public class MembershipPlanService : IMembershipPlanService
 {
     private readonly IMembershipPlanRepository _planRepo;
-    private readonly IAppDbContext _context;
+    private readonly IBranchRepository _branchRepo;
+    private readonly IUnitOfWork _unitOfWork;
 
-    public MembershipPlanService(IMembershipPlanRepository planRepo, IAppDbContext context)
+    public MembershipPlanService(
+        IMembershipPlanRepository planRepo,
+        IBranchRepository branchRepo,
+        IUnitOfWork unitOfWork)
     {
         _planRepo = planRepo;
-        _context = context;
+        _branchRepo = branchRepo;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task<List<MembershipPlanDto>> GetAllAsync(CancellationToken ct = default)
     {
         var plans = await _planRepo.GetAllWithBranchesAsync(ct);
-        return plans.Select(MapToDto).ToList();
+        return plans.Select(MembershipMappingHelpers.MapPlanDto).ToList();
     }
 
-    public async Task<MembershipPlanDto> CreateAsync(CreatePlanDto dto, CancellationToken ct = default)
+    public async Task<IReadOnlyList<MembershipPlanDto>> GetAllPlansAsync(
+        string? planType = null,
+        CancellationToken cancellationToken = default)
     {
-        var planType = NormalizeAndValidatePlanType(dto.PlanType);
+        var plans = await _planRepo.GetAllWithBranchesAsync(planType, cancellationToken);
+        return plans.Select(MembershipMappingHelpers.MapPlanDto).ToList();
+    }
 
-        var plan = new MembershipPlan
+    public async Task<MembershipPlanDto?> GetPlanByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var plan = await _planRepo.GetByIdWithBranchesAsync(id, asNoTracking: true, cancellationToken);
+        return plan == null ? null : MembershipMappingHelpers.MapPlanDto(plan);
+    }
+
+    public Task<MembershipPlanDto> CreateAsync(CreatePlanDto dto, CancellationToken ct = default) =>
+        CreatePlanAsync(new CreateUpdateMembershipPlanRequest
         {
             Name = dto.Name,
             DurationDays = dto.DurationDays,
@@ -39,90 +53,167 @@ public class MembershipPlanService : IMembershipPlanService
             MaxFreezeTimes = dto.MaxFreezeTimes,
             MaxFreezeDays = dto.MaxFreezeDays,
             IsAllBranches = dto.IsAllBranches,
-            PlanType = planType,
-            PtSessions = dto.PtSessions
+            PlanType = dto.PlanType,
+            PtSessions = dto.PtSessions,
+            BranchIds = dto.BranchIds
+        }, ct);
+
+    public Task<MembershipPlanDto> UpdateAsync(Guid id, UpdatePlanDto dto, CancellationToken ct = default) =>
+        UpdatePlanAsync(id, new CreateUpdateMembershipPlanRequest
+        {
+            Name = dto.Name,
+            DurationDays = dto.DurationDays,
+            Price = dto.Price,
+            PriorityLevel = dto.PriorityLevel,
+            MaxBookingsPerMonth = dto.MaxBookingsPerMonth,
+            MaxFreezeTimes = dto.MaxFreezeTimes,
+            MaxFreezeDays = dto.MaxFreezeDays,
+            IsAllBranches = dto.IsAllBranches,
+            PlanType = dto.PlanType,
+            PtSessions = dto.PtSessions,
+            BranchIds = dto.BranchIds
+        }, ct);
+
+    public async Task<MembershipPlanDto> CreatePlanAsync(
+        CreateUpdateMembershipPlanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ValidatePlanRequest(request);
+        var normalizedType = NormalizeAndValidatePlanType(request.PlanType);
+        var isPt = SchedulingHelpers.IsPtPlan(normalizedType);
+
+        var plan = new MembershipPlan
+        {
+            Name = request.Name.Trim(),
+            DurationDays = request.DurationDays,
+            Price = request.Price,
+            PriorityLevel = isPt ? 1 : Math.Max(1, request.PriorityLevel),
+            MaxBookingsPerMonth = isPt ? 0 : Math.Max(0, request.MaxBookingsPerMonth),
+            MaxFreezeTimes = isPt ? 0 : Math.Max(0, request.MaxFreezeTimes),
+            MaxFreezeDays = isPt ? 0 : Math.Max(0, request.MaxFreezeDays),
+            IsAllBranches = request.IsAllBranches,
+            PlanType = normalizedType,
+            PtSessions = Math.Max(0, request.PtSessions)
         };
 
-        if (!dto.IsAllBranches)
+        if (!request.IsAllBranches)
         {
-            await ValidateAndAssignBranchesAsync(plan, dto.BranchIds, ct);
+            var validBranchIds = await ResolveValidBranchIdsAsync(request.BranchIds, cancellationToken);
+            foreach (var bid in validBranchIds)
+            {
+                plan.PlanBranches.Add(new PlanBranch
+                {
+                    PlanId = plan.Id,
+                    BranchId = bid
+                });
+            }
         }
 
-        await _planRepo.AddAsync(plan, ct);
-        await _context.SaveChangesAsync(ct);
+        await _planRepo.AddAsync(plan, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var created = await _planRepo.GetByIdWithBranchesAsync(plan.Id, ct);
-        return MapToDto(created!);
+        var saved = await _planRepo.GetByIdWithBranchesAsync(plan.Id, asNoTracking: true, cancellationToken)
+            ?? plan;
+
+        return MembershipMappingHelpers.MapPlanDto(saved);
     }
 
-    public async Task<MembershipPlanDto> UpdateAsync(Guid id, UpdatePlanDto dto, CancellationToken ct = default)
+    public async Task<MembershipPlanDto> UpdatePlanAsync(
+        Guid id,
+        CreateUpdateMembershipPlanRequest request,
+        CancellationToken cancellationToken = default)
     {
-        var plan = await _planRepo.GetByIdWithBranchesAsync(id, ct)
+        ValidatePlanRequest(request);
+
+        var plan = await _planRepo.GetByIdWithBranchesAsync(id, asNoTracking: false, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy gói tập với mã: {id}");
 
-        plan.Name = dto.Name;
-        plan.DurationDays = dto.DurationDays;
-        plan.Price = dto.Price;
-        plan.PriorityLevel = dto.PriorityLevel;
-        plan.MaxBookingsPerMonth = dto.MaxBookingsPerMonth;
-        plan.MaxFreezeTimes = dto.MaxFreezeTimes;
-        plan.MaxFreezeDays = dto.MaxFreezeDays;
-        plan.IsAllBranches = dto.IsAllBranches;
-        plan.PlanType = NormalizeAndValidatePlanType(dto.PlanType);
-        plan.PtSessions = dto.PtSessions;
+        var normalizedType = NormalizeAndValidatePlanType(request.PlanType);
+        var isPt = SchedulingHelpers.IsPtPlan(normalizedType);
 
-        plan.PlanBranches.Clear();
-        if (!dto.IsAllBranches)
+        plan.Name = request.Name.Trim();
+        plan.DurationDays = request.DurationDays;
+        plan.Price = request.Price;
+        plan.PriorityLevel = isPt ? 1 : Math.Max(1, request.PriorityLevel);
+        plan.MaxBookingsPerMonth = isPt ? 0 : Math.Max(0, request.MaxBookingsPerMonth);
+        plan.MaxFreezeTimes = isPt ? 0 : Math.Max(0, request.MaxFreezeTimes);
+        plan.MaxFreezeDays = isPt ? 0 : Math.Max(0, request.MaxFreezeDays);
+        plan.IsAllBranches = request.IsAllBranches;
+        plan.PlanType = normalizedType;
+        plan.PtSessions = Math.Max(0, request.PtSessions);
+
+        if (plan.PlanBranches.Count > 0)
         {
-            await ValidateAndAssignBranchesAsync(plan, dto.BranchIds, ct);
+            _planRepo.RemovePlanBranches(plan.PlanBranches);
         }
 
-        await _context.SaveChangesAsync(ct);
-
-        var updated = await _planRepo.GetByIdWithBranchesAsync(plan.Id, ct);
-        return MapToDto(updated!);
-    }
-
-    private static string NormalizeAndValidatePlanType(string planType)
-    {
-        var normalized = (planType ?? string.Empty).Trim().ToUpperInvariant();
-        if (normalized != "MEMBERSHIP" && normalized != "PT_PACKAGE")
-            throw new ValidationException("PlanType chỉ chấp nhận 'MEMBERSHIP' hoặc 'PT_PACKAGE'.");
-        return normalized;
-    }
-
-    private async Task ValidateAndAssignBranchesAsync(MembershipPlan plan, List<Guid> branchIds, CancellationToken ct)
-    {
-        var distinctIds = branchIds.Distinct().ToList();
-        if (distinctIds.Count == 0)
-            throw new ValidationException("Gói không áp dụng toàn hệ thống phải chọn ít nhất 1 chi nhánh.");
-
-        var validCount = await _context.Branches.CountAsync(b => distinctIds.Contains(b.Id) && b.IsActive, ct);
-        if (validCount != distinctIds.Count)
-            throw new ValidationException("Danh sách chi nhánh chứa chi nhánh không tồn tại hoặc đã ngưng hoạt động.");
-
-        foreach (var branchId in distinctIds)
+        if (!request.IsAllBranches)
         {
-            plan.PlanBranches.Add(new PlanBranch
+            var validBranchIds = await ResolveValidBranchIdsAsync(request.BranchIds, cancellationToken);
+            foreach (var bid in validBranchIds)
             {
-                PlanId = plan.Id,
-                BranchId = branchId
-            });
+                await _planRepo.AddPlanBranchAsync(new PlanBranch
+                {
+                    PlanId = plan.Id,
+                    BranchId = bid
+                }, cancellationToken);
+            }
         }
+
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        var saved = await _planRepo.GetByIdWithBranchesAsync(plan.Id, asNoTracking: true, cancellationToken)
+            ?? plan;
+
+        return MembershipMappingHelpers.MapPlanDto(saved);
     }
 
-    private static MembershipPlanDto MapToDto(MembershipPlan p) => new(
-        p.Id,
-        p.Name,
-        p.DurationDays,
-        p.Price,
-        p.PriorityLevel,
-        p.MaxBookingsPerMonth,
-        p.MaxFreezeTimes,
-        p.MaxFreezeDays,
-        p.IsAllBranches,
-        p.PlanType,
-        p.PtSessions,
-        p.PlanBranches.Select(pb => new PlanBranchItemDto(pb.BranchId, pb.Branch?.Name ?? string.Empty)).ToList()
-    );
+    public async Task DeletePlanAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var plan = await _planRepo.GetByIdWithMembershipsAndBranchesAsync(id, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy gói tập với mã: {id}");
+
+        if (plan.Memberships.Count > 0)
+            throw new ValidationException($"Không thể xóa gói '{plan.Name}' vì đã có hội viên đăng ký sử dụng.");
+
+        if (plan.PlanBranches.Count > 0)
+            _planRepo.RemovePlanBranches(plan.PlanBranches);
+
+        _planRepo.Delete(plan);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void ValidatePlanRequest(CreateUpdateMembershipPlanRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name))
+            throw new ValidationException("Tên gói tập không được để trống.");
+        if (request.DurationDays <= 0)
+            throw new ValidationException("Thời hạn gói phải lớn hơn 0 ngày.");
+        if (request.Price < 0)
+            throw new ValidationException("Giá gói tập không được âm.");
+    }
+
+    private static string NormalizeAndValidatePlanType(string? planType)
+    {
+        var normalized = (planType ?? "MEMBERSHIP").Trim().ToUpperInvariant();
+        if (normalized == "PT" || normalized == "PT_PACKAGE")
+            return "PT";
+        if (normalized == "MEMBERSHIP")
+            return "MEMBERSHIP";
+        throw new ValidationException("PlanType chỉ chấp nhận 'MEMBERSHIP', 'PT' hoặc 'PT_PACKAGE'.");
+    }
+
+    private async Task<List<Guid>> ResolveValidBranchIdsAsync(
+        List<Guid>? branchIds,
+        CancellationToken cancellationToken)
+    {
+        if (branchIds == null || branchIds.Count == 0)
+            throw new ValidationException("Vui lòng chọn ít nhất một chi nhánh áp dụng khi không bật toàn hệ thống.");
+
+        var existingIds = await _branchRepo.GetExistingIdsAsync(branchIds, cancellationToken);
+        if (existingIds.Count == 0)
+            throw new ValidationException("Không tìm thấy chi nhánh hợp lệ trong hệ thống.");
+
+        return existingIds.ToList();
+    }
 }
