@@ -17,6 +17,31 @@ public class CreateEquipmentDtoValidator : AbstractValidator<CreateEquipmentDto>
         RuleFor(x => x.Category)
             .NotEmpty().WithMessage("Loại thiết bị không được để trống.")
             .MaximumLength(100).WithMessage("Loại thiết bị tối đa 100 ký tự.");
+
+        RuleFor(x => x.Code)
+            .MaximumLength(50).WithMessage("Mã thiết bị tối đa 50 ký tự.")
+            .When(x => x.Code != null);
+    }
+}
+
+public class UpdateEquipmentDtoValidator : AbstractValidator<UpdateEquipmentDto>
+{
+    public UpdateEquipmentDtoValidator()
+    {
+        RuleFor(x => x.BranchId)
+            .NotEmpty().WithMessage("Vui lòng chọn chi nhánh cho thiết bị.");
+
+        RuleFor(x => x.Name)
+            .NotEmpty().WithMessage("Tên thiết bị không được để trống.")
+            .MaximumLength(150).WithMessage("Tên thiết bị tối đa 150 ký tự.");
+
+        RuleFor(x => x.Category)
+            .NotEmpty().WithMessage("Loại thiết bị không được để trống.")
+            .MaximumLength(100).WithMessage("Loại thiết bị tối đa 100 ký tự.");
+
+        RuleFor(x => x.Code)
+            .MaximumLength(50).WithMessage("Mã thiết bị tối đa 50 ký tự.")
+            .When(x => x.Code != null);
     }
 }
 

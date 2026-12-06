@@ -32,7 +32,7 @@ public class TrainerRepository : GenericRepository<Trainer>, ITrainerRepository
             .AsQueryable();
 
         if (includeAvailabilities)
-            query = query.Include(t => t.Availabilities.OrderBy(a => a.StartAt));
+            query = query.Include(t => t.Availabilities.Where(a => !a.IsDeleted).OrderBy(a => a.StartAt));
 
         if (asNoTracking)
             query = query.AsNoTracking();
@@ -46,7 +46,7 @@ public class TrainerRepository : GenericRepository<Trainer>, ITrainerRepository
             .Include(t => t.User)
             .Include(t => t.Branch)
             .Include(t => t.Reviews)
-            .Include(t => t.Availabilities.Where(a => a.StartAt >= DateTime.UtcNow && !a.IsBooked))
+            .Include(t => t.Availabilities.Where(a => !a.IsDeleted && a.StartAt >= DateTime.UtcNow && !a.IsBooked))
             .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
     }
 

@@ -8,6 +8,7 @@ public class TrainerAvailability : BaseEntity
     public DateTime StartAt { get; set; }
     public DateTime EndAt { get; set; }
     public bool IsBooked { get; set; }
+    public bool IsDeleted { get; set; }
 
     // Navigation properties
     public Trainer Trainer { get; set; } = null!;

@@ -65,10 +65,10 @@ export const checkinsApi = {
       body: JSON.stringify({ cardCode, branchId, method }),
     }),
 
-  checkOutByCard: (cardCode: string) =>
+  checkOutByCard: (cardCode: string, branchId?: string) =>
     request<ApiCheckinOperationResultDto>('/checkins/card/checkout', {
       method: 'POST',
-      body: JSON.stringify({ cardCode }),
+      body: JSON.stringify({ cardCode, branchId: branchId || undefined }),
     }),
 
   checkInManual: (memberId: string, branchId: string | undefined, reason: string) =>

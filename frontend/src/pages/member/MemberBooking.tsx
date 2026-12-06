@@ -1525,7 +1525,7 @@ export function MemberPT() {
                     <CalendarDays size={18} /> Lịch Rảnh Của HLV {activeTrainerName}
                   </h2>
                   <span className="small muted">
-                    Chỉ các khung giờ cách hiện tại tối thiểu {db.settings.cancelDeadlineHours} giờ mới có thể đặt lịch
+                    Chỉ các khung giờ cách hiện tại tối thiểu 4 giờ mới có thể đặt lịch
                   </span>
                 </div>
 
@@ -1589,7 +1589,7 @@ export function MemberPT() {
                       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(185px, 1fr))', gap: 10 }}>
                         {list.map((s) => {
                           const taken = s.isBooked;
-                          const tooSoon = hoursUntil(s.startAt) < db.settings.cancelDeadlineHours;
+                          const tooSoon = hoursUntil(s.startAt) < 4;
                           const disabled = taken || tooSoon;
                           const isSel = slot === s.id;
                           const startMs = new Date(s.startAt).getTime();
@@ -1641,7 +1641,7 @@ export function MemberPT() {
                                 {taken ? (
                                   <span style={{ color: 'var(--red)', fontWeight: 600 }}>Đã có người đặt</span>
                                 ) : tooSoon ? (
-                                  <span style={{ color: 'var(--amber)', fontWeight: 600 }}>Sát giờ (&lt;2h)</span>
+                                  <span style={{ color: 'var(--amber)', fontWeight: 600 }}>Sát giờ (&lt;4h)</span>
                                 ) : isSel ? (
                                   <span style={{ color: 'var(--primary)', fontWeight: 700 }}>✓ Đang chọn</span>
                                 ) : (
@@ -1966,8 +1966,8 @@ export function MemberBookings() {
           const res = await bookingsApi.cancelClassBooking(target.id);
           toast(res.message, res.quotaRefunded ? 'success' : 'warning');
         } else {
-          await ptApi.cancelPtBooking(target.id);
-          toast('Đã hủy lịch hẹn PT thành công và hoàn lại buổi tập vào gói của bạn.', 'success');
+          const res = await ptApi.cancelPtBooking(target.id);
+          toast(res.message || 'Đã hủy lịch hẹn PT.', res.refunded ? 'success' : 'warning');
         }
         await loadMySchedule();
         emitAppDataChanged();

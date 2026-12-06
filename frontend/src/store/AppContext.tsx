@@ -53,7 +53,6 @@ export function mapApiUserToAppUser(apiUser: ApiUserDto, existing?: Partial<User
     dob: apiUser.dateOfBirth ? apiUser.dateOfBirth.slice(0, 10) : (existing?.dob ?? ''),
     address: apiUser.address ?? existing?.address ?? '',
     avatarColor: existing?.avatarColor ?? '#7c5cff',
-    avatarUrl: apiUser.avatarUrl ?? undefined,
     locked: apiUser.locked || apiUser.status === 'LOCKED',
     createdAt: apiUser.createdAt || existing?.createdAt || new Date().toISOString(),
     memberId: apiUser.memberId ?? existing?.memberId,

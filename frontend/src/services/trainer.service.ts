@@ -15,7 +15,6 @@ export interface TrainerItem {
   fullName: string;
   email: string;
   phone?: string;
-  avatarUrl?: string;
   branchName?: string;
   specialty?: string;
   experienceYears: number;
@@ -28,13 +27,11 @@ export interface TrainerItem {
 
 export interface UpdateTrainerProfilePayload {
   fullName?: string;
-  avatarUrl?: string;
   specialty?: string;
-  experienceYears?: number;
+  experienceYears: number;
   bio?: string;
   certifications?: string;
   phone?: string;
-  branchId?: string;
 }
 
 export interface AvailabilityPayload {

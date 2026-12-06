@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -23,7 +24,7 @@ public class MembersController : ApiControllerBase
     /// GET /api/members?search=
     /// </summary>
     [HttpGet]
-    [Authorize(Roles = "STAFF,ADMIN,TRAINER,Staff,Admin,Trainer")]
+    [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(IEnumerable<MemberDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IEnumerable<MemberDto>>> SearchMembers(
         [FromQuery] string? search,
@@ -38,7 +39,7 @@ public class MembersController : ApiControllerBase
     /// GET /api/members/{id}
     /// </summary>
     [HttpGet("{id:guid}")]
-    [Authorize(Roles = "STAFF,ADMIN,TRAINER,Staff,Admin,Trainer")]
+    [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(MemberDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<MemberDto>> GetMemberById(
         Guid id,
@@ -75,7 +76,10 @@ public class MembersController : ApiControllerBase
         [FromBody] UpdateMemberRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await _authService.UpdateMemberAsync(id, request, cancellationToken);
+        var callerRole = User.FindFirstValue(ClaimTypes.Role)
+            ?? User.FindFirstValue("role")
+            ?? string.Empty;
+        var updated = await _authService.UpdateMemberAsync(id, request, callerRole, cancellationToken);
         return Ok(updated);
     }
 }

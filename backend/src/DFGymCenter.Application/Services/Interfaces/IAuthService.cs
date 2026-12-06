@@ -20,5 +20,5 @@ public interface IAuthService
     Task<MemberDto> UpdateMemberByStaffAsync(Guid memberOrUserId, UpdateMemberByStaffRequest request, CancellationToken cancellationToken = default);
     Task<MemberDto> GetMemberByIdAsync(Guid idOrUserId, CancellationToken cancellationToken = default);
     Task<MemberDto> CreateMemberAsync(CreateMemberRequest request, CancellationToken cancellationToken = default);
-    Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, CancellationToken cancellationToken = default);
+    Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, string callerRole = "ADMIN", CancellationToken cancellationToken = default);
 }

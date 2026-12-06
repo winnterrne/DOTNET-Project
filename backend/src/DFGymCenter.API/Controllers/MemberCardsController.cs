@@ -34,7 +34,8 @@ public class MemberCardsController : ApiControllerBase
             return Unauthorized(new { message = "Vui lòng đăng nhập để xem thông tin thẻ hội viên." });
         }
 
-        var card = await _memberCardService.GetMyCardAsync(userId.Value, cancellationToken);
+        var role = GetCurrentUserRole();
+        var card = await _memberCardService.GetMyCardAsync(userId.Value, role, cancellationToken);
         return Ok(card);
     }
 

@@ -65,7 +65,7 @@ export const ptApi = {
 
   cancelPtBooking: (id: string, reason?: string) => {
     const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
-    return request<{ message: string }>(`/trainers/pt-bookings/${id}/cancel${qs}`, {
+    return request<{ refunded: boolean; status: string; message: string }>(`/trainers/pt-bookings/${id}/cancel${qs}`, {
       method: 'POST',
     });
   },

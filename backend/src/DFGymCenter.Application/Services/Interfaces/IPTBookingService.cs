@@ -1,6 +1,8 @@
+using DFGymCenter.Application.DTOs;
+
 namespace DFGymCenter.Application.Services.Interfaces;
 
 public interface IPTBookingService
 {
-    Task CancelPTBookingAsync(Guid bookingId, Guid currentUserId, string? reason = null, CancellationToken cancellationToken = default);
+    Task<CancelBookingResultDto> CancelPTBookingAsync(Guid bookingId, Guid currentUserId, string? reason = null, CancellationToken cancellationToken = default);
 }

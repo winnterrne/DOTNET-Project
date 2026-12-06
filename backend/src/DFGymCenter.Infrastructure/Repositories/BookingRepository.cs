@@ -214,6 +214,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
         Guid memberId,
         int year,
         int month,
+        Guid? membershipId = null,
         CancellationToken cancellationToken = default)
     {
         var monthStartLocal = new DateTime(year, month, 1, 0, 0, 0, DateTimeKind.Unspecified);
@@ -221,8 +222,8 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
         var fromUtc = monthStartLocal.Subtract(VietnamOffset);
         var toUtc = monthEndLocal.Subtract(VietnamOffset);
 
-        return await _context.Bookings
-            .CountAsync(b =>
+        var query = _context.Bookings
+            .Where(b =>
                 b.MemberId == memberId &&
                 b.Type == BookingType.Class &&
                 b.ClassSession != null &&
@@ -231,8 +232,14 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
                 (b.Status == BookingStatus.Confirmed ||
                  b.Status == BookingStatus.Attended ||
                  b.Status == BookingStatus.NoShow ||
-                 b.Status == BookingStatus.LateCancelled),
-                cancellationToken);
+                 b.Status == BookingStatus.LateCancelled));
+
+        if (membershipId.HasValue)
+        {
+            query = query.Where(b => b.MembershipId == membershipId.Value);
+        }
+
+        return await query.CountAsync(cancellationToken);
     }
 
     public async Task<int> CountConfirmedSeatsAsync(
@@ -384,5 +391,27 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
                         && b.Availability != null
                         && b.Availability.StartAt <= startThresholdUtc)
             .ToListAsync(cancellationToken);
+    }
+
+    public async Task<bool> HasAnyByAvailabilityIdAsync(
+        Guid availabilityId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Bookings
+            .AsNoTracking()
+            .AnyAsync(b => b.AvailabilityId == availabilityId, cancellationToken);
+    }
+
+    public async Task<bool> HasActiveByAvailabilityIdAsync(
+        Guid availabilityId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.Bookings
+            .AsNoTracking()
+            .AnyAsync(b => b.AvailabilityId == availabilityId
+                        && (b.Status == BookingStatus.Pending
+                            || b.Status == BookingStatus.Confirmed
+                            || b.Status == BookingStatus.Attended),
+                cancellationToken);
     }
 }

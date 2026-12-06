@@ -111,10 +111,10 @@ public class SessionRepository : GenericRepository<ClassSession>, ISessionReposi
             return true;
         }
 
-        // 2. Kiểm tra lịch dạy slot PT đã đặt (IsBooked = true)
+        // 2. Kiểm tra lịch dạy slot PT (chưa bị xóa)
         bool hasPtConflict = await _context.TrainerAvailabilities
             .AnyAsync(ta => ta.TrainerId == trainerId
-                         && ta.IsBooked
+                         && !ta.IsDeleted
                          && ta.StartAt < endAt
                          && ta.EndAt > startAt, cancellationToken);
 

@@ -74,28 +74,11 @@ public class AuthService : IAuthService
         if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6)
             throw new ValidationException("Mật khẩu phải có ít nhất 6 ký tự.");
 
-        // Chỉ cho phép đăng ký MEMBER hoặc TRAINER
+        // Chỉ cho phép tự đăng ký MEMBER
         var roleNormalized = (request.Role ?? "MEMBER").Trim().ToUpperInvariant();
-        if (roleNormalized != "MEMBER" && roleNormalized != "TRAINER")
+        if (roleNormalized != "MEMBER")
         {
-            throw new ValidationException("Chỉ cho phép tự đăng ký tài khoản với vai trò MEMBER hoặc TRAINER.");
-        }
-
-        var targetRole = roleNormalized == "TRAINER" ? UserRole.Trainer : UserRole.Member;
-
-        // Nếu đăng ký TRAINER thì bắt buộc phải có Branch_Id hợp lệ
-        if (targetRole == UserRole.Trainer)
-        {
-            if (!request.BranchId.HasValue || request.BranchId.Value == Guid.Empty)
-            {
-                throw new ValidationException("Đăng ký Huấn luyện viên (TRAINER) bắt buộc phải chọn Chi nhánh (Branch_Id).");
-            }
-
-            var branch = await _branchRepository.GetByIdAsync(request.BranchId.Value, cancellationToken);
-            if (branch == null)
-            {
-                throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {request.BranchId.Value}");
-            }
+            throw new ValidationException("Chỉ cho phép tự đăng ký tài khoản Hội viên (MEMBER). Tài khoản Huấn luyện viên hoặc Lễ tân phải do Quản trị viên cấp.");
         }
 
         var email = request.Email.Trim().ToLowerInvariant();
@@ -113,52 +96,37 @@ public class AuthService : IAuthService
             FullName = request.FullName.Trim(),
             PasswordHash = _tokenService.HashPassword(request.Password),
             Phone = request.Phone?.Trim(),
-            Role = targetRole,
+            Role = UserRole.Member,
             Status = UserStatus.Active,
             CreatedAt = DateTime.UtcNow
         };
 
         await _userRepository.AddAsync(user, cancellationToken);
 
-        if (targetRole == UserRole.Member)
+        var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
+        var dobUtc = request.DateOfBirth.HasValue
+            ? DateTime.SpecifyKind(request.DateOfBirth.Value.Date, DateTimeKind.Utc)
+            : (DateTime?)null;
+        var member = new Member
         {
-            var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
-            var member = new Member
-            {
-                UserId = user.Id,
-                Address = request.Address?.Trim(),
-                DateOfBirth = request.DateOfBirth,
-                Gender = request.Gender ?? "male"
-            };
+            UserId = user.Id,
+            Address = request.Address?.Trim(),
+            DateOfBirth = dobUtc,
+            Gender = request.Gender ?? "male"
+        };
 
-            var memberCard = new MemberCard
-            {
-                MemberId = member.Id,
-                CardCode = cardCode,
-                Status = "ACTIVE"
-            };
-
-            member.MemberCards.Add(memberCard);
-            user.Member = member;
-
-            await _memberRepository.AddAsync(member, cancellationToken);
-            await _context.MemberCards.AddAsync(memberCard, cancellationToken);
-        }
-        else if (targetRole == UserRole.Trainer)
+        var memberCard = new MemberCard
         {
-            var trainer = new Trainer
-            {
-                UserId = user.Id,
-                BranchId = request.BranchId!.Value,
-                Specialty = request.Specialty?.Trim() ?? "Gym, Fitness",
-                ExperienceYears = request.ExperienceYears,
-                Bio = request.Bio?.Trim(),
-                Certifications = request.Certifications?.Trim()
-            };
+            MemberId = member.Id,
+            CardCode = cardCode,
+            Status = "ACTIVE"
+        };
 
-            user.Trainer = trainer;
-            await _context.Trainers.AddAsync(trainer, cancellationToken);
-        }
+        member.MemberCards.Add(memberCard);
+        user.Member = member;
+
+        await _memberRepository.AddAsync(member, cancellationToken);
+        await _context.MemberCards.AddAsync(memberCard, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -223,8 +191,6 @@ public class AuthService : IAuthService
 
         user.FullName = request.FullName.Trim();
         user.Phone = request.Phone?.Trim();
-        if (request.AvatarUrl != null)
-            user.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
 
         if (user.Role == UserRole.Member)
         {
@@ -308,7 +274,10 @@ public class AuthService : IAuthService
 
         var userName = await GenerateUniqueUserNameAsync(request.UserName, email, cancellationToken);
 
-        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password;
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Trim().Length < 6)
+            throw new ValidationException("Vui lòng nhập mật khẩu khởi tạo (tối thiểu 6 ký tự).");
+
+        var rawPassword = request.Password.Trim();
 
         var user = new User
         {
@@ -542,9 +511,10 @@ public class AuthService : IAuthService
         var user = await _userRepository.GetByIdWithDetailsAsync(targetUserId, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy tài khoản với mã: {targetUserId}");
 
-        var newPassword = string.IsNullOrWhiteSpace(request.NewPassword) ? "123456" : request.NewPassword;
-        if (newPassword.Length < 6)
-            throw new ValidationException("Mật khẩu mới phải có ít nhất 6 ký tự.");
+        if (string.IsNullOrWhiteSpace(request.NewPassword) || request.NewPassword.Trim().Length < 6)
+            throw new ValidationException("Vui lòng nhập mật khẩu mới (tối thiểu 6 ký tự).");
+
+        var newPassword = request.NewPassword.Trim();
 
         user.PasswordHash = _tokenService.HashPassword(newPassword);
         _userRepository.Update(user);
@@ -644,7 +614,10 @@ public class AuthService : IAuthService
         if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
             userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
 
-        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password;
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Trim().Length < 6)
+            throw new ValidationException("Vui lòng nhập mật khẩu khởi tạo cho hội viên (tối thiểu 6 ký tự).");
+
+        var rawPassword = request.Password.Trim();
 
         var user = new User
         {
@@ -721,9 +694,10 @@ public class AuthService : IAuthService
         if (await _userRepository.EmailExistsAsync(email, cancellationToken))
             throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
 
-        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password.Trim();
-        if (rawPassword.Length < 6)
-            throw new ValidationException("Mật khẩu phải có ít nhất 6 ký tự.");
+        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Trim().Length < 6)
+            throw new ValidationException("Vui lòng nhập mật khẩu khởi tạo cho hội viên (tối thiểu 6 ký tự).");
+
+        var rawPassword = request.Password.Trim();
 
         var userName = await GenerateUniqueUserNameAsync(null, email, cancellationToken);
 
@@ -772,7 +746,7 @@ public class AuthService : IAuthService
         return MapToMemberDto(member);
     }
 
-    public async Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, CancellationToken cancellationToken = default)
+    public async Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, string callerRole = "ADMIN", CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.FullName))
             throw new ValidationException("Họ và tên hội viên không được để trống.");
@@ -808,12 +782,21 @@ public class AuthService : IAuthService
         if (!string.IsNullOrWhiteSpace(request.UserStatus))
         {
             var normalized = request.UserStatus.Trim().ToUpperInvariant();
-            member.User.Status = normalized switch
+            var desiredStatus = normalized switch
             {
                 "ACTIVE" => UserStatus.Active,
                 "LOCKED" => UserStatus.Locked,
                 _ => throw new ValidationException("Trạng thái tài khoản chỉ chấp nhận ACTIVE hoặc LOCKED.")
             };
+
+            var isAdmin = callerRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase);
+            if (!isAdmin && desiredStatus != member.User.Status)
+                throw new UnauthorizedAccessException("Chỉ Quản trị viên (Admin) mới có quyền khóa hoặc mở khóa tài khoản.");
+
+            if (isAdmin)
+            {
+                member.User.Status = desiredStatus;
+            }
         }
 
         _userRepository.Update(member.User);
@@ -871,14 +854,14 @@ public class AuthService : IAuthService
             CardCode = primaryCard?.CardCode,
             CardStatus = primaryCard?.Status,
             Address = m.Address,
-            DateOfBirth = m.DateOfBirth,
+            DateOfBirth = SchedulingHelpers.Utc(m.DateOfBirth),
             Gender = m.Gender,
             UserStatus = m.User.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
-            CreatedAt = m.User.CreatedAt,
+            CreatedAt = SchedulingHelpers.Utc(m.User.CreatedAt),
             CurrentPlanName = latestMembership?.Plan?.Name,
             MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
-            StartDate = latestMembership?.StartDate,
-            EndDate = latestMembership?.EndDate,
+            StartDate = SchedulingHelpers.Utc(latestMembership?.StartDate),
+            EndDate = SchedulingHelpers.Utc(latestMembership?.EndDate),
             RemainingSessions = m.Memberships
                 .Where(ms => ms.Status == MembershipStatus.Active)
                 .Sum(ms => ms.RemainingSessions)
@@ -909,16 +892,15 @@ public class AuthService : IAuthService
             UserName = user.UserName,
             FullName = user.FullName,
             Phone = user.Phone,
-            AvatarUrl = user.AvatarUrl,
             Role = roleStr,
             Status = user.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
-            CreatedAt = user.CreatedAt,
+            CreatedAt = SchedulingHelpers.Utc(user.CreatedAt),
             MemberId = user.Member?.Id,
             CardId = primaryCard?.Id,
             CardCode = primaryCard?.CardCode,
             CardStatus = primaryCard?.Status,
             Address = user.Member?.Address,
-            DateOfBirth = user.Member?.DateOfBirth,
+            DateOfBirth = SchedulingHelpers.Utc(user.Member?.DateOfBirth),
             Gender = user.Member?.Gender,
             BranchId = branchId,
             BranchName = branchName,

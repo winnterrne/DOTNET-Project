@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace DFGymCenter.API.Controllers;
 
 [Route("api/system-settings")]
-[Authorize(Roles = "Admin")]
+[Authorize(Roles = "ADMIN,Admin")]
 public class SystemSettingsController : ApiControllerBase
 {
     private readonly ISystemSettingService _settingService;

@@ -10,6 +10,7 @@ public class Payment : BaseEntity
     public string Method { get; set; } = "ZaloPay";
     public PaymentStatus Status { get; set; } = PaymentStatus.Completed;
     public string? GatewayTxnCode { get; set; }
+    public string? PaymentUrl { get; set; }
     public string? IdempotencyKey { get; set; }
     public string? FailureReason { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

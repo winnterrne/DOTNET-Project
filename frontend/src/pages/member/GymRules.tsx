@@ -395,24 +395,25 @@ export function GymRules() {
       </div>
 
       {/* Quy định bổ sung từ Quản trị viên (PostgreSQL) */}
-      {liveRules.length > 0 && (
-        <div className="card mb24" style={{ borderLeft: '4px solid var(--primary)' }}>
-          <div className="row between wrap mb12">
-            <div className="row" style={{ gap: 8 }}>
-              <ShieldAlert size={18} color="var(--primary)" />
-              <h3>Quy định cập nhật từ Quản trị viên ({liveRules.length})</h3>
+      {(() => {
+        const filteredLiveRules = liveRules.filter((r) => {
+          if (!matchesCategoryTab(r.category)) return false;
+          if (!search.trim()) return true;
+          const q = search.toLowerCase();
+          return r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q);
+        });
+        if (filteredLiveRules.length === 0) return null;
+        return (
+          <div className="card mb24" style={{ borderLeft: '4px solid var(--primary)' }}>
+            <div className="row between wrap mb12">
+              <div className="row" style={{ gap: 8 }}>
+                <ShieldAlert size={18} color="var(--primary)" />
+                <h3>Quy định cập nhật từ Quản trị viên ({filteredLiveRules.length})</h3>
+              </div>
+              <Badge color="purple" plain>Đồng bộ trực tiếp từ hệ thống</Badge>
             </div>
-            <Badge color="purple" plain>Đồng bộ trực tiếp từ hệ thống</Badge>
-          </div>
-          <div className="col" style={{ gap: 10 }}>
-            {liveRules
-              .filter((r) => {
-                if (!matchesCategoryTab(r.category)) return false;
-                if (!search.trim()) return true;
-                const q = search.toLowerCase();
-                return r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q);
-              })
-              .map((r) => (
+            <div className="col" style={{ gap: 10 }}>
+              {filteredLiveRules.map((r) => (
                 <div
                   key={r.id}
                   style={{
@@ -432,9 +433,10 @@ export function GymRules() {
                   <p className="small muted" style={{ lineHeight: 1.55 }}>{r.content}</p>
                 </div>
               ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Danh Sách Các Mục Quy Định Chi Tiết */}
       <div className="col" style={{ gap: 20 }}>

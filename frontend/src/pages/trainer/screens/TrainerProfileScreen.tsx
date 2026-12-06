@@ -70,14 +70,12 @@ export function TrainerProfileScreen() {
         experienceYears: +f.exp,
         bio: f.bio,
         certifications: trimmedCert,
-        branchId: f.branches[0],
       });
 
       const branchObj = branchesList.find((b) => b.id === f.branches[0]);
       updateCurrentUser({
         fullName: trimmedName || user!.fullName,
         phone: trimmedPhone,
-        branchId: f.branches[0],
         branchName: branchObj?.name ?? user!.branchName,
         trainer: {
           bio: f.bio,
@@ -148,18 +146,16 @@ export function TrainerProfileScreen() {
               <textarea className="input" value={f.bio} onChange={(e) => setF({ ...f, bio: e.target.value })} />
             </div>
             <div className="field full">
-              <label>Chi nhánh làm việc</label>
+              <label>Chi nhánh làm việc (Do Quản trị viên phân công)</label>
               <div className="chips">
-                {branchesList.map((b) => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className={`chip ${f.branches.includes(b.id) ? 'on' : ''}`}
-                    onClick={() => setF({ ...f, branches: [b.id] })}
-                  >
+                {branchesList.filter((b) => f.branches.includes(b.id)).map((b) => (
+                  <span key={b.id} className="chip on" style={{ cursor: 'default' }}>
                     {b.name}
-                  </button>
+                  </span>
                 ))}
+                {f.branches.length === 0 && (
+                  <span className="small muted">Chưa được phân công chi nhánh</span>
+                )}
               </div>
             </div>
           </div>

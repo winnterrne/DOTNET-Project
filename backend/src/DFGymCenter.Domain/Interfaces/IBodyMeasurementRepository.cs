@@ -29,4 +29,8 @@ public interface IBodyMeasurementRepository : IGenericRepository<BodyMeasurement
     Task<bool> HasAnyForMemberAsync(
         Guid memberId,
         CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<BodyMeasurement>> GetInitialMeasurementsByMemberIdAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default);
 }

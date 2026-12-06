@@ -31,21 +31,8 @@ export const Badge = ({ color = 'gray', children, plain }: { color?: string; chi
   <span className={`badge b-${color} ${plain ? 'plain' : ''}`}>{children}</span>
 );
 
-export function Avatar({ user, size }: { user?: Pick<User, 'fullName' | 'avatarColor' | 'avatarUrl'>; size?: 'sm' | 'lg' }) {
-  const [imgErr, setImgErr] = useState(false);
+export function Avatar({ user, size }: { user?: Pick<User, 'fullName' | 'avatarColor'>; size?: 'sm' | 'lg' }) {
   if (!user) return <div className={`avatar ${size ?? ''}`} style={{ background: '#333' }}>?</div>;
-  if (user.avatarUrl && !imgErr) {
-    return (
-      <div className={`avatar ${size ?? ''}`} style={{ padding: 0, overflow: 'hidden', background: user.avatarColor }}>
-        <img
-          src={user.avatarUrl}
-          alt={user.fullName}
-          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-          onError={() => setImgErr(true)}
-        />
-      </div>
-    );
-  }
   return (
     <div className={`avatar ${size ?? ''}`} style={{ background: `linear-gradient(135deg, ${user.avatarColor}, ${user.avatarColor}99)` }}>
       {initials(user.fullName)}

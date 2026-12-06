@@ -135,7 +135,7 @@ public class BranchService : IBranchService
     {
         if (!string.IsNullOrWhiteSpace(raw))
         {
-            var parts = raw.Split('-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var parts = raw.Split(['-', '–'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (parts.Length == 2 &&
                 TimeSpan.TryParse(parts[0], out var open) &&
                 TimeSpan.TryParse(parts[1], out var close))

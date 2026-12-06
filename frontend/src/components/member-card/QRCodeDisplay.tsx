@@ -51,6 +51,55 @@ function buildCode39Bars(rawValue: string): { width: number; bars: Array<{ x: nu
   return { width: x + 6, bars };
 }
 
+export interface BarcodeDisplayProps {
+  value: string;
+  width?: number;
+  height?: number;
+  status?: CardStatus;
+}
+
+export function BarcodeDisplay({
+  value,
+  width = 188,
+  height = 30,
+  status = 'ACTIVE',
+}: BarcodeDisplayProps) {
+  const isInactive = status === 'LOCKED' || status === 'LOST';
+  const barcode = buildCode39Bars(value);
+
+  return (
+    <div
+      className="col"
+      style={{
+        alignItems: 'center',
+        gap: 3,
+        background: '#ffffff',
+        borderRadius: 10,
+        padding: '6px 10px',
+        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.14)',
+        opacity: isInactive ? 0.45 : 1,
+        maxWidth: '100%',
+      }}
+    >
+      <svg
+        width={width}
+        height={height}
+        style={{ maxWidth: '100%', display: 'block' }}
+        viewBox={`0 0 ${barcode.width} 30`}
+        preserveAspectRatio="none"
+        aria-label={`Mã vạch Barcode 1D ${value}`}
+      >
+        {barcode.bars.map((b, idx) => (
+          <rect key={idx} x={b.x} y={2} width={b.w} height={26} fill="#0b0d17" />
+        ))}
+      </svg>
+      <span style={{ fontFamily: 'monospace', fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: '#0b0d17' }}>
+        {value}
+      </span>
+    </div>
+  );
+}
+
 export function QRCodeDisplay({
   value,
   size = 132,
@@ -58,7 +107,6 @@ export function QRCodeDisplay({
   showCaption = true,
 }: QRCodeDisplayProps) {
   const isInactive = status === 'LOCKED' || status === 'LOST';
-  const barcode = buildCode39Bars(value);
 
   return (
     <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
@@ -112,33 +160,11 @@ export function QRCodeDisplay({
       </div>
 
       {showCaption && (
-        <div
-          className="col"
-          style={{
-            alignItems: 'center',
-            gap: 3,
-            background: '#ffffff',
-            borderRadius: 8,
-            padding: '5px 8px',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.12)',
-            opacity: isInactive ? 0.45 : 1,
-          }}
-        >
-          <svg
-            width={Math.max(size + 28, 168)}
-            height={30}
-            viewBox={`0 0 ${barcode.width} 30`}
-            preserveAspectRatio="none"
-            aria-label={`Mã vạch Barcode 1D ${value}`}
-          >
-            {barcode.bars.map((b, idx) => (
-              <rect key={idx} x={b.x} y={2} width={b.w} height={26} fill="#0b0d17" />
-            ))}
-          </svg>
-          <span style={{ fontFamily: 'monospace', fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: '#0b0d17' }}>
-            {value}
-          </span>
-        </div>
+        <BarcodeDisplay
+          value={value}
+          width={Math.max(size + 28, 168)}
+          status={status}
+        />
       )}
     </div>
   );

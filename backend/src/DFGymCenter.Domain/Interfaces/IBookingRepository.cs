@@ -41,6 +41,7 @@ public interface IBookingRepository : IGenericRepository<Booking>
         Guid memberId,
         int year,
         int month,
+        Guid? membershipId = null,
         CancellationToken cancellationToken = default);
     Task<int> CountConfirmedSeatsAsync(
         Guid classSessionId,
@@ -74,5 +75,11 @@ public interface IBookingRepository : IGenericRepository<Booking>
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Booking>> GetPendingPtBookingsPastTimeoutAsync(
         DateTime startThresholdUtc,
+        CancellationToken cancellationToken = default);
+    Task<bool> HasAnyByAvailabilityIdAsync(
+        Guid availabilityId,
+        CancellationToken cancellationToken = default);
+    Task<bool> HasActiveByAvailabilityIdAsync(
+        Guid availabilityId,
         CancellationToken cancellationToken = default);
 }

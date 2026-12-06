@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid } from 'recharts';
 import {
   Save, Plus, Scale, Ruler, Percent, Dumbbell, Activity, Receipt, Wrench, QrCode, MapPin, Clock, Trash2,
@@ -9,7 +9,7 @@ import * as L from '../../store/logic';
 import { Avatar, Badge, Empty, Modal, PageHead, StatCard, Tabs } from '../../components/ui';
 import { formatPaymentMethod, reportLabel, eqLabel } from '../../components/labels';
 import { MemberCardWidget } from '../../components/member-card';
-import { fmtDate, fmtDateTime, fmtMoney, todayStr, calcBMI, bmiLabel, uid as genId, fmtTime } from '../../utils';
+import { fmtDate, fmtDateTime, fmtMoney, todayStr, toDateStr, calcBMI, bmiLabel, uid as genId, fmtTime } from '../../utils';
 import {
   bodyMeasurementsApi,
   type ApiBodyMeasurementDto,
@@ -45,7 +45,6 @@ export function MemberProfile() {
           dob: me.dateOfBirth ? me.dateOfBirth.slice(0, 10) : prev.dob,
           gender: (me.gender as User['gender']) || prev.gender,
           cardCode: me.cardCode ?? prev.cardCode,
-          avatarUrl: me.avatarUrl ?? prev.avatarUrl,
         }));
       })
       .catch(() => {});
@@ -67,7 +66,6 @@ export function MemberProfile() {
         address: f.address,
         dateOfBirth: f.dob || undefined,
         gender: f.gender || undefined,
-        avatarUrl: f.avatarUrl?.trim() ?? '',
       });
       updateCurrentUser({
         fullName: updated.fullName || f.fullName.trim(),
@@ -75,7 +73,6 @@ export function MemberProfile() {
         address: updated.address ?? f.address,
         dob: updated.dateOfBirth ? updated.dateOfBirth.slice(0, 10) : f.dob,
         gender: (updated.gender as User['gender']) || f.gender,
-        avatarUrl: updated.avatarUrl ?? undefined,
       });
       toast('Đã lưu hồ sơ', 'success');
     } catch (err) {
@@ -120,7 +117,6 @@ export function MemberProfile() {
             <div className="field"><label>Ngày sinh</label><input type="date" className="input" value={f.dob || ''} onChange={set('dob')} /></div>
             <div className="field"><label>Giới tính</label><select className="input" value={f.gender || ''} onChange={set('gender')}><option value="">— Chưa chọn —</option><option value="male">Nam</option><option value="female">Nữ</option><option value="other">Khác</option></select></div>
             <div className="field"><label>Địa chỉ</label><input className="input" value={f.address} onChange={set('address')} /></div>
-            <div className="field full"><label>Ảnh đại diện (Avatar URL)</label><input className="input" placeholder="https://example.com/avatar.jpg" value={f.avatarUrl || ''} onChange={set('avatarUrl')} /></div>
           </div>
           <div className="row mt16" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={save} id="profile-save"><Save size={16} /> Lưu thay đổi</button></div>
           <div className="divider" />
@@ -218,7 +214,7 @@ export function MemberProgress() {
       return apiMeasurements.map((m) => ({
         id: m.id,
         memberId: m.memberId,
-        date: m.measuredAt.slice(0, 10),
+        date: toDateStr(new Date(m.measuredAt)),
         weight: Number(m.weight),
         height: m.height ? Number(m.height) : 0,
         bmi: m.bmi ? Number(m.bmi) : 0,
@@ -314,10 +310,14 @@ export function MemberProgress() {
               <StatCard
                 icon={<Percent size={22} />}
                 label="Tỷ lệ mỡ cơ thể"
-                value={last.bodyFat != null ? `${last.bodyFat}%` : '—'}
+                value={last.bodyFat != null && last.bodyFat > 0 ? `${last.bodyFat}%` : '—'}
                 color="#dc2626"
                 trend={
-                  list.length > 1 && last.bodyFat != null
+                  list.length > 1 &&
+                  last.bodyFat != null &&
+                  last.bodyFat > 0 &&
+                  first.bodyFat != null &&
+                  first.bodyFat > 0
                     ? { v: `${delta('bodyFat') > 0 ? '+' : ''}${delta('bodyFat')}% mỡ`, up: delta('bodyFat') <= 0 }
                     : undefined
                 }
@@ -325,10 +325,14 @@ export function MemberProgress() {
               <StatCard
                 icon={<Dumbbell size={22} />}
                 label="Khối lượng cơ nạc"
-                value={last.muscleMass != null ? `${last.muscleMass} kg` : '—'}
+                value={last.muscleMass != null && last.muscleMass > 0 ? `${last.muscleMass} kg` : '—'}
                 color="#0d9488"
                 trend={
-                  list.length > 1 && last.muscleMass != null
+                  list.length > 1 &&
+                  last.muscleMass != null &&
+                  last.muscleMass > 0 &&
+                  first.muscleMass != null &&
+                  first.muscleMass > 0
                     ? { v: `${delta('muscleMass') > 0 ? '+' : ''}${delta('muscleMass')} kg cơ`, up: delta('muscleMass') >= 0 }
                     : undefined
                 }
@@ -991,7 +995,7 @@ function MetricModal({
         note: f.note,
         measuredAt: !f.date || f.date === todayStr()
           ? new Date().toISOString()
-          : new Date(`${f.date}T12:00:00`).toISOString(),
+          : new Date(`${f.date}T12:00:00+07:00`).toISOString(),
       });
       window.dispatchEvent(new Event('dfgym:measurements-changed'));
       toast('Đã lưu mốc đo chỉ số cơ thể thành công', 'success');
@@ -1298,18 +1302,27 @@ export function MemberPayments() {
     loadPayments();
   }, [loadPayments]);
 
+  const retryIdemKeysRef = useRef<Map<string, string>>(new Map());
+
   const handleRetryGateway = async (method: 'VNPAY' | 'ZALOPAY') => {
     if (!retryTarget) return;
     setRetrying(true);
     try {
+      const idemKey = `${retryTarget.membershipId}:${method}`;
+      let idempotencyKey = retryIdemKeysRef.current.get(idemKey);
+      if (!idempotencyKey) {
+        idempotencyKey = `${method}_${retryTarget.membershipId.slice(0, 8)}_${Date.now()}`;
+        retryIdemKeysRef.current.set(idemKey, idempotencyKey);
+      }
       const gw = await membershipPlansApi.processGatewayPayment({
         membershipId: retryTarget.membershipId,
         method,
-        idempotencyKey: `${method}_${retryTarget.membershipId.slice(0, 8)}_${Date.now()}`,
+        idempotencyKey,
         useSandbox: true,
-        mockSuccess: true,
+        mockSuccess: false,
       });
       if (gw.success && gw.paymentUrl) {
+        retryIdemKeysRef.current.delete(idemKey);
         setRetryTarget(null);
         window.location.href = gw.paymentUrl;
         return;
@@ -1342,8 +1355,8 @@ export function MemberPayments() {
               <tbody>
                 {apiPayments.map((p) => {
                   const st = p.status.toLowerCase();
-                  const color = st === 'completed' ? 'green' : st === 'pending' ? 'amber' : 'red';
-                  const label = st === 'completed' ? 'Thành công' : st === 'pending' ? 'Chờ xác nhận' : 'Thất bại';
+                  const color = st === 'completed' ? 'green' : st === 'pending' ? 'amber' : st === 'refunded' ? 'purple' : 'red';
+                  const label = st === 'completed' ? 'Thành công' : st === 'pending' ? 'Chờ xác nhận' : st === 'refunded' ? 'Đã hoàn tiền' : 'Thất bại';
                   return (
                     <tr key={p.id}>
                       <td className="small dim" style={{ fontFamily: 'monospace' }}>{(p.gatewayTxnCode || p.id).toUpperCase().slice(0, 22)}</td>

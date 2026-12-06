@@ -16,69 +16,31 @@ public class BackgroundJobService : IBackgroundJobService
     private readonly IAppDbContext _context;
     private readonly INotificationService _notificationService;
     private readonly IGymClassService _gymClassService;
+    private readonly IClassBookingService _classBookingService;
     private readonly ILogger<BackgroundJobService> _logger;
 
     public BackgroundJobService(
         IAppDbContext context,
         INotificationService notificationService,
         IGymClassService gymClassService,
+        IClassBookingService classBookingService,
         ILogger<BackgroundJobService> logger)
     {
         _context = context;
         _notificationService = notificationService;
         _gymClassService = gymClassService;
+        _classBookingService = classBookingService;
         _logger = logger;
     }
 
     public async Task<int> ProcessWaitlistCutoffAsync(CancellationToken cancellationToken = default)
     {
-        int cutoffHours = await GetIntSettingAsync("WAITLIST_CUTOFF_HOURS", DefaultWaitlistCutoffHours, cancellationToken);
-        var now = DateTime.UtcNow;
-        var cutoffLimit = now.AddHours(cutoffHours);
-
-        var waitingEntries = await _context.WaitlistEntries
-            .Include(w => w.Member)
-            .Include(w => w.ClassSession)
-                .ThenInclude(cs => cs.GymClass)
-            .Where(w => w.Status == "WAITING"
-                && w.ClassSession.Status != "CANCELLED"
-                && w.ClassSession.StartAt > now
-                && w.ClassSession.StartAt <= cutoffLimit)
-            .ToListAsync(cancellationToken);
-
-        if (waitingEntries.Count == 0)
+        var expiredCount = await _classBookingService.ProcessWaitlistCutoffAsync(cancellationToken);
+        if (expiredCount > 0)
         {
-            return 0;
+            _logger.LogInformation("WaitlistCutoffJob: Đã chuyển {Count} mục waitlist sang EXPIRED qua ClassBookingService.", expiredCount);
         }
-
-        foreach (var entry in waitingEntries)
-        {
-            entry.Status = "EXPIRED";
-        }
-
-        await _context.SaveChangesAsync(cancellationToken);
-
-        foreach (var entry in waitingEntries)
-        {
-            if (entry.Member == null) continue;
-
-            var className = entry.ClassSession?.GymClass?.Name ?? "Lớp học";
-            var startAtText = entry.ClassSession != null
-                ? SchedulingHelpers.Utc(entry.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("dd/MM/yyyy HH:mm")
-                : string.Empty;
-
-            await _notificationService.SendNotificationAsync(
-                entry.Member.UserId,
-                "Hết hạn danh sách chờ - Lớp đã đầy",
-                $"Lớp '{className}' lúc {startAtText} đã đủ sĩ số và sắp diễn ra. Rất tiếc danh sách chờ của bạn đã hết hạn.",
-                "WAITLIST_EXPIRED",
-                "WaitlistEntry",
-                entry.Id,
-                cancellationToken);
-        }
-
-        _logger.LogInformation("WaitlistCutoffJob: Đã chuyển {Count} mục waitlist sang EXPIRED (cutoff: {Hours}h).", waitingEntries.Count, cutoffHours);
-        return waitingEntries.Count;
+        return expiredCount;
     }
 
     public async Task<int> ProcessBookingRemindersAsync(CancellationToken cancellationToken = default)

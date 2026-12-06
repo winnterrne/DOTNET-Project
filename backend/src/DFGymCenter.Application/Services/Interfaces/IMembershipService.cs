@@ -15,10 +15,12 @@ public interface IMembershipService
     Task<(MembershipDto Membership, PaymentDto Payment)> PurchaseAsync(
         Guid userId,
         PurchaseMembershipRequest request,
+        string callerRole = "MEMBER",
         CancellationToken cancellationToken = default);
     Task<(MembershipDto Membership, PaymentDto Payment)> RetryPaymentAsync(
         Guid userId,
         Guid membershipId,
         RetryPaymentRequest request,
+        string callerRole = "MEMBER",
         CancellationToken cancellationToken = default);
 }

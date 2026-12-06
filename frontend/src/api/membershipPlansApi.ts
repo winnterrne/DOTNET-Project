@@ -57,7 +57,7 @@ export interface ApiMembershipDto {
   freezeCountUsed: number;
   freezeDaysUsed: number;
   status: 'Active' | 'Pending' | 'Frozen' | 'Expired' | 'Cancelled' | string;
-  payStatus: 'paid' | 'pending_payment' | string;
+  payStatus: 'paid' | 'pending_payment' | 'cancelled' | string;
   createdAt: string;
 }
 
@@ -74,7 +74,7 @@ export interface ApiPaymentDto {
   description: string;
   amount: number;
   method: string;
-  status: 'Completed' | 'Failed' | 'Pending' | string;
+  status: 'Completed' | 'Failed' | 'Pending' | 'Refunded' | string;
   gatewayTxnCode?: string | null;
   createdAt: string;
   paidAt?: string | null;

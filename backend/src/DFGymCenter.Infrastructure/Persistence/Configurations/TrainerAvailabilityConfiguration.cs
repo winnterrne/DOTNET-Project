@@ -27,6 +27,10 @@ public class TrainerAvailabilityConfiguration : IEntityTypeConfiguration<Trainer
             .HasColumnName("Is_Booked")
             .HasDefaultValue(false);
 
+        builder.Property(ta => ta.IsDeleted)
+            .HasColumnName("Is_Deleted")
+            .HasDefaultValue(false);
+
         builder.HasOne(ta => ta.Trainer)
             .WithMany(t => t.Availabilities)
             .HasForeignKey(ta => ta.TrainerId)

@@ -65,7 +65,11 @@ internal static class MembershipMappingHelpers
             FreezeCountUsed = approvedFreezes.Count,
             FreezeDaysUsed = approvedFreezes.Sum(f => f.Days),
             Status = m.Status.ToString(),
-            PayStatus = m.Status == MembershipStatus.Pending ? "pending_payment" : "paid",
+            PayStatus = m.Status == MembershipStatus.Pending
+                ? "pending_payment"
+                : m.Status == MembershipStatus.Cancelled
+                    ? "cancelled"
+                    : "paid",
             CreatedAt = firstPayment != null ? SchedulingHelpers.Utc(firstPayment.CreatedAt) : SchedulingHelpers.Utc(m.StartDate)
         };
     }

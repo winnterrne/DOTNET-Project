@@ -101,12 +101,12 @@ public class GymRuleService : IGymRuleService
     /// </summary>
     private async Task NotifyMembersForRuleAsync(GymRule rule, bool isNew, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
+        var todayVn = SchedulingHelpers.ToVietnamDate(DateTime.UtcNow);
 
         var activeMembershipsQuery = _context.Memberships
             .AsNoTracking()
             .Where(m => (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
-                        m.StartDate <= now && now <= m.EndDate);
+                        m.EndDate >= todayVn);
 
         if (rule.BranchId.HasValue)
         {
@@ -156,7 +156,7 @@ public class GymRuleService : IGymRuleService
         r.Content,
         r.Category,
         r.IsActive,
-        r.CreatedAt,
-        r.UpdatedAt
+        SchedulingHelpers.Utc(r.CreatedAt),
+        SchedulingHelpers.Utc(r.UpdatedAt)
     );
 }

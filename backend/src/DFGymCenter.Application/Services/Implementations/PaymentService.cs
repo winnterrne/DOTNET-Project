@@ -1,6 +1,8 @@
+using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using DFGymCenter.Application.Common.Interfaces;
+using DFGymCenter.Application.Common.Options;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
@@ -19,6 +21,7 @@ public class PaymentService : IPaymentService
     private readonly IMemberRepository _memberRepo;
     private readonly INotificationService _notificationService;
     private readonly ISystemSettingService _settingService;
+    private readonly PaymentSecurityOptions _paymentSecurityOptions;
     private readonly IUnitOfWork _unitOfWork;
 
     public PaymentService(
@@ -27,6 +30,7 @@ public class PaymentService : IPaymentService
         IMemberRepository memberRepo,
         INotificationService notificationService,
         ISystemSettingService settingService,
+        PaymentSecurityOptions paymentSecurityOptions,
         IUnitOfWork unitOfWork)
     {
         _paymentRepo = paymentRepo;
@@ -34,6 +38,7 @@ public class PaymentService : IPaymentService
         _memberRepo = memberRepo;
         _notificationService = notificationService;
         _settingService = settingService;
+        _paymentSecurityOptions = paymentSecurityOptions;
         _unitOfWork = unitOfWork;
     }
 
@@ -86,81 +91,84 @@ public class PaymentService : IPaymentService
         if (!Guid.TryParse(paymentIdStr, out var paymentId))
             throw new ValidationException("Mã giao dịch (paymentId) không hợp lệ.");
 
-        var payment = await _paymentRepo.GetByIdWithDetailsAsync(paymentId, ct)
-            ?? throw new NotFoundException($"Không tìm thấy giao dịch thanh toán: {paymentId}");
-
-        if (payment.Status == PaymentStatus.Completed)
+        return await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            return new PaymentCallbackResultDto(
-                true,
-                "Giao dịch đã được xử lý thành công trước đó.",
-                payment.Id,
-                payment.MembershipId,
-                payment.Status,
-                payment.Membership.Status,
-                AlreadyProcessed: true
-            );
-        }
+            var payment = await _paymentRepo.GetByIdWithDetailsAsync(paymentId, innerCt)
+                ?? throw new NotFoundException($"Không tìm thấy giao dịch thanh toán: {paymentId}");
 
-        var txnCode = GetParam(queryParams, "gatewayTxnCode", "vnp_TransactionNo", "transId");
-        var isSuccess = IsGatewaySuccess(queryParams);
-        var now = DateTime.UtcNow;
+            if (payment.Status == PaymentStatus.Completed)
+            {
+                return new PaymentCallbackResultDto(
+                    true,
+                    "Giao dịch đã được xử lý thành công trước đó.",
+                    payment.Id,
+                    payment.MembershipId,
+                    payment.Status,
+                    payment.Membership.Status,
+                    AlreadyProcessed: true
+                );
+            }
 
-        if (isSuccess)
-        {
-            payment.Status = PaymentStatus.Completed;
-            payment.PaidAt = now;
-            payment.GatewayTxnCode = string.IsNullOrWhiteSpace(txnCode) ? $"TXN-{now:yyyyMMddHHmmss}" : txnCode;
+            var txnCode = GetParam(queryParams, "gatewayTxnCode", "vnp_TransactionNo", "transId");
+            var isSuccess = IsGatewaySuccess(queryParams);
+            var now = DateTime.UtcNow;
 
-            payment.Membership.Status = MembershipStatus.Active;
-            payment.Membership.RemainingSessions = payment.Membership.Plan.PtSessions;
+            if (isSuccess)
+            {
+                payment.Status = PaymentStatus.Completed;
+                payment.PaidAt = now;
+                payment.GatewayTxnCode = string.IsNullOrWhiteSpace(txnCode) ? $"TXN-{now:yyyyMMddHHmmss}" : txnCode;
 
-            await _unitOfWork.SaveChangesAsync(ct);
+                payment.Membership.Status = MembershipStatus.Active;
+                payment.Membership.RemainingSessions = payment.Membership.Plan.PtSessions;
+
+                await _unitOfWork.SaveChangesAsync(innerCt);
+
+                await _notificationService.SendAsync(
+                    payment.Membership.Member.UserId,
+                    "PAYMENT_SUCCESS",
+                    "Thanh toán thành công",
+                    $"Gói {payment.Membership.Plan.Name} đã được kích hoạt thành công.",
+                    "Payment",
+                    payment.Id,
+                    innerCt);
+
+                return new PaymentCallbackResultDto(
+                    true,
+                    "Thanh toán thành công. Gói tập đã được kích hoạt.",
+                    payment.Id,
+                    payment.MembershipId,
+                    payment.Status,
+                    payment.Membership.Status,
+                    AlreadyProcessed: false
+                );
+            }
+
+            payment.Status = PaymentStatus.Failed;
+            if (!string.IsNullOrWhiteSpace(txnCode))
+                payment.GatewayTxnCode = txnCode;
+
+            await _unitOfWork.SaveChangesAsync(innerCt);
 
             await _notificationService.SendAsync(
                 payment.Membership.Member.UserId,
-                "PAYMENT_SUCCESS",
-                "Thanh toán thành công",
-                $"Gói {payment.Membership.Plan.Name} đã được kích hoạt thành công.",
+                "PAYMENT_FAILED",
+                "Thanh toán thất bại",
+                $"Giao dịch cho gói {payment.Membership.Plan.Name} không thành công. Bạn có thể thử thanh toán lại.",
                 "Payment",
                 payment.Id,
-                ct);
+                innerCt);
 
             return new PaymentCallbackResultDto(
-                true,
-                "Thanh toán thành công. Gói tập đã được kích hoạt.",
+                false,
+                "Thanh toán thất bại. Gói tập vẫn ở trạng thái chờ để bạn thử lại.",
                 payment.Id,
                 payment.MembershipId,
                 payment.Status,
                 payment.Membership.Status,
                 AlreadyProcessed: false
             );
-        }
-
-        payment.Status = PaymentStatus.Failed;
-        if (!string.IsNullOrWhiteSpace(txnCode))
-            payment.GatewayTxnCode = txnCode;
-
-        await _unitOfWork.SaveChangesAsync(ct);
-
-        await _notificationService.SendAsync(
-            payment.Membership.Member.UserId,
-            "PAYMENT_FAILED",
-            "Thanh toán thất bại",
-            $"Giao dịch cho gói {payment.Membership.Plan.Name} không thành công. Bạn có thể thử thanh toán lại.",
-            "Payment",
-            payment.Id,
-            ct);
-
-        return new PaymentCallbackResultDto(
-            false,
-            "Thanh toán thất bại. Gói tập vẫn ở trạng thái chờ để bạn thử lại.",
-            payment.Id,
-            payment.MembershipId,
-            payment.Status,
-            payment.Membership.Status,
-            AlreadyProcessed: false
-        );
+        }, IsolationLevel.Serializable, ct);
     }
 
     public async Task<CreatePaymentResultDto> RetryPaymentAsync(Guid memberId, Guid paymentId, CancellationToken ct = default)
@@ -233,9 +241,17 @@ public class PaymentService : IPaymentService
         return string.Equals(receivedSig, expectedSig, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string GetHashSecret()
-        => Environment.GetEnvironmentVariable("PAYMENT_HASH_SECRET")
-           ?? "DFGymCenter_Dev_Payment_Secret_2026";
+    private string GetHashSecret()
+    {
+        var secret = Environment.GetEnvironmentVariable("PAYMENT_HASH_SECRET");
+        if (!string.IsNullOrWhiteSpace(secret))
+            return secret;
+
+        if (!string.IsNullOrWhiteSpace(_paymentSecurityOptions.LegacyHashSecret))
+            return _paymentSecurityOptions.LegacyHashSecret;
+
+        throw new InvalidOperationException("Chưa cấu hình PAYMENT_HASH_SECRET hoặc PaymentSettings:LegacyHashSecret.");
+    }
 
     private static string ComputeHmacSha256(string data, string secret)
     {

@@ -41,13 +41,26 @@ public class ExceptionHandlingMiddleware
 
                 if (Guid.TryParse(userIdStr, out var userId))
                 {
-                    var userStatus = await dbContext.Users
+                    var userAuth = await dbContext.Users
                         .AsNoTracking()
                         .Where(u => u.Id == userId)
-                        .Select(u => (UserStatus?)u.Status)
+                        .Select(u => new { u.Status, u.Role })
                         .FirstOrDefaultAsync(context.RequestAborted);
 
-                    if (userStatus == UserStatus.Locked)
+                    if (userAuth == null)
+                    {
+                        context.Response.ContentType = "application/json";
+                        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                        await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                        {
+                            statusCode = (int)HttpStatusCode.Unauthorized,
+                            message = "Tài khoản không tồn tại hoặc phiên đăng nhập đã hết hiệu lực.",
+                            type = "UserNotFound"
+                        }));
+                        return;
+                    }
+
+                    if (userAuth.Status == UserStatus.Locked)
                     {
                         context.Response.ContentType = "application/json";
                         context.Response.StatusCode = (int)HttpStatusCode.Forbidden;
@@ -56,6 +69,22 @@ public class ExceptionHandlingMiddleware
                             statusCode = (int)HttpStatusCode.Forbidden,
                             message = "Tài khoản của bạn đã bị khóa (LOCKED). Mọi phiên truy cập đã bị từ chối.",
                             type = "AccountLocked"
+                        }));
+                        return;
+                    }
+
+                    var tokenRole = context.User.FindFirstValue(ClaimTypes.Role)
+                        ?? context.User.FindFirstValue("role");
+                    if (!string.IsNullOrWhiteSpace(tokenRole)
+                        && !string.Equals(tokenRole.Trim(), userAuth.Role.ToString(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.Response.ContentType = "application/json";
+                        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+                        await context.Response.WriteAsync(JsonSerializer.Serialize(new
+                        {
+                            statusCode = (int)HttpStatusCode.Unauthorized,
+                            message = "Vai trò tài khoản đã thay đổi. Vui lòng đăng nhập lại.",
+                            type = "RoleChanged"
                         }));
                         return;
                     }
@@ -132,8 +161,9 @@ public class JwtAuthenticationHandler : AuthenticationHandler<AuthenticationSche
 
         try
         {
-            var secretKey = _configuration["JwtSettings:Secret"]
-                ?? "DFGymCenter_SuperSecretKey_For_JwtAuthentication_2026_CleanArchitecture!";
+            var secretKey = _configuration["JwtSettings:Secret"];
+            if (string.IsNullOrWhiteSpace(secretKey))
+                return Task.FromResult(AuthenticateResult.Fail("JwtSettings:Secret chưa được cấu hình."));
             var issuer = _configuration["JwtSettings:Issuer"] ?? "DFGymCenter.API";
             var audience = _configuration["JwtSettings:Audience"] ?? "DFGymCenter.Client";
 

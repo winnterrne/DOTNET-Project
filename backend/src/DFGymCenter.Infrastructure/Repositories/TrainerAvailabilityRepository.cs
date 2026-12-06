@@ -14,7 +14,7 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
     public async Task<IEnumerable<TrainerAvailability>> GetByTrainerIdAsync(Guid trainerId, CancellationToken cancellationToken = default)
     {
         return await _context.TrainerAvailabilities
-            .Where(a => a.TrainerId == trainerId)
+            .Where(a => a.TrainerId == trainerId && !a.IsDeleted)
             .OrderBy(a => a.StartAt)
             .ToListAsync(cancellationToken);
     }
@@ -26,7 +26,7 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
         CancellationToken cancellationToken = default)
     {
         return await _context.TrainerAvailabilities
-            .Where(a => a.TrainerId == trainerId && a.StartAt >= start && a.EndAt <= end)
+            .Where(a => a.TrainerId == trainerId && !a.IsDeleted && a.StartAt >= start && a.EndAt <= end)
             .OrderBy(a => a.StartAt)
             .ToListAsync(cancellationToken);
     }
@@ -40,6 +40,7 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
     {
         return await _context.TrainerAvailabilities
             .AnyAsync(a => a.TrainerId == trainerId
+                        && !a.IsDeleted
                         && (!excludeId.HasValue || a.Id != excludeId.Value)
                         && a.StartAt < end
                         && a.EndAt > start,
@@ -53,7 +54,7 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
         CancellationToken cancellationToken = default)
     {
         var query = _context.TrainerAvailabilities
-            .Where(a => a.TrainerId == trainerId)
+            .Where(a => a.TrainerId == trainerId && !a.IsDeleted)
             .AsNoTracking();
 
         if (from.HasValue)
@@ -74,7 +75,7 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
         return await _context.TrainerAvailabilities
             .Include(a => a.Trainer).ThenInclude(t => t.User)
             .Include(a => a.Trainer).ThenInclude(t => t.Branch)
-            .FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(a => a.Id == id && !a.IsDeleted, cancellationToken);
     }
 
     public async Task<TrainerAvailability?> GetByIdAndTrainerIdAsync(
@@ -83,6 +84,6 @@ public class TrainerAvailabilityRepository : GenericRepository<TrainerAvailabili
         CancellationToken cancellationToken = default)
     {
         return await _context.TrainerAvailabilities
-            .FirstOrDefaultAsync(a => a.Id == id && a.TrainerId == trainerId, cancellationToken);
+            .FirstOrDefaultAsync(a => a.Id == id && a.TrainerId == trainerId && !a.IsDeleted, cancellationToken);
     }
 }

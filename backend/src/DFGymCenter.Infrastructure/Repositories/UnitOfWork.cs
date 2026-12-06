@@ -5,6 +5,7 @@ using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Interfaces;
 using DFGymCenter.Infrastructure.Persistence.Context;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace DFGymCenter.Infrastructure.Repositories;
 
@@ -39,7 +40,7 @@ public class UnitOfWork : IUnitOfWork
             
             notifyStaffAdmin = entries.Any(e =>
                 (e.State == EntityState.Added || e.State == EntityState.Modified) && 
-                (e.Entity is FreezeRequest || e.Entity is EquipmentIssue));
+                (e.Entity is FreezeRequest || e.Entity is EquipmentIssue || e.Entity is Checkin));
             
             notifyTrainers = entries.Any(e => 
             (e.State == EntityState.Added || e.State == EntityState.Modified) && e.Entity is Booking booking && booking.Type == BookingType.PersonalTrainer);
@@ -91,36 +92,58 @@ public class UnitOfWork : IUnitOfWork
             }
         }
         
-        var isOuter = _transactionDepth == 0;
-        _transactionDepth ++;
-        T result;
-
-        await using var transaction = await _context.Database.BeginTransactionAsync(isolationLevel, cancellationToken);
-
-        try
+        const int maxRetries = 3;
+        for (var attempt = 1; ; attempt++)
         {
-            result = await action(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            
-        }
-        catch
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            if(isOuter)
+            var isOuter = _transactionDepth == 0;
+            _transactionDepth++;
+            T result;
+
+            await using var transaction = await _context.Database.BeginTransactionAsync(isolationLevel, cancellationToken);
+
+            try
             {
-                ClearPendingRealtime();
+                result = await action(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
             }
-            throw;
+            catch (Exception ex) when (isOuter && attempt < maxRetries && IsSerializationFailure(ex))
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                ClearPendingRealtime();
+                _context.ChangeTracker.Clear();
+                await Task.Delay(Random.Shared.Next(15, 45) * attempt, cancellationToken);
+                continue;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                if (isOuter)
+                {
+                    ClearPendingRealtime();
+                }
+                throw;
+            }
+            finally
+            {
+                _transactionDepth--;
+            }
+
+            if (isOuter)
+            {
+                await FlushPendingRealtimeAsync(cancellationToken);
+            }
+            return result;
         }
-        finally
+    }
+
+    private static bool IsSerializationFailure(Exception ex)
+    {
+        for (Exception? curr = ex; curr != null; curr = curr.InnerException)
         {
-            _transactionDepth--;
+            if (curr is PostgresException { SqlState: "40001" })
+                return true;
         }
-        if(isOuter)
-        {
-            await FlushPendingRealtimeAsync(cancellationToken);
-        }
-        return result;
+        return false;
     }
 
     private void ClearPendingRealtime()

@@ -9,7 +9,11 @@ internal static class SchedulingHelpers
     public static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
 
     public static DateTime Utc(DateTime dt) =>
-        dt.Kind == DateTimeKind.Utc ? dt : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+        dt.Kind == DateTimeKind.Utc
+            ? dt
+            : dt.Kind == DateTimeKind.Local
+                ? dt.ToUniversalTime()
+                : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
 
     public static DateTime? Utc(DateTime? dt) =>
         dt.HasValue ? Utc(dt.Value) : null;

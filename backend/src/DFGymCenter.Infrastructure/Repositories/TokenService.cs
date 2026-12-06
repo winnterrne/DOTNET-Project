@@ -23,8 +23,9 @@ public class TokenService : ITokenService
 
     public (string Token, DateTime ExpiresAt) GenerateJwtToken(User user)
     {
-        var secretKey = _configuration["JwtSettings:Secret"]
-            ?? "DFGymCenter_SuperSecretKey_For_JwtAuthentication_2026_CleanArchitecture!";
+        var secretKey = _configuration["JwtSettings:Secret"];
+        if (string.IsNullOrWhiteSpace(secretKey))
+            throw new InvalidOperationException("Chưa cấu hình JwtSettings:Secret.");
         var issuer = _configuration["JwtSettings:Issuer"] ?? "DFGymCenter.API";
         var audience = _configuration["JwtSettings:Audience"] ?? "DFGymCenter.Client";
         var expiryHours = int.TryParse(_configuration["JwtSettings:ExpiryHours"], out var h) ? h : 24;
@@ -74,10 +75,10 @@ public class TokenService : ITokenService
 
     public bool VerifyPassword(string password, string passwordHash)
     {
-        if (string.IsNullOrWhiteSpace(passwordHash))
+        if (string.IsNullOrWhiteSpace(passwordHash) || !passwordHash.StartsWith("PBKDF2$", StringComparison.Ordinal))
             return false;
 
-        if (passwordHash.StartsWith("PBKDF2$"))
+        try
         {
             var parts = passwordHash.Split('$');
             if (parts.Length != 4) return false;
@@ -95,8 +96,9 @@ public class TokenService : ITokenService
 
             return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
         }
-
-        // Hỗ trợ trường hợp mật khẩu thuần từ dữ liệu test cũ (nếu có)
-        return password == passwordHash;
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 }

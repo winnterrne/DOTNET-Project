@@ -19,7 +19,6 @@ export interface User {
   dob: string;
   address: string;
   avatarColor: string;
-  avatarUrl?: string;
   locked: boolean;
   createdAt: string;
   branchId?: string; // receptionist work branch

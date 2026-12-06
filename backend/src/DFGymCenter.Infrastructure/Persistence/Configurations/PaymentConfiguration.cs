@@ -32,6 +32,10 @@ public class PaymentConfiguration : IEntityTypeConfiguration<Payment>
             .HasColumnName("Gateway_Txn_Code")
             .HasMaxLength(150);
 
+        builder.Property(p => p.PaymentUrl)
+            .HasColumnName("Payment_Url")
+            .HasMaxLength(2000);
+
         builder.Property(p => p.IdempotencyKey)
             .HasColumnName("Idempotency_Key")
             .HasMaxLength(150);

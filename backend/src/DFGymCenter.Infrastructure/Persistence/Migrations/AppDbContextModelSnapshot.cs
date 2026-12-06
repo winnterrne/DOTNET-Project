@@ -245,7 +245,9 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CardId");
 
-                    b.HasIndex("MemberId");
+                    b.HasIndex("MemberId")
+                        .IsUnique()
+                        .HasFilter("\"Check_Out_At\" IS NULL");
 
                     b.HasIndex("RecordedBy");
 
@@ -981,6 +983,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("Paid_At");
 
+                    b.Property<string>("PaymentUrl")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("Payment_Url");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -1197,6 +1204,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("Is_Booked");
 
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("Is_Deleted");
+
                     b.Property<DateTime>("StartAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("Start_At");
@@ -1217,11 +1230,6 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
-
-                    b.Property<string>("AvatarUrl")
-                        .HasMaxLength(500)
-                        .HasColumnType("character varying(500)")
-                        .HasColumnName("Avatar_Url");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")

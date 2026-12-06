@@ -97,14 +97,17 @@ public class ReportService : IReportService
             ? memberships.Select(m => m.MemberId).Distinct().ToHashSet()
             : (await _memberRepository.GetAllIdsAsync(cancellationToken)).ToHashSet();
 
+        static DateTime ToVnDateOrDate(DateTime dt) =>
+            dt.TimeOfDay == TimeSpan.Zero ? dt.Date : SchedulingHelpers.ToVietnamDate(dt);
+
         bool ActiveOn(Guid memberId, DateTime date) =>
             memberships.Any(m =>
                 m.MemberId == memberId &&
                 (m.Status == MembershipStatus.Active ||
                  m.Status == MembershipStatus.Frozen ||
                  (date < todayVn && m.Status == MembershipStatus.Expired)) &&
-                m.StartDate.Date <= date &&
-                date <= m.EndDate.Date);
+                ToVnDateOrDate(m.StartDate) <= date &&
+                date <= ToVnDateOrDate(m.EndDate));
 
         var activeMembersNow = memberIds.Count(id => ActiveOn(id, todayVn));
 
@@ -120,7 +123,7 @@ public class ReportService : IReportService
         var renewedMembersCount = gymMemberGroups.Count(g => g.Count() > 1 || g.Any(m => m.RenewedFromId.HasValue));
         var eligibleRenewalCount = gymMemberGroups.Count(g =>
             g.Count() > 1 ||
-            g.Any(m => m.RenewedFromId.HasValue || m.EndDate.Date < todayVn || m.Status == MembershipStatus.Expired));
+            g.Any(m => m.RenewedFromId.HasValue || ToVnDateOrDate(m.EndDate) < todayVn || m.Status == MembershipStatus.Expired));
         var renewalRate = eligibleRenewalCount > 0
             ? Math.Round((double)renewedMembersCount / eligibleRenewalCount * 100, 1)
             : 0;
@@ -215,8 +218,8 @@ public class ReportService : IReportService
                     m.MemberId == id &&
                     m.Status != MembershipStatus.Pending &&
                     m.Status != MembershipStatus.Cancelled &&
-                    m.StartDate.Date > ms &&
-                    m.StartDate.Date <= end));
+                    ToVnDateOrDate(m.StartDate) > ms &&
+                    ToVnDateOrDate(m.StartDate) <= end));
 
             var newMembers = memberIds.Count(id =>
             {
@@ -224,7 +227,9 @@ public class ReportService : IReportService
                     .Where(m => m.MemberId == id && m.Status != MembershipStatus.Pending && m.Status != MembershipStatus.Cancelled)
                     .OrderBy(m => m.StartDate)
                     .FirstOrDefault();
-                return first != null && first.StartDate.Date >= ms && first.StartDate.Date <= me;
+                if (first == null) return false;
+                var firstVn = ToVnDateOrDate(first.StartDate);
+                return firstVn >= ms && firstVn <= me;
             });
 
             var rate = activeStart.Count > 0 ? Math.Round((double)lost / activeStart.Count * 100, 1) : 0;
@@ -234,8 +239,8 @@ public class ReportService : IReportService
         var activeMs = memberships
             .Where(m =>
                 (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
-                m.StartDate.Date <= todayVn &&
-                todayVn <= m.EndDate.Date)
+                ToVnDateOrDate(m.StartDate) <= todayVn &&
+                todayVn <= ToVnDateOrDate(m.EndDate))
             .ToList();
         var planUsage = activeMs
             .GroupBy(m => m.Plan.Name)

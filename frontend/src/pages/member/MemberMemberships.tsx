@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Snowflake, RefreshCw, Dumbbell, Crown, CreditCard, History, Gift, MapPin } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
@@ -78,6 +78,7 @@ export function MemberMemberships() {
   const [localBranchPick, setLocalBranchPick] = useState<{ plan: MembershipPlan | PTPlan; kind: 'ms' | 'pt' } | null>(null);
   const [apiBranchPick, setApiBranchPick] = useState<ApiMembershipPlanDto | null>(null);
   const [freezeFor, setFreezeFor] = useState<string | null>(null);
+  const idempotencyKeysRef = useRef<Map<string, string>>(new Map());
 
   const loadFromApi = useCallback(async (silent = false) => {
     if (!getAuthToken()) {
@@ -119,8 +120,8 @@ export function MemberMemberships() {
 
   // Derived API data
   const today = todayStr();
-  const apiMsCatalog = useMemo(() => apiPlans.filter((p) => p.planType.toUpperCase() !== 'PT'), [apiPlans]);
-  const apiPtCatalog = useMemo(() => apiPlans.filter((p) => p.planType.toUpperCase() === 'PT'), [apiPlans]);
+  const apiMsCatalog = useMemo(() => apiPlans.filter((p) => p.isActive !== false && p.planType.toUpperCase() !== 'PT'), [apiPlans]);
+  const apiPtCatalog = useMemo(() => apiPlans.filter((p) => p.isActive !== false && p.planType.toUpperCase() === 'PT'), [apiPlans]);
   const apiGymList = useMemo(
     () =>
       apiMemberships
@@ -179,17 +180,27 @@ export function MemberMemberships() {
           deferPayment: true,
         });
         targetMembershipId = created.membership.id;
+        setApiPay((prev) => (prev ? { ...prev, retryId: targetMembershipId } : null));
+      }
+
+      const gwMethod = method === 'vnpay' ? 'VNPAY' : 'ZALOPAY';
+      const idemMapKey = `${targetMembershipId}:${gwMethod}`;
+      let idempotencyKey = idempotencyKeysRef.current.get(idemMapKey);
+      if (!idempotencyKey) {
+        idempotencyKey = `${gwMethod}_${targetMembershipId.slice(0, 8)}_${Date.now()}`;
+        idempotencyKeysRef.current.set(idemMapKey, idempotencyKey);
       }
 
       const gw = await membershipPlansApi.processGatewayPayment({
         membershipId: targetMembershipId,
-        method: method === 'vnpay' ? 'VNPAY' : 'ZALOPAY',
-        idempotencyKey: `${method.toUpperCase()}_${targetMembershipId.slice(0, 8)}_${Date.now()}`,
+        method: gwMethod,
+        idempotencyKey,
         useSandbox: true,
-        mockSuccess: true,
+        mockSuccess: false,
       });
 
       if (gw.success && gw.paymentUrl) {
+        idempotencyKeysRef.current.delete(idemMapKey);
         setApiPay(null);
         window.location.href = gw.paymentUrl;
         return;
@@ -434,10 +445,13 @@ export function MemberMemberships() {
                 <div className="grid g-auto">
                   {apiPtList.map((p) => {
                     const used = Math.max(0, p.totalPtSessions - p.remainingSessions);
-                    const expired = p.payStatus === 'paid' && p.endDate.slice(0, 10) < today;
+                    const isCancelled = p.payStatus === 'cancelled' || p.status.toLowerCase() === 'cancelled';
+                    const isPending = p.payStatus === 'pending_payment' || p.status.toLowerCase() === 'pending';
+                    const expired = p.payStatus === 'paid' && !isCancelled && p.endDate.slice(0, 10) < today;
                     const usedUp = p.remainingSessions <= 0;
                     const label: [string, string] =
-                      p.payStatus === 'pending_payment' ? ['Chờ thanh toán', 'amber']
+                      isCancelled ? ['Đã hủy', 'red']
+                        : isPending ? ['Chờ thanh toán', 'amber']
                         : expired ? ['Hết thời hạn', 'gray']
                         : usedUp ? ['Đã dùng hết', 'gray']
                         : !apiHasValidGym ? ['Bảo lưu', 'purple']
@@ -446,7 +460,7 @@ export function MemberMemberships() {
                     return (
                       <div className="card" key={p.id} style={{ background: 'rgba(0,209,178,.05)' }}>
                         <div className="row between"><b>{p.planName}</b><Badge color={label[1]}>{label[0]}</Badge></div>
-                        {p.payStatus === 'paid' ? (
+                        {p.payStatus === 'paid' && !isCancelled ? (
                           <>
                             <div className="row between mt16 small"><span className="muted">Đã dùng</span><b>{used}/{p.totalPtSessions} buổi</b></div>
                             <div className="mt8"><Progress value={p.totalPtSessions ? (used / p.totalPtSessions) * 100 : 0} color="linear-gradient(90deg,#00d1b2,#3fa9ff)" /></div>
@@ -455,7 +469,7 @@ export function MemberMemberships() {
                               <div className="small mt8" style={{ color: '#b8a6ff' }}>Buổi còn lại được bảo lưu, dùng lại khi bạn có gói hội viên hiệu lực.</div>
                             )}
                           </>
-                        ) : planObj ? (
+                        ) : isPending && planObj ? (
                           <button
                             className="btn primary sm mt16"
                             onClick={() => setApiPay({
@@ -778,13 +792,16 @@ function FreezeModal({
   const localPlan = localMs ? L.planById(db, localMs.planId)! : null;
 
   const endDateStr = apiMembership ? apiMembership.endDate.slice(0, 10) : localMs!.endDate;
+  const startDateStr = apiMembership ? apiMembership.startDate.slice(0, 10) : localMs!.startDate;
+  const tomorrowStr = addDays(todayStr(), 1);
+  const minStartStr = startDateStr > tomorrowStr ? startDateStr : tomorrowStr;
   const maxTimes = apiMembership ? apiMembership.maxFreezeTimes : localPlan!.maxFreezeTimes;
   const usedTimes = apiMembership ? apiMembership.freezeCountUsed : localMs!.freezeCountUsed;
   const maxDays = apiMembership ? apiMembership.maxFreezeDays : localPlan!.maxFreezeDays;
   const usedDays = apiMembership ? apiMembership.freezeDaysUsed : localMs!.freezeDaysUsed;
   const remainDays = Math.max(0, maxDays - usedDays);
 
-  const [start, setStart] = useState(addDays(todayStr(), 1));
+  const [start, setStart] = useState(minStartStr);
   const [days, setDays] = useState(Math.min(7, Math.max(1, remainDays)));
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -834,7 +851,7 @@ function FreezeModal({
         <div className="card" style={{ padding: 14 }}><div className="small muted">Hạn mới dự kiến</div><b style={{ fontSize: 16 }}>{fmtDate(addDays(endDateStr, days))}</b></div>
       </div>
       <div className="form-grid">
-        <div className="field"><label>Bắt đầu từ</label><input type="date" className="input" min={addDays(todayStr(), 1)} max={endDateStr} value={start} onChange={(e) => setStart(e.target.value)} id="freeze-start" /></div>
+        <div className="field"><label>Bắt đầu từ</label><input type="date" className="input" min={minStartStr} max={endDateStr} value={start} onChange={(e) => setStart(e.target.value)} id="freeze-start" /></div>
         <div className="field"><label>Số ngày (tối đa {remainDays})</label><input type="number" className="input" min={1} max={Math.max(1, remainDays)} value={days} onChange={(e) => setDays(+e.target.value)} id="freeze-days" /></div>
         <div className="field full"><label>Lý do</label><textarea className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="VD: Đi công tác, ốm..." id="freeze-reason" /></div>
       </div>

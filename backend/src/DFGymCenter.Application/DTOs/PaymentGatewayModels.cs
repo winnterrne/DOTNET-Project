@@ -25,8 +25,8 @@ public class ProcessPaymentRequest
     public Guid MembershipId { get; set; }
     public string Method { get; set; } = "ZaloPay";
     public string IdempotencyKey { get; set; } = string.Empty;
-    public bool MockSuccess { get; set; } = true;
-    public bool UseSandbox { get; set; } = false;
+    public bool MockSuccess { get; set; } = false;
+    public bool UseSandbox { get; set; } = true;
     public string? IpAddr { get; set; }
 }
 
