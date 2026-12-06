@@ -1,16 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Snowflake, RefreshCw, Dumbbell, Crown, CreditCard, History, Gift, MapPin } from 'lucide-react';
+import { CalendarDays, Check, Snowflake, RefreshCw, Dumbbell, Crown, CreditCard, History, Gift, MapPin } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
 import { Badge, Modal, PageHead, PaymentModal, Tabs, Empty, Progress } from '../../components/ui';
 import { mStatusLabel, reqLabel } from '../../components/labels';
-import { fmtDate, fmtMoney, addDays, todayStr, diffDays, fmtDateTime } from '../../utils';
+import {
+  fmtDate,
+  fmtMoney,
+  addDays,
+  todayStr,
+  diffDays,
+  fmtDateTime,
+  getVietnamYearMonth,
+} from '../../utils';
 import {
   membershipPlansApi,
   type ApiMembershipPlanDto,
   type ApiMembershipDto,
   type ApiFreezeRequestDto,
 } from '../../api/membershipPlansApi';
+import { bookingsApi, type ApiMyScheduleSummaryDto } from '../../api/bookingsApi';
 import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { ptApi, type ApiPtBalanceDto } from '../../api/ptApi';
 import { emitAppDataChanged, subscribeRealtimeRefresh } from '../../api/notificationsApi';
@@ -71,6 +80,7 @@ export function MemberMemberships() {
   const [apiMemberships, setApiMemberships] = useState<ApiMembershipDto[]>([]);
   const [apiFreezes, setApiFreezes] = useState<ApiFreezeRequestDto[]>([]);
   const [apiPtBalance, setApiPtBalance] = useState<ApiPtBalanceDto | null>(null);
+  const [apiSchedule, setApiSchedule] = useState<ApiMyScheduleSummaryDto | null>(null);
 
   // Modals
   const [localPay, setLocalPay] = useState<LocalPay | null>(null);
@@ -87,18 +97,20 @@ export function MemberMemberships() {
     }
     if (!silent) setLoading(true);
     try {
-      const [plans, branches, memberships, freezes, ptBal] = await Promise.all([
+      const [plans, branches, memberships, freezes, ptBal, schedule] = await Promise.all([
         membershipPlansApi.getAll(),
         branchesApi.getAll(),
         membershipPlansApi.getMyMemberships(),
         membershipPlansApi.getMyFreezeRequests(),
         ptApi.getPtBalance().catch(() => null),
+        bookingsApi.getMySchedule().catch(() => null),
       ]);
       setApiPlans(plans);
       setApiBranches(branches);
       setApiMemberships(memberships);
       setApiFreezes(freezes);
       setApiPtBalance(ptBal);
+      setApiSchedule(schedule);
       setApiMode(true);
     } catch (err) {
       if (isApiNetworkError(err)) {
@@ -119,7 +131,7 @@ export function MemberMemberships() {
   }, [loadFromApi]);
 
   // Derived API data
-  const today = todayStr();
+  const [today] = useState(() => todayStr());
   const apiMsCatalog = useMemo(() => apiPlans.filter((p) => p.isActive !== false && p.planType.toUpperCase() !== 'PT'), [apiPlans]);
   const apiPtCatalog = useMemo(() => apiPlans.filter((p) => p.isActive !== false && p.planType.toUpperCase() === 'PT'), [apiPlans]);
   const apiGymList = useMemo(
@@ -148,6 +160,31 @@ export function MemberMemberships() {
     [apiValidGymList],
   );
   const apiHasValidGym = !!apiLatestValidGym;
+
+  const [fallbackYm] = useState(() => getVietnamYearMonth(new Date()));
+  const currentYear = apiSchedule?.currentYear || fallbackYm.year;
+  const currentMonth = apiSchedule?.currentMonth || fallbackYm.month;
+  const currentMonthClassQuota = useMemo(() => {
+    if (!apiSchedule) return null;
+    const fromList = apiSchedule.monthlyQuotas?.find(
+      (q) => q.year === currentYear && q.month === currentMonth,
+    );
+    if (fromList) return fromList;
+    if (!apiSchedule.activeMembershipId) return null;
+    return {
+      year: currentYear,
+      month: currentMonth,
+      membershipId: apiSchedule.activeMembershipId,
+      planName: apiSchedule.activePlanName,
+      membershipStatus: apiSchedule.membershipStatus,
+      maxBookingsPerMonth: apiSchedule.maxBookingsPerMonth,
+      usedBookings: apiSchedule.usedBookingsThisMonth,
+      remainingBookings:
+        apiSchedule.remainingBookingsThisMonth ??
+        Math.max(0, apiSchedule.maxBookingsPerMonth - apiSchedule.usedBookingsThisMonth),
+      isUnlimited: apiSchedule.isUnlimitedBookingsThisMonth,
+    };
+  }, [apiSchedule, currentYear, currentMonth]);
 
   // Derived Local data
   const ms = db.memberships.filter((m) => m.memberId === uid).sort((a, b) => b.startDate.localeCompare(a.startDate));
@@ -308,13 +345,62 @@ export function MemberMemberships() {
 
       {tab === 'mine' && (
         <div className="col" style={{ gap: 18 }}>
-          <div className="grid g3">
+          <div className="grid g4">
             <div className="card">
               <div className="small muted">Buổi PT khả dụng</div>
               <div style={{ fontSize: 30, fontWeight: 800 }} className="grad-text">{balance.total}</div>
               <div className="row small muted mt8">
-                <Gift size={14} /> {balance.free} tặng kèm (dùng trước) · <Dumbbell size={14} /> {balance.pkg} từ gói PT
+                <Gift size={14} /> {balance.free} tặng kèm  · <Dumbbell size={14} /> {balance.pkg} từ gói PT
               </div>
+            </div>
+            <div className="card">
+              <div className="small muted">Lớp nhóm khả dụng (Tháng {currentMonth}/{currentYear})</div>
+              {apiMode ? (
+                currentMonthClassQuota ? (
+                  <>
+                    <div style={{ fontSize: 30, fontWeight: 800, color: '#3fa9ff' }}>
+                      {currentMonthClassQuota.isUnlimited
+                        ? '∞'
+                        : `${currentMonthClassQuota.remainingBookings ?? 0}/${currentMonthClassQuota.maxBookingsPerMonth}`}
+                    </div>
+                    <div className="row small muted mt8">
+                      <CalendarDays size={14} />{' '}
+                      {currentMonthClassQuota.isUnlimited
+                        ? `Không giới hạn · Đã dùng ${currentMonthClassQuota.usedBookings} lượt tháng ${currentMonth}`
+                        : `Đã dùng ${currentMonthClassQuota.usedBookings}/${currentMonthClassQuota.maxBookingsPerMonth} lượt`}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 30, fontWeight: 800 }}>0</div>
+                    <div className="small muted mt8">Chưa có gói hiệu lực trong tháng {currentMonth}/{currentYear}</div>
+                  </>
+                )
+              ) : (() => {
+                const localPlan = current ? L.planById(db, current.planId) : undefined;
+                if (!localPlan) {
+                  return (
+                    <>
+                      <div style={{ fontSize: 30, fontWeight: 800 }}>0</div>
+                      <div className="small muted mt8">Chưa có gói hội viên hiệu lực</div>
+                    </>
+                  );
+                }
+                const limit = localPlan.classBookingsPerWeek;
+                const usedThisMonth = db.classBookings.filter(
+                  (b) => b.memberId === uid && ['booked', 'waitlist', 'attended', 'no_show'].includes(b.status),
+                ).length;
+                return (
+                  <>
+                    <div style={{ fontSize: 30, fontWeight: 800, color: '#3fa9ff' }}>
+                      {limit ? `${limit}/tuần` : '∞'}
+                    </div>
+                    <div className="small muted mt8">
+                      {limit ? `Chế độ offline · Đã đặt ${usedThisMonth} lượt` : 'Không giới hạn lớp nhóm'}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
             <div className="card">
               <div className="small muted">Hạn gói hội viên</div>
@@ -345,16 +431,31 @@ export function MemberMemberships() {
           </div>
 
           <div className="card">
-            <div className="card-head"><h2><History size={18} /> Gói hội viên & lịch sử</h2></div>
+            <div className="card-head">
+              <h2>
+                <History size={18} /> Gói hội viên & lịch sử
+                {(apiMode ? apiGymList.length : ms.length) > 0 && ` (${apiMode ? apiGymList.length : ms.length})`}
+              </h2>
+              {(apiMode ? apiGymList.length : ms.length) > 5 && (
+                <span className="small muted">Hiển thị 5 dòng · Cuộn để xem thêm</span>
+              )}
+            </div>
             {apiMode ? (
               apiGymList.length === 0 ? <Empty text="Bạn chưa mua gói nào" /> : (
-                <div className="table-wrap">
+                <div
+                  className="table-wrap"
+                  style={apiGymList.length > 5 ? { maxHeight: 332, overflowY: 'auto' } : undefined}
+                >
                   <table>
-                    <thead><tr><th>Gói</th><th>Thời hạn</th><th>Phạm vi</th><th>PT tặng</th><th>Freeze</th><th>Trạng thái</th><th></th></tr></thead>
+                    <thead style={{ position: 'sticky', top: 0, zIndex: 1 }}>
+                      <tr><th>Gói</th><th>Thời hạn</th><th>Phạm vi</th><th>Lớp nhóm</th><th>PT tặng</th><th>Freeze</th><th>Trạng thái</th><th></th></tr>
+                    </thead>
                     <tbody>
                       {apiGymList.map((m) => {
                         const badge = apiStatusBadge(m.status);
                         const planObj = apiPlans.find((x) => x.id === m.planId);
+                        const maxPerMonth = m.maxBookingsPerMonth || planObj?.maxBookingsPerMonth || 0;
+                        const isCurrentMonthPlan = currentMonthClassQuota?.membershipId === m.id;
                         const canRetry = m.status.toLowerCase() === 'pending';
                         const canFreeze = ['active', 'frozen'].includes(m.status.toLowerCase()) && m.maxFreezeTimes > 0;
                         return (
@@ -368,6 +469,13 @@ export function MemberMemberships() {
                             </td>
                             <td>{m.payStatus === 'paid' ? `${fmtDate(m.startDate.slice(0, 10))} → ${fmtDate(m.endDate.slice(0, 10))}` : '—'}</td>
                             <td className="small">{m.isAllBranches ? 'Tất cả chi nhánh' : m.branchName || 'Theo chi nhánh'}</td>
+                            <td className="small">
+                              {maxPerMonth > 0
+                                ? isCurrentMonthPlan && currentMonthClassQuota
+                                  ? `Còn ${currentMonthClassQuota.remainingBookings ?? 0}/${maxPerMonth} (T${currentMonth})`
+                                  : `${maxPerMonth} lượt/tháng`
+                                : 'Không giới hạn'}
+                            </td>
                             <td>{m.totalPtSessions ? `${m.remainingSessions}/${m.totalPtSessions}` : '—'}</td>
                             <td className="small">
                               {m.maxFreezeTimes ? `${m.freezeCountUsed}/${m.maxFreezeTimes} lần · ${m.freezeDaysUsed}/${m.maxFreezeDays} ngày` : 'Không hỗ trợ'}
@@ -401,9 +509,14 @@ export function MemberMemberships() {
                 </div>
               )
             ) : ms.length === 0 ? <Empty text="Bạn chưa mua gói nào" /> : (
-              <div className="table-wrap">
+              <div
+                className="table-wrap"
+                style={ms.length > 5 ? { maxHeight: 332, overflowY: 'auto' } : undefined}
+              >
                 <table>
-                  <thead><tr><th>Gói</th><th>Thời hạn</th><th>Phạm vi</th><th>PT tặng</th><th>Freeze</th><th>Trạng thái</th><th></th></tr></thead>
+                  <thead style={{ position: 'sticky', top: 0, zIndex: 1 }}>
+                    <tr><th>Gói</th><th>Thời hạn</th><th>Phạm vi</th><th>Lớp nhóm</th><th>PT tặng</th><th>Freeze</th><th>Trạng thái</th><th></th></tr>
+                  </thead>
                   <tbody>
                     {ms.map((m) => {
                       const p = L.planById(db, m.planId)!;
@@ -413,6 +526,7 @@ export function MemberMemberships() {
                           <td><div className="row"><span style={{ width: 10, height: 10, borderRadius: 4, background: p.color }} /><b>{p.name}</b>{m.isRenewal && <Badge color="gray" plain>Gia hạn</Badge>}</div></td>
                           <td>{m.payStatus === 'paid' ? `${fmtDate(m.startDate)} → ${fmtDate(m.endDate)}` : '—'}</td>
                           <td className="small">{L.scopeLabel(db, p.branchScope)}</td>
+                          <td className="small">{p.classBookingsPerWeek ? `${p.classBookingsPerWeek} lượt/tuần` : 'Không giới hạn'}</td>
                           <td>{m.freeSessionsTotal ? `${m.freeSessionsTotal - m.freeSessionsUsed}/${m.freeSessionsTotal}` : '—'}</td>
                           <td className="small">{p.maxFreezeTimes ? `${m.freezeCountUsed}/${p.maxFreezeTimes} lần · ${m.freezeDaysUsed}/${p.maxFreezeDays} ngày` : 'Không hỗ trợ'}</td>
                           <td><Badge color={mStatusLabel[st][1]}>{mStatusLabel[st][0]}</Badge></td>
@@ -437,12 +551,23 @@ export function MemberMemberships() {
 
           <div className="card">
             <div className="card-head">
-              <h2><Dumbbell size={18} /> Gói PT đã mua</h2>
-              <button className="btn sm" onClick={() => setTab('pt')}>Mua thêm</button>
+              <h2>
+                <Dumbbell size={18} /> Gói PT đã mua
+                {(apiMode ? apiPtList.length : pts.length) > 0 && ` (${apiMode ? apiPtList.length : pts.length})`}
+              </h2>
+              <div className="row" style={{ gap: 8 }}>
+                {(apiMode ? apiPtList.length : pts.length) > 5 && (
+                  <span className="small muted">Hiển thị 5 gói · Cuộn để xem thêm</span>
+                )}
+                <button className="btn sm" onClick={() => setTab('pt')}>Mua thêm</button>
+              </div>
             </div>
             {apiMode ? (
               apiPtList.length === 0 ? <Empty text="Chưa có gói PT" /> : (
-                <div className="grid g-auto">
+                <div
+                  className="col"
+                  style={apiPtList.length > 5 ? { gap: 10, maxHeight: 440, overflowY: 'auto', paddingRight: 6 } : { gap: 10 }}
+                >
                   {apiPtList.map((p) => {
                     const used = Math.max(0, p.totalPtSessions - p.remainingSessions);
                     const isCancelled = p.payStatus === 'cancelled' || p.status.toLowerCase() === 'cancelled';
@@ -458,20 +583,32 @@ export function MemberMemberships() {
                         : ['Đang hiệu lực', 'green'];
                     const planObj = apiPlans.find((x) => x.id === p.planId);
                     return (
-                      <div className="card" key={p.id} style={{ background: 'rgba(0,209,178,.05)' }}>
-                        <div className="row between"><b>{p.planName}</b><Badge color={label[1]}>{label[0]}</Badge></div>
+                      <div className="card" key={p.id} style={{ padding: '12px 14px', background: 'rgba(0,209,178,.05)' }}>
+                        <div className="row between wrap" style={{ gap: 8 }}>
+                          <div className="row wrap" style={{ gap: 8 }}>
+                            <b>{p.planName}</b>
+                            {p.payStatus === 'paid' && !isCancelled && (
+                              <span className="small muted">
+                                Hạn dùng: {fmtDate(p.startDate.slice(0, 10))} → {fmtDate(p.endDate.slice(0, 10))}
+                              </span>
+                            )}
+                          </div>
+                          <Badge color={label[1]}>{label[0]}</Badge>
+                        </div>
                         {p.payStatus === 'paid' && !isCancelled ? (
                           <>
-                            <div className="row between mt16 small"><span className="muted">Đã dùng</span><b>{used}/{p.totalPtSessions} buổi</b></div>
+                            <div className="row between mt8 small">
+                              <span className="muted">Còn lại <b>{p.remainingSessions}/{p.totalPtSessions}</b> buổi</span>
+                              <span className="muted">Đã dùng {used}/{p.totalPtSessions} buổi</span>
+                            </div>
                             <div className="mt8"><Progress value={p.totalPtSessions ? (used / p.totalPtSessions) * 100 : 0} color="linear-gradient(90deg,#00d1b2,#3fa9ff)" /></div>
-                            <div className="small muted mt8">Hạn dùng: {fmtDate(p.startDate.slice(0, 10))} → {fmtDate(p.endDate.slice(0, 10))}</div>
                             {!expired && !usedUp && !apiHasValidGym && (
                               <div className="small mt8" style={{ color: '#b8a6ff' }}>Buổi còn lại được bảo lưu, dùng lại khi bạn có gói hội viên hiệu lực.</div>
                             )}
                           </>
                         ) : isPending && planObj ? (
                           <button
-                            className="btn primary sm mt16"
+                            className="btn primary sm mt8"
                             onClick={() => setApiPay({
                               plan: planObj,
                               branchId: p.branchId ?? apiBranches[0]?.id ?? '',
@@ -488,25 +625,39 @@ export function MemberMemberships() {
                 </div>
               )
             ) : pts.length === 0 ? <Empty text="Chưa có gói PT" /> : (
-              <div className="grid g-auto">
+              <div
+                className="col"
+                style={pts.length > 5 ? { gap: 10, maxHeight: 440, overflowY: 'auto', paddingRight: 6 } : { gap: 10 }}
+              >
                 {pts.map((p) => {
                   const plan = L.ptPlanById(db, p.ptPlanId)!;
                   const valid = L.ptPackageValid(p);
                   const expired = p.payStatus === 'paid' && p.endDate < today;
                   const usedUp = p.sessionsUsed >= p.sessionsTotal;
+                  const remainingPt = Math.max(0, p.sessionsTotal - p.sessionsUsed);
                   const label: [string, string] = p.payStatus === 'pending_payment' ? ['Chờ thanh toán', 'amber'] : expired ? ['Hết thời hạn', 'gray'] : usedUp ? ['Đã dùng hết', 'gray'] : !current ? ['Bảo lưu', 'purple'] : ['Đang hiệu lực', 'green'];
                   return (
-                    <div className="card" key={p.id} style={{ background: 'rgba(0,209,178,.05)' }}>
-                      <div className="row between"><b>{plan.name}</b><Badge color={label[1]}>{label[0]}</Badge></div>
+                    <div className="card" key={p.id} style={{ padding: '12px 14px', background: 'rgba(0,209,178,.05)' }}>
+                      <div className="row between wrap" style={{ gap: 8 }}>
+                        <div className="row wrap" style={{ gap: 8 }}>
+                          <b>{plan.name}</b>
+                          {p.payStatus === 'paid' && (
+                            <span className="small muted">Hạn dùng: {fmtDate(p.startDate)} → {fmtDate(p.endDate)}</span>
+                          )}
+                        </div>
+                        <Badge color={label[1]}>{label[0]}</Badge>
+                      </div>
                       {p.payStatus === 'paid' ? (
                         <>
-                          <div className="row between mt16 small"><span className="muted">Đã dùng</span><b>{p.sessionsUsed}/{p.sessionsTotal} buổi</b></div>
+                          <div className="row between mt8 small">
+                            <span className="muted">Còn lại <b>{remainingPt}/{p.sessionsTotal}</b> buổi</span>
+                            <span className="muted">Đã dùng {p.sessionsUsed}/{p.sessionsTotal} buổi</span>
+                          </div>
                           <div className="mt8"><Progress value={(p.sessionsUsed / p.sessionsTotal) * 100} color="linear-gradient(90deg,#00d1b2,#3fa9ff)" /></div>
-                          <div className="small muted mt8">Hạn dùng: {fmtDate(p.startDate)} → {fmtDate(p.endDate)}</div>
                           {valid && !current && <div className="small mt8" style={{ color: '#b8a6ff' }}>Buổi còn lại được bảo lưu, dùng lại khi bạn có gói hội viên hiệu lực.</div>}
                         </>
                       ) : (
-                        <button className="btn primary sm mt16" onClick={() => setLocalPay({ kind: 'pt', plan, branchId: 'br1', retryId: p.id })}>Thanh toán lại</button>
+                        <button className="btn primary sm mt8" onClick={() => setLocalPay({ kind: 'pt', plan, branchId: 'br1', retryId: p.id })}>Thanh toán lại</button>
                       )}
                     </div>
                   );

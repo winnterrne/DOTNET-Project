@@ -42,6 +42,7 @@ export interface ApiMembershipDto {
   price: number;
   priorityLevel: number;
   durationDays: number;
+  maxBookingsPerMonth: number;
   branchId?: string | null;
   branchName?: string | null;
   isAllBranches: boolean;

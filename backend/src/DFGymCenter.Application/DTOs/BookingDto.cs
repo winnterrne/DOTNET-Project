@@ -82,13 +82,32 @@ public class RegisterClassResponseDto
     public int? WaitlistPosition { get; set; }
 }
 
+public class MonthlyClassQuotaDto
+{
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public Guid? MembershipId { get; set; }
+    public string? PlanName { get; set; }
+    public string? MembershipStatus { get; set; }
+    public int MaxBookingsPerMonth { get; set; }
+    public int UsedBookings { get; set; }
+    public int? RemainingBookings { get; set; }
+    public bool IsUnlimited { get; set; }
+}
+
 public class MyScheduleSummaryDto
 {
+    public Guid? ActiveMembershipId { get; set; }
     public string? ActivePlanName { get; set; }
     public string? MembershipStatus { get; set; }
     public int PriorityLevel { get; set; }
     public int MaxBookingsPerMonth { get; set; }
     public int UsedBookingsThisMonth { get; set; }
+    public int? RemainingBookingsThisMonth { get; set; }
+    public bool IsUnlimitedBookingsThisMonth { get; set; }
+    public int CurrentYear { get; set; }
+    public int CurrentMonth { get; set; }
+    public List<MonthlyClassQuotaDto> MonthlyQuotas { get; set; } = new();
     public int CancelDeadlineHours { get; set; } = 4;
     public int WaitlistCutoffHours { get; set; } = 8;
     public List<BookingDto> Bookings { get; set; } = new();

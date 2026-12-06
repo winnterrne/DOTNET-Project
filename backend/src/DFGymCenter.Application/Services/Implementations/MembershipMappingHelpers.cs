@@ -50,6 +50,7 @@ internal static class MembershipMappingHelpers
             Price = m.Plan?.Price ?? 0,
             PriorityLevel = m.Plan?.PriorityLevel ?? 1,
             DurationDays = m.Plan?.DurationDays ?? 30,
+            MaxBookingsPerMonth = m.Plan?.MaxBookingsPerMonth ?? 0,
             BranchId = m.BranchId,
             BranchName = m.Branch?.Name,
             IsAllBranches = m.Plan?.IsAllBranches ?? true,

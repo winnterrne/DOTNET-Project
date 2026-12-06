@@ -11,6 +11,7 @@ public class MembershipDto
     public decimal Price { get; set; }
     public int PriorityLevel { get; set; }
     public int DurationDays { get; set; }
+    public int MaxBookingsPerMonth { get; set; }
     public Guid? BranchId { get; set; }
     public string? BranchName { get; set; }
     public bool IsAllBranches { get; set; }

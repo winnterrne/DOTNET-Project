@@ -6,7 +6,7 @@ import { useApp } from '../../store/AppContext';
 import type { MStatus } from '../../store/logic';
 import { Badge, StatCard, Empty, Progress } from '../../components/ui';
 import { mStatusLabel, cbLabel, ptbLabel } from '../../components/labels';
-import { fmtDate, fmtTime, diffDays, todayStr, fmtWeekday } from '../../utils';
+import { fmtDate, fmtTime, diffDays, todayStr, fmtWeekday, getVietnamYearMonth } from '../../utils';
 import { ptApi, type ApiPtBalanceDto, type ApiPtBookingDto } from '../../api/ptApi';
 import { bodyMeasurementsApi, type ApiBodyMeasurementDto } from '../../api/bodyMeasurementsApi';
 import { membershipPlansApi, type ApiMembershipDto } from '../../api/membershipPlansApi';
@@ -176,6 +176,29 @@ export function MemberHome() {
   const freeBalance = apiBalance ? apiBalance.freeSessions : 0;
   const pkgBalance = apiBalance ? apiBalance.packageSessions : 0;
 
+  const [fallbackYm] = useState(() => getVietnamYearMonth(new Date()));
+  const currentYear = apiSchedule?.currentYear || fallbackYm.year;
+  const currentMonth = apiSchedule?.currentMonth || fallbackYm.month;
+  const currentMonthQuota = useMemo(() => {
+    if (!apiSchedule) return null;
+    const fromList = apiSchedule.monthlyQuotas?.find(
+      (q) => q.year === currentYear && q.month === currentMonth,
+    );
+    if (fromList) return fromList;
+    if (!apiSchedule.activeMembershipId) return null;
+    return {
+      year: currentYear,
+      month: currentMonth,
+      membershipId: apiSchedule.activeMembershipId,
+      planName: apiSchedule.activePlanName,
+      membershipStatus: apiSchedule.membershipStatus,
+      maxBookingsPerMonth: apiSchedule.maxBookingsPerMonth,
+      usedBookings: apiSchedule.usedBookingsThisMonth,
+      remainingBookings: apiSchedule.remainingBookingsThisMonth ?? Math.max(0, apiSchedule.maxBookingsPerMonth - apiSchedule.usedBookingsThisMonth),
+      isUnlimited: apiSchedule.isUnlimitedBookingsThisMonth,
+    };
+  }, [apiSchedule, currentYear, currentMonth]);
+
   return (
     <>
       <div className="card hero-card mb16" style={{ padding: 28 }}>
@@ -215,13 +238,36 @@ export function MemberHome() {
         )}
       </div>
 
-      <div className="grid g4 mb16">
+      <div className="grid mb16" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))' }}>
         <StatCard
           icon={<Dumbbell size={22} />}
           label="Buổi PT còn lại"
           value={totalBalance}
           color="#00d1b2"
           sub={`${freeBalance} tặng kèm · ${pkgBalance} gói PT`}
+        />
+        <StatCard
+          icon={<CalendarDays size={22} />}
+          label={`Lớp nhóm T${currentMonth}/${currentYear}`}
+          value={
+            !current && !currentMonthQuota
+              ? '0'
+              : currentMonthQuota
+                ? currentMonthQuota.isUnlimited
+                  ? '∞'
+                  : `${currentMonthQuota.remainingBookings ?? 0}/${currentMonthQuota.maxBookingsPerMonth}`
+                : '—'
+          }
+          color="#3fa9ff"
+          sub={
+            !current && !currentMonthQuota
+              ? 'Chưa có gói hiệu lực'
+              : currentMonthQuota
+                ? currentMonthQuota.isUnlimited
+                  ? `Không giới hạn · Đã đặt ${currentMonthQuota.usedBookings}`
+                  : `Còn ${currentMonthQuota.remainingBookings ?? 0} buổi khả dụng · Đã đặt ${currentMonthQuota.usedBookings}`
+                : undefined
+          }
         />
         <StatCard icon={<Flame size={22} />} label="Lượt đến phòng (30 ngày)" value={monthCheckins.length} color="#ff5c8a" />
         <StatCard icon={<Timer size={22} />} label="Giờ tập (30 ngày)" value={`${Math.round(minutes / 60)}h`} color="#ffb020" />
