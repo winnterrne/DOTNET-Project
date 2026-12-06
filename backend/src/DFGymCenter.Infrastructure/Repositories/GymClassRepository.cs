@@ -81,6 +81,7 @@ public class GymClassRepository : GenericRepository<GymClass>, IGymClassReposito
         return await _context.Classes
             .AsNoTracking()
             .AnyAsync(c =>
+                c.IsActive &&
                 c.BranchId == branchId &&
                 c.Room.Trim().ToLower() == normalizedRoom &&
                 c.DayOfWeek == dayOfWeek &&
@@ -101,6 +102,7 @@ public class GymClassRepository : GenericRepository<GymClass>, IGymClassReposito
         return await _context.Classes
             .AsNoTracking()
             .AnyAsync(c =>
+                c.IsActive &&
                 c.TrainerId == trainerId &&
                 c.DayOfWeek == dayOfWeek &&
                 (!excludeClassId.HasValue || c.Id != excludeClassId.Value) &&

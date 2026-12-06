@@ -39,6 +39,7 @@ public class RegisterRequest
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
 }
 
 public class AuthResponse
@@ -66,6 +67,7 @@ public class UpdateMemberProfileRequest
     public string? Specialty { get; set; }
     public int? ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
 }
 
 public class CreateStaffRequest
@@ -86,6 +88,7 @@ public class CreateStaffRequest
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; } = 1;
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
 }
 
 public class UpdateUserStatusRequest
@@ -104,6 +107,27 @@ public class UpdateUserAdminRequest
     public string? Specialty { get; set; }
     public int? ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
+}
+
+public class CreateMemberByStaffRequest
+{
+    public string Email { get; set; } = string.Empty;
+    public string FullName { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+    public string? Password { get; set; }
+    public string? Address { get; set; }
+    public DateTime? DateOfBirth { get; set; }
+    public string? Gender { get; set; }
+}
+
+public class UpdateMemberByStaffRequest
+{
+    public string FullName { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+    public string? Address { get; set; }
+    public DateTime? DateOfBirth { get; set; }
+    public string? Gender { get; set; }
 }
 
 public class ResetUserPasswordRequest

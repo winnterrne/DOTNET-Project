@@ -13,6 +13,7 @@ public class Booking : BaseEntity
     public BookingStatus Status { get; set; } = BookingStatus.Confirmed;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? CancelledAt { get; set; }
+    public string? Note { get; set; }
 
     // Navigation properties
     public Member Member { get; set; } = null!;

@@ -12,6 +12,7 @@ public class TrainerService : ITrainerService
     private readonly ITrainerAvailabilityRepository _availabilityRepository;
     private readonly IClassSessionRepository _classSessionRepository;
     private readonly IBookingRepository _bookingRepository;
+    private readonly IBranchRepository _branchRepository;
     private readonly IUnitOfWork _unitOfWork;
 
     public TrainerService(
@@ -19,12 +20,14 @@ public class TrainerService : ITrainerService
         ITrainerAvailabilityRepository availabilityRepository,
         IClassSessionRepository classSessionRepository,
         IBookingRepository bookingRepository,
+        IBranchRepository branchRepository,
         IUnitOfWork unitOfWork)
     {
         _trainerRepository = trainerRepository;
         _availabilityRepository = availabilityRepository;
         _classSessionRepository = classSessionRepository;
         _bookingRepository = bookingRepository;
+        _branchRepository = branchRepository;
         _unitOfWork = unitOfWork;
     }
 
@@ -65,14 +68,21 @@ public class TrainerService : ITrainerService
         if (request.Specialty != null) trainer.Specialty = request.Specialty;
         if (request.ExperienceYears >= 0) trainer.ExperienceYears = request.ExperienceYears;
         if (request.Bio != null) trainer.Bio = request.Bio;
+        if (request.Certifications != null)
+            trainer.Certifications = string.IsNullOrWhiteSpace(request.Certifications) ? null : request.Certifications.Trim();
         if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty)
         {
             trainer.BranchId = request.BranchId.Value;
         }
 
-        if (request.Phone != null && trainer.User != null)
+        if (trainer.User != null)
         {
-            trainer.User.Phone = request.Phone;
+            if (!string.IsNullOrWhiteSpace(request.FullName))
+                trainer.User.FullName = request.FullName.Trim();
+            if (request.AvatarUrl != null)
+                trainer.User.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
+            if (request.Phone != null)
+                trainer.User.Phone = request.Phone;
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -99,17 +109,43 @@ public class TrainerService : ITrainerService
         if (trainer == null)
             throw new NotFoundException("Trainer profile not found.");
 
-        if (request.StartAt >= request.EndAt)
-            throw new ValidationException("Start time must be before End time.");
+        var startUtc = SchedulingHelpers.Utc(request.StartAt);
+        var endUtc = SchedulingHelpers.Utc(request.EndAt);
 
-        if (request.StartAt < DateTime.UtcNow)
-            throw new ValidationException("Cannot create availability slots in the past.");
+        if (startUtc >= endUtc)
+            throw new ValidationException("Thời gian bắt đầu phải trước thời gian kết thúc.");
+
+        if (startUtc < DateTime.UtcNow.AddHours(2))
+            throw new ValidationException("Vui lòng tạo khung giờ rảnh trước giờ bắt đầu ít nhất 2 giờ.");
+
+        var durationMinutes = (endUtc - startUtc).TotalMinutes;
+        if (durationMinutes < 45 || durationMinutes > 120)
+            throw new ValidationException("Thời lượng mỗi khung giờ PT phải từ 45 đến 120 phút.");
+
+        var startVn = startUtc.Add(SchedulingHelpers.VietnamOffset);
+        var endVn = endUtc.Add(SchedulingHelpers.VietnamOffset);
+        if (startVn.Date != endVn.Date)
+            throw new ValidationException("Khung giờ PT phải bắt đầu và kết thúc trong cùng một ngày.");
+
+        var branch = await _branchRepository.GetByIdAsync(trainer.BranchId, cancellationToken);
+        if (branch != null && (startVn.TimeOfDay < branch.OpenTime || endVn.TimeOfDay > branch.CloseTime))
+        {
+            throw new ValidationException(
+                $"Khung giờ PT phải nằm trong giờ mở cửa chi nhánh ({branch.OpenTime:hh\\:mm} - {branch.CloseTime:hh\\:mm}).");
+        }
+
+        var dayStartUtc = startVn.Date.Subtract(SchedulingHelpers.VietnamOffset);
+        var dayEndUtc = startVn.Date.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
+        var sameDaySlots = await _availabilityRepository.GetByTrainerAndDateRangeAsync(
+            trainer.Id, dayStartUtc, dayEndUtc, cancellationToken);
+        if (sameDaySlots.Count() >= 8)
+            throw new ValidationException("Mỗi ngày chỉ được tạo tối đa 8 khung giờ rảnh PT.");
 
         // Rule: Chặn tạo slot trùng với slot availability khác
         var hasConflictAvailability = await _availabilityRepository.HasConflictAsync(
             trainer.Id,
-            request.StartAt,
-            request.EndAt,
+            startUtc,
+            endUtc,
             excludeId: null,
             cancellationToken);
 
@@ -119,8 +155,8 @@ public class TrainerService : ITrainerService
         // Rule cốt lõi: Chặn tạo slot rảnh trùng giờ dạy lớp nhóm được phân công (ClassSessions)
         var hasConflictClassSession = await _classSessionRepository.HasTrainerSessionConflictAsync(
             trainer.Id,
-            request.StartAt,
-            request.EndAt,
+            startUtc,
+            endUtc,
             excludeSessionId: null,
             cancellationToken);
 
@@ -130,8 +166,8 @@ public class TrainerService : ITrainerService
         var availability = new TrainerAvailability
         {
             TrainerId = trainer.Id,
-            StartAt = request.StartAt,
-            EndAt = request.EndAt,
+            StartAt = startUtc,
+            EndAt = endUtc,
             IsBooked = false
         };
 
@@ -222,10 +258,12 @@ public class TrainerService : ITrainerService
             FullName = t.User?.FullName ?? "HLV",
             Email = t.User?.Email ?? string.Empty,
             Phone = t.User?.Phone,
+            AvatarUrl = t.User?.AvatarUrl,
             BranchName = t.Branch?.Name,
             Specialty = t.Specialty,
             ExperienceYears = t.ExperienceYears,
             Bio = t.Bio,
+            Certifications = t.Certifications,
             AverageRating = Math.Round(avg, 1),
             ReviewCount = reviews.Count,
             Availabilities = t.Availabilities?

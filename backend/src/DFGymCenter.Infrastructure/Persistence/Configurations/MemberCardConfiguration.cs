@@ -28,6 +28,11 @@ public class MemberCardConfiguration : IEntityTypeConfiguration<MemberCard>
             .HasMaxLength(30)
             .HasDefaultValue("ACTIVE");
 
+        builder.Property(mc => mc.CreatedAt)
+            .HasColumnName("Created_At")
+            .HasDefaultValueSql("NOW()")
+            .IsRequired();
+
         builder.HasOne(mc => mc.Member)
             .WithMany(m => m.MemberCards)
             .HasForeignKey(mc => mc.MemberId)

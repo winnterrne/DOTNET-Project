@@ -3,9 +3,11 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Star, MapPin, Award, Calendar, CheckCircle2 } from 'lucide-react';
 import { trainerService, type TrainerItem, type TrainerAvailabilityItem } from '../../services/trainer.service';
 import { ptApi } from '../../api/ptApi';
+import { reviewsApi, type ApiReviewDto } from '../../api/reviewsApi';
 import { AvailabilityGrid } from '../../components/AvailabilityGrid';
-import { Badge, Modal } from '../../components/ui';
+import { Badge, Modal, Stars } from '../../components/ui';
 import { useApp } from '../../store/AppContext';
+import { fmtDate } from '../../utils';
 
 export const TrainerDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -14,6 +16,7 @@ export const TrainerDetailPage: React.FC = () => {
 
   const [trainer, setTrainer] = useState<TrainerItem | null>(null);
   const [availabilities, setAvailabilities] = useState<TrainerAvailabilityItem[]>([]);
+  const [reviews, setReviews] = useState<ApiReviewDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSlot, setSelectedSlot] = useState<TrainerAvailabilityItem | null>(null);
   const [note, setNote] = useState('');
@@ -28,11 +31,14 @@ export const TrainerDetailPage: React.FC = () => {
   const loadTrainerData = async (trainerId: string) => {
     try {
       setLoading(true);
-      const data = await trainerService.getTrainerById(trainerId);
+      const [data, slots, revSummary] = await Promise.all([
+        trainerService.getTrainerById(trainerId),
+        trainerService.getAvailability(trainerId),
+        reviewsApi.getTrainerReviews(trainerId).catch(() => null),
+      ]);
       setTrainer(data);
-
-      const slots = await trainerService.getAvailability(trainerId);
       setAvailabilities(slots);
+      setReviews(revSummary?.reviews ?? []);
     } catch (err) {
       toast((err as Error).message || 'Không tải được thông tin huấn luyện viên', 'error');
     } finally {
@@ -139,6 +145,15 @@ export const TrainerDetailPage: React.FC = () => {
                   ))}
                 </div>
               )}
+              {trainer.certifications && (
+                <div className="row wrap mt8" style={{ gap: 6 }}>
+                  {trainer.certifications.split(',').filter((x) => x.trim()).map((c, idx) => (
+                    <Badge key={idx} color="blue" plain>
+                      🏅 {c.trim()}
+                    </Badge>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -165,6 +180,34 @@ export const TrainerDetailPage: React.FC = () => {
           onBookSlot={(slot) => setSelectedSlot(slot)}
           isOwner={false}
         />
+      </div>
+
+      {/* ĐÁNH GIÁ TỪ HỌC VIÊN */}
+      <div className="card mb24" style={{ padding: 20 }}>
+        <div className="card-head between mb16">
+          <div>
+            <h2><Star size={18} color="#f59e0b" /> Đánh giá từ học viên ({reviews.length})</h2>
+            <p className="small muted">Nhận xét thực tế từ các hội viên đã tham gia tập cùng HLV</p>
+          </div>
+        </div>
+        {reviews.length === 0 ? (
+          <div className="small muted">Chưa có đánh giá nào cho huấn luyện viên này.</div>
+        ) : (
+          <div className="col" style={{ gap: 12 }}>
+            {reviews.map((r) => (
+              <div key={r.id} className="list-item" style={{ alignItems: 'flex-start' }}>
+                <div className="grow">
+                  <div className="row wrap" style={{ gap: 8 }}>
+                    <b>{r.memberName || 'Hội viên'}</b>
+                    <Stars value={r.rating} size={13} />
+                    <span className="small dim">{fmtDate(r.createdAt)}</span>
+                  </div>
+                  {r.comment && <div className="small muted mt4">{r.comment}</div>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* MODAL XÁC NHẬN ĐẶT LỊCH */}

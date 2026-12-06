@@ -42,6 +42,7 @@ public class MemberCardSummaryDto
     public Guid MemberId { get; set; }
     public string CardCode { get; set; } = string.Empty;
     public string Status { get; set; } = "ACTIVE";
+    public DateTime CreatedAt { get; set; }
 }
 
 public class IssueCardRequest

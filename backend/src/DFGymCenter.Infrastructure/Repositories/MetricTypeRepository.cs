@@ -19,4 +19,12 @@ public class MetricTypeRepository : GenericRepository<MetricType>, IMetricTypeRe
             .OrderBy(m => m.Name)
             .ToListAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyList<MetricType>> GetAllOrderedAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.MetricTypes
+            .AsNoTracking()
+            .OrderBy(m => m.Name)
+            .ToListAsync(cancellationToken);
+    }
 }

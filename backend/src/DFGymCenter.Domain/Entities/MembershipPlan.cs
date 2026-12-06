@@ -14,6 +14,7 @@ public class MembershipPlan : BaseEntity
     public bool IsAllBranches { get; set; }
     public string PlanType { get; set; } = "MEMBERSHIP";
     public int PtSessions { get; set; }
+    public bool IsActive { get; set; } = true;
 
     // Navigation properties
     public ICollection<PlanBranch> PlanBranches { get; set; } = new List<PlanBranch>();

@@ -8,6 +8,18 @@ export const equipmentsApi = {
     method: 'POST',
     body: JSON.stringify(data),
   }),
+  update: (
+    id: string,
+    data: { branchId: string; name: string; category: string; code?: string; status?: string },
+  ) =>
+    request<Equipment>(`/equipments/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    }),
+  remove: (id: string) =>
+    request<void>(`/equipments/${id}`, {
+      method: 'DELETE',
+    }),
   updateStatus: (id: string, status: string) => request<Equipment>(`/equipments/${id}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),

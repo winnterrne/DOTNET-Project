@@ -33,9 +33,14 @@ public class FreezeRequestsController : ApiControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<FreezeRequestDto>>> GetAllFreezeRequests(
         [FromQuery] string? status,
+        [FromQuery] Guid? branchId,
         CancellationToken cancellationToken)
     {
-        var list = await _freezeRequestService.GetAllFreezeRequestsAsync(status, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        if (staffUserId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? string.Empty;
+        var list = await _freezeRequestService.GetAllFreezeRequestsAsync(staffUserId.Value, role, status, branchId, cancellationToken);
         return Ok(list);
     }
 
@@ -64,7 +69,8 @@ public class FreezeRequestsController : ApiControllerBase
         var staffUserId = GetCurrentUserId();
         if (staffUserId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
 
-        var updated = await _freezeRequestService.HandleFreezeRequestAsync(staffUserId.Value, id, request, cancellationToken);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? string.Empty;
+        var updated = await _freezeRequestService.HandleFreezeRequestAsync(staffUserId.Value, role, id, request, cancellationToken);
         return Ok(updated);
     }
 

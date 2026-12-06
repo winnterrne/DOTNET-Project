@@ -50,17 +50,17 @@ export function mapApiUserToAppUser(apiUser: ApiUserDto, existing?: Partial<User
     fullName: apiUser.fullName,
     phone: apiUser.phone ?? existing?.phone ?? '',
     gender: (apiUser.gender as User['gender']) || existing?.gender || 'male',
-    dob: apiUser.dateOfBirth ? apiUser.dateOfBirth.slice(0, 10) : (existing?.dob ?? '1998-01-01'),
+    dob: apiUser.dateOfBirth ? apiUser.dateOfBirth.slice(0, 10) : (existing?.dob ?? ''),
     address: apiUser.address ?? existing?.address ?? '',
     avatarColor: existing?.avatarColor ?? '#7c5cff',
-    avatarUrl: apiUser.avatarUrl ?? existing?.avatarUrl,
+    avatarUrl: apiUser.avatarUrl ?? undefined,
     locked: apiUser.locked || apiUser.status === 'LOCKED',
     createdAt: apiUser.createdAt || existing?.createdAt || new Date().toISOString(),
     memberId: apiUser.memberId ?? existing?.memberId,
     branchId: apiUser.branchId ?? existing?.branchId,
     branchName: apiUser.branchName ?? existing?.branchName,
     cardCode: apiUser.cardCode ?? existing?.cardCode,
-    cardStatus: existing?.cardStatus ?? 'ACTIVE',
+    cardStatus: (apiUser.cardStatus as User['cardStatus']) ?? existing?.cardStatus ?? 'ACTIVE',
     trainer:
       apiUser.role === 'trainer'
         ? {
@@ -69,7 +69,9 @@ export function mapApiUserToAppUser(apiUser: ApiUserDto, existing?: Partial<User
               .map((s) => s.trim())
               .filter(Boolean),
             experienceYears: apiUser.experienceYears ?? existing?.trainer?.experienceYears ?? 0,
-            certifications: existing?.trainer?.certifications ?? ['HLV DFGymCenter'],
+            certifications: apiUser.certifications
+              ? apiUser.certifications.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean)
+              : (existing?.trainer?.certifications ?? []),
             bio: apiUser.bio ?? existing?.trainer?.bio ?? '',
             branchIds: apiUser.branchId ? [apiUser.branchId] : existing?.trainer?.branchIds ?? [],
           }
@@ -195,6 +197,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setAuthToken(null);
     setUser(null);
   }, []);
+
+  useEffect(() => {
+    const onAuthInvalidated = (e: Event) => {
+      const msg = (e as CustomEvent<{ message?: string }>).detail?.message;
+      logout();
+      if (msg) toast(msg, 'error');
+    };
+    window.addEventListener('dfgym:auth-invalidated', onAuthInvalidated);
+    return () => window.removeEventListener('dfgym:auth-invalidated', onAuthInvalidated);
+  }, [logout, toast]);
 
   const updateCurrentUser = useCallback((patch: Partial<User>) => {
     setUser((prev) => {

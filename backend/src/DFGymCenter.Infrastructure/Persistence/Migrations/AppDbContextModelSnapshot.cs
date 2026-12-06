@@ -83,6 +83,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("Membership_Id");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -298,6 +302,16 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("Branch_Id");
 
+                    b.Property<string>("Code")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("Created_At")
+                        .HasDefaultValueSql("NOW()");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(150)
@@ -369,6 +383,11 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ByName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)")
+                        .HasColumnName("By_Name");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("Created_At");
@@ -382,7 +401,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("character varying(1000)");
 
-                    b.Property<Guid>("StaffId")
+                    b.Property<Guid?>("StaffId")
                         .HasColumnType("uuid")
                         .HasColumnName("Staff_Id");
 
@@ -418,6 +437,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("From_Date");
 
+                    b.Property<DateTime?>("HandledAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("Handled_At");
+
                     b.Property<Guid?>("HandledBy")
                         .HasColumnType("uuid")
                         .HasColumnName("Handled_By");
@@ -425,6 +448,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("MembershipId")
                         .HasColumnType("uuid")
                         .HasColumnName("Membership_Id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("Reason")
                         .IsRequired()
@@ -469,6 +496,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.Property<TimeSpan>("EndTime")
                         .HasColumnType("interval")
                         .HasColumnName("End_Time");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("Is_Active");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -617,6 +650,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(50)")
                         .HasColumnName("Card_Code");
 
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("Created_At")
+                        .HasDefaultValueSql("NOW()");
+
                     b.Property<Guid>("MemberId")
                         .HasColumnType("uuid")
                         .HasColumnName("Member_Id");
@@ -699,6 +738,12 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.Property<int>("DurationDays")
                         .HasColumnType("integer")
                         .HasColumnName("Duration_Days");
+
+                    b.Property<bool>("IsActive")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("Is_Active");
 
                     b.Property<bool>("IsAllBranches")
                         .HasColumnType("boolean")
@@ -1108,6 +1153,10 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("Branch_Id");
 
+                    b.Property<string>("Certifications")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
                     b.Property<int>("ExperienceYears")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -1421,8 +1470,7 @@ namespace DFGymCenter.Infrastructure.Persistence.Migrations
                     b.HasOne("DFGymCenter.Domain.Entities.Staff", "Staff")
                         .WithMany("IssueLogs")
                         .HasForeignKey("StaffId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Issue");
 

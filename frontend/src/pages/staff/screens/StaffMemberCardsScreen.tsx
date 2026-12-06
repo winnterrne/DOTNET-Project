@@ -11,7 +11,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useApp } from '../../../store/AppContext';
-import { Avatar, Badge, Empty, Modal, PageHead, StatCard, Tabs } from '../../../components/ui';
+import { Avatar, Badge, ConfirmModal, Empty, Modal, PageHead, StatCard, Tabs } from '../../../components/ui';
 import { cardStatusMeta } from '../../../components/labels';
 import { fmtDate } from '../../../utils';
 import {
@@ -19,6 +19,7 @@ import {
   StaffIssueCardModal,
 } from '../../../components/member-card';
 import { memberCardService, type MemberCardDto } from '../../../api/memberCard.service';
+import { userService } from '../../../api/user.service';
 import type { CardStatus } from '../../../types';
 
 export function StaffMemberCardsScreen() {
@@ -29,12 +30,40 @@ export function StaffMemberCardsScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [issuingCard, setIssuingCard] = useState<MemberCardDto | null>(null);
   const [viewingCard, setViewingCard] = useState<MemberCardDto | null>(null);
+  const [confirmAction, setConfirmAction] = useState<{
+    card: MemberCardDto;
+    status: CardStatus;
+    reason: string;
+  } | null>(null);
 
   const loadCards = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await memberCardService.getMemberCards();
-      setCards(list);
+      const [list, members] = await Promise.all([
+        memberCardService.getMemberCards(),
+        userService.searchMembers().catch(() => []),
+      ]);
+      const cardMemberIds = new Set(list.map((c) => c.memberId));
+      const noCardPlaceholders: MemberCardDto[] = members
+        .filter((m) => !cardMemberIds.has(m.id))
+        .map((m) => ({
+          id: '',
+          memberId: m.id,
+          userId: m.userId,
+          cardCode: '',
+          status: 'LOCKED' as CardStatus,
+          memberName: m.fullName,
+          memberEmail: m.email,
+          memberPhone: m.phone,
+          userStatus: m.userStatus,
+          memberCreatedAt: m.createdAt,
+          currentPlanName: m.currentPlanName,
+          membershipStatus: m.membershipStatus,
+          planStartDate: m.startDate,
+          planEndDate: m.endDate,
+          allCards: [],
+        }));
+      setCards([...list, ...noCardPlaceholders]);
     } catch (err) {
       toast((err as Error).message, 'error');
     } finally {
@@ -91,7 +120,6 @@ export function StaffMemberCardsScreen() {
     <>
       <PageHead
         title="Quản lý Thẻ hội viên & QR Code"
-        desc="Lễ tân tra cứu hội viên, cấp thẻ mới (mã ngẫu nhiên bảo mật), khóa/mở khóa thẻ hoặc xử lý báo mất thẻ."
         actions={
           <button className="btn sm" onClick={loadCards} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
@@ -236,12 +264,16 @@ export function StaffMemberCardsScreen() {
                         <QrCode size={15} /> QR & Lịch sử
                       </button>
 
-                      {c.status === 'ACTIVE' && (
+                      {c.cardCode && c.status === 'ACTIVE' && (
                         <button
                           type="button"
                           className="btn sm"
                           onClick={() =>
-                            handleChangeStatus(c, 'LOCKED', 'Lễ tân tạm khóa thẻ tại quầy')
+                            setConfirmAction({
+                              card: c,
+                              status: 'LOCKED',
+                              reason: 'Lễ tân tạm khóa thẻ tại quầy',
+                            })
                           }
                           title="Khóa tạm thời thẻ này"
                         >
@@ -249,7 +281,7 @@ export function StaffMemberCardsScreen() {
                         </button>
                       )}
 
-                      {c.status === 'LOCKED' && (
+                      {c.cardCode && c.status === 'LOCKED' && (
                         <button
                           type="button"
                           className="btn sm success"
@@ -262,12 +294,16 @@ export function StaffMemberCardsScreen() {
                         </button>
                       )}
 
-                      {c.status !== 'LOST' && (
+                      {c.cardCode && c.status !== 'LOST' && (
                         <button
                           type="button"
                           className="btn sm danger"
                           onClick={() =>
-                            handleChangeStatus(c, 'LOST', 'Lễ tân ghi nhận hội viên báo mất thẻ')
+                            setConfirmAction({
+                              card: c,
+                              status: 'LOST',
+                              reason: 'Lễ tân ghi nhận hội viên báo mất thẻ',
+                            })
                           }
                           title="Đánh dấu thẻ bị mất (Vô hiệu hóa vĩnh viễn)"
                         >
@@ -334,6 +370,24 @@ export function StaffMemberCardsScreen() {
         >
           <MemberCardWidget cardData={viewingCard} showHistory />
         </Modal>
+      )}
+      {confirmAction && (
+        <ConfirmModal
+          title={confirmAction.status === 'LOST' ? 'Xác nhận báo mất thẻ' : 'Xác nhận tạm khóa thẻ'}
+          message={
+            confirmAction.status === 'LOST'
+              ? `Đánh dấu thẻ ${confirmAction.card.cardCode} (${confirmAction.card.memberName}) là LOST? Thẻ đã báo mất sẽ bị vô hiệu hóa vĩnh viễn.`
+              : `Tạm khóa thẻ ${confirmAction.card.cardCode} của hội viên ${confirmAction.card.memberName}?`
+          }
+          confirmText={confirmAction.status === 'LOST' ? 'Xác nhận báo mất' : 'Khóa thẻ'}
+          danger={confirmAction.status === 'LOST'}
+          onClose={() => setConfirmAction(null)}
+          onConfirm={async () => {
+            const target = confirmAction;
+            setConfirmAction(null);
+            await handleChangeStatus(target.card, target.status, target.reason);
+          }}
+        />
       )}
     </>
   );

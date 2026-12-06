@@ -64,9 +64,31 @@ public class FreezeRequestService : IFreezeRequestService
     }
 
     public async Task<IReadOnlyList<FreezeRequestDto>> GetAllFreezeRequestsAsync(
+        Guid operatorUserId,
+        string? operatorRole,
         string? status = null,
+        Guid? branchId = null,
         CancellationToken cancellationToken = default)
     {
+        var isAdmin = string.Equals(operatorRole, "ADMIN", StringComparison.OrdinalIgnoreCase);
+        Guid? effectiveBranchId;
+
+        if (isAdmin)
+        {
+            effectiveBranchId = branchId.HasValue && branchId.Value != Guid.Empty ? branchId : null;
+        }
+        else
+        {
+            var staff = await _staffRepository.GetByUserIdWithUserAsync(operatorUserId, cancellationToken);
+            if (staff == null || staff.BranchId == Guid.Empty)
+                throw new ValidationException("Tài khoản Lễ tân chưa được phân công chi nhánh làm việc.");
+
+            if (branchId.HasValue && branchId.Value != Guid.Empty && branchId.Value != staff.BranchId)
+                throw new ValidationException("Lễ tân chỉ được xem yêu cầu tạm ngưng thuộc chi nhánh mình phụ trách.");
+
+            effectiveBranchId = staff.BranchId;
+        }
+
         FreezeRequestStatus? filterStatus = null;
         if (!string.IsNullOrWhiteSpace(status) && !status.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
@@ -74,7 +96,7 @@ public class FreezeRequestService : IFreezeRequestService
                 filterStatus = parsedStatus;
         }
 
-        var list = await _freezeRequestRepository.GetAllWithDetailsAsync(filterStatus, cancellationToken);
+        var list = await _freezeRequestRepository.GetAllWithDetailsAsync(filterStatus, effectiveBranchId, cancellationToken);
 
         var pendingMemberIds = list
             .Where(f => f.Status == FreezeRequestStatus.Pending)
@@ -190,6 +212,13 @@ public class FreezeRequestService : IFreezeRequestService
 
         var toDate = fromDate.AddDays(request.Days - 1);
 
+        var overlappingApproved = FindOverlappingApprovedFreeze(membership.FreezeRequests, fromDate, toDate);
+        if (overlappingApproved != null)
+        {
+            throw new ValidationException(
+                $"Khoảng thời gian {fromDate:dd/MM/yyyy} – {toDate:dd/MM/yyyy} bị chồng lấn với kỳ tạm ngưng đã duyệt ({overlappingApproved.FromDate:dd/MM/yyyy} – {overlappingApproved.ToDate:dd/MM/yyyy}).");
+        }
+
         var freeze = new FreezeRequest
         {
             MembershipId = membership.Id,
@@ -225,10 +254,7 @@ public class FreezeRequestService : IFreezeRequestService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (staffUserIds.Count > 0)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(staffUserIds, staffTitle, staffContent, cancellationToken);
-        }
+       
 
         freeze.Membership = membership;
         return MapFreezeDto(freeze, member.User.FullName, member.User.Phone, 0);
@@ -236,6 +262,7 @@ public class FreezeRequestService : IFreezeRequestService
 
     public async Task<FreezeRequestDto> HandleFreezeRequestAsync(
         Guid staffUserId,
+        string? operatorRole,
         Guid freezeRequestId,
         HandleFreezeRequest request,
         CancellationToken cancellationToken = default)
@@ -246,14 +273,30 @@ public class FreezeRequestService : IFreezeRequestService
         if (freeze.Status != FreezeRequestStatus.Pending)
             throw new ValidationException("Yêu cầu tạm ngưng này đã được xử lý trước đó.");
 
+        var isAdmin = string.Equals(operatorRole, "ADMIN", StringComparison.OrdinalIgnoreCase);
         var staff = await _staffRepository.GetByUserIdWithUserAsync(staffUserId, cancellationToken);
+
+        if (!isAdmin)
+        {
+            if (staff == null || staff.BranchId == Guid.Empty)
+                throw new ValidationException("Tài khoản Lễ tân chưa được phân công chi nhánh làm việc.");
+
+            if (!IsMembershipAccessibleFromBranch(freeze.Membership, staff.BranchId))
+                throw new ValidationException("Lễ tân chỉ được xử lý yêu cầu tạm ngưng thuộc chi nhánh mình phụ trách.");
+        }
+
+        var trimmedNote = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        if (!request.Approve && string.IsNullOrWhiteSpace(trimmedNote))
+            throw new ValidationException("Vui lòng nhập lý do khi từ chối yêu cầu tạm ngưng.");
 
         freeze.HandledBy = staff?.Id;
         freeze.Handler = staff;
+        freeze.HandledAt = DateTime.UtcNow;
+        freeze.Note = trimmedNote;
 
         var member = freeze.Membership.Member;
         var memberUserId = member.UserId;
-        var noteSuffix = string.IsNullOrWhiteSpace(request.Note) ? string.Empty : $" Lý do/Ghi chú: {request.Note.Trim()}";
+        var noteSuffix = string.IsNullOrWhiteSpace(trimmedNote) ? string.Empty : $" Lý do/Ghi chú: {trimmedNote}";
 
         if (!request.Approve)
         {
@@ -270,8 +313,26 @@ public class FreezeRequestService : IFreezeRequestService
                 freeze.Id), cancellationToken);
 
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await _realtimeNotifier.NotifyUsersAsync(new[] { memberUserId }, rejectTitle, rejectContent, cancellationToken);
+
             return MapFreezeDto(freeze, member.User.FullName, member.User.Phone, 0);
+        }
+
+        var approvedList = freeze.Membership.FreezeRequests
+            .Where(f => f.Status == FreezeRequestStatus.Approved && f.Id != freeze.Id)
+            .ToList();
+
+        if (approvedList.Count >= freeze.Membership.Plan.MaxFreezeTimes)
+            throw new ValidationException($"Hội viên đã sử dụng hết {freeze.Membership.Plan.MaxFreezeTimes} lần tạm ngưng cho phép của gói.");
+
+        var remainDays = freeze.Membership.Plan.MaxFreezeDays - approvedList.Sum(f => f.Days);
+        if (freeze.Days > remainDays)
+            throw new ValidationException($"Số ngày tạm ngưng vượt quá hạn mức còn lại ({remainDays} ngày).");
+
+        var overlapApproved = FindOverlappingApprovedFreeze(approvedList, freeze.FromDate, freeze.ToDate, freeze.Id);
+        if (overlapApproved != null)
+        {
+            throw new ValidationException(
+                $"Khoảng thời gian {freeze.FromDate:dd/MM/yyyy} – {freeze.ToDate:dd/MM/yyyy} bị chồng lấn với kỳ tạm ngưng đã duyệt ({overlapApproved.FromDate:dd/MM/yyyy} – {overlapApproved.ToDate:dd/MM/yyyy}).");
         }
 
         freeze.Status = FreezeRequestStatus.Approved;
@@ -332,6 +393,19 @@ public class FreezeRequestService : IFreezeRequestService
                     booking.Availability.IsBooked = false;
                 if (booking.Membership != null)
                     booking.Membership.RemainingSessions += 1;
+
+                var trainerUserId = booking.Availability?.Trainer?.UserId;
+                if (trainerUserId.HasValue && trainerUserId.Value != Guid.Empty)
+                {
+                    var ptStartLocal = SchedulingHelpers.Utc(startAt.Value).Add(SchedulingHelpers.VietnamOffset);
+                    await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                        trainerUserId.Value,
+                        "PT_CANCELLED",
+                        "Lịch PT tự hủy do hội viên bảo lưu gói",
+                        $"Hội viên {member.User.FullName} được duyệt tạm ngưng gói ({fromDate:dd/MM/yyyy} – {toDate:dd/MM/yyyy}). Buổi PT lúc {ptStartLocal:HH:mm dd/MM/yyyy} đã tự hủy và mở lại lịch rảnh.",
+                        "Booking",
+                        booking.Id), cancellationToken);
+                }
             }
             else if (booking.ClassSessionId.HasValue)
             {
@@ -378,7 +452,7 @@ public class FreezeRequestService : IFreezeRequestService
             freeze.Id), cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { memberUserId }, approvedTitle, approvedContent, cancellationToken);
+      
 
         return MapFreezeDto(freeze, member.User.FullName, member.User.Phone, autoCancelledCount);
     }
@@ -483,10 +557,27 @@ public class FreezeRequestService : IFreezeRequestService
             await _unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
-        foreach (var pu in promotedUsers)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { pu.UserId }, pu.Title, pu.Content, cancellationToken);
-        }
+    }
+
+    private static bool IsMembershipAccessibleFromBranch(Membership ms, Guid branchId)
+    {
+        if (ms.BranchId.HasValue)
+            return ms.BranchId.Value == branchId;
+
+        return ms.Plan.IsAllBranches || ms.Plan.PlanBranches.Any(pb => pb.BranchId == branchId);
+    }
+
+    private static FreezeRequest? FindOverlappingApprovedFreeze(
+        IEnumerable<FreezeRequest> freezeRequests,
+        DateTime fromDate,
+        DateTime toDate,
+        Guid? excludeId = null)
+    {
+        return freezeRequests.FirstOrDefault(f =>
+            f.Status == FreezeRequestStatus.Approved &&
+            (!excludeId.HasValue || f.Id != excludeId.Value) &&
+            f.FromDate.Date <= toDate.Date &&
+            f.ToDate.Date >= fromDate.Date);
     }
 
     private static FreezeRequestDto MapFreezeDto(
@@ -522,9 +613,10 @@ public class FreezeRequestService : IFreezeRequestService
             Reason = f.Reason,
             Status = f.Status.ToString(),
             HandledBy = f.HandledBy,
-            HandledByName = f.Handler?.User?.FullName,
+            HandledByName = f.Handler?.User?.FullName ?? (f.HandledAt.HasValue && !f.HandledBy.HasValue ? "Quản trị viên" : null),
             CreatedAt = SchedulingHelpers.Utc(f.CreatedAt),
-            HandledAt = null
+            HandledAt = f.HandledAt.HasValue ? SchedulingHelpers.Utc(f.HandledAt.Value) : null,
+            Note = f.Note
         };
     }
 }

@@ -258,7 +258,7 @@ public class ClassBookingService : IClassBookingService
                 return (waitResp, member.UserId, waitTitle, waitContent);
             }, IsolationLevel.Serializable, cancellationToken);
 
-        await _realtimeNotifier.NotifyUsersAsync(new[] { outcome.NotifyUserId }, outcome.NotifyTitle, outcome.NotifyContent, cancellationToken);
+
         return outcome.Response;
     }
 
@@ -321,10 +321,9 @@ public class ClassBookingService : IClassBookingService
 
                 string? promotedMemberName = null;
 
-                // Option A: Chỉ tự động đôn từ Waitlist nếu còn > T-cutoff (mặc định 8h)
+                // Quy ước 1-B: Mọi lần hủy đều đôn người đầu hàng chờ nếu còn WAITING trước giờ học
                 if (!session.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase) &&
-                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase) &&
-                    hoursUntilStart > waitlistCutoffHours)
+                    !session.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase))
                 {
                     var promo = await TryPromoteNextFromWaitlistAsync(session, nowUtc, ct);
                     if (promo != null)
@@ -363,10 +362,7 @@ public class ClassBookingService : IClassBookingService
                 return (result, notifs);
             }, IsolationLevel.Serializable, cancellationToken);
 
-        foreach (var n in tx.Notifications)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-        }
+
 
         return tx.Result;
     }
@@ -442,10 +438,7 @@ public class ClassBookingService : IClassBookingService
         if (expiredCount > 0)
         {
             await _unitOfWork.SaveChangesAsync(cancellationToken);
-            foreach (var n in notifs)
-            {
-                await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-            }
+    
         }
 
         return expiredCount;

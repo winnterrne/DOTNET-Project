@@ -28,7 +28,6 @@ public class CheckinsController : ApiControllerBase
         var result = await _checkinService.CheckInByCardAsync(request, cancellationToken);
         return Ok(result);
     }
-
     [HttpPost("card/checkout")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -62,7 +61,11 @@ public class CheckinsController : ApiControllerBase
         [FromBody] ManualCheckoutRequest request,
         CancellationToken cancellationToken)
     {
-        var result = await _checkinService.CheckOutManualAsync(request, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        if (staffUserId == null)
+            return Unauthorized(new { message = "Vui lòng đăng nhập với tài khoản Lễ tân hoặc Admin." });
+
+        var result = await _checkinService.CheckOutManualAsync(request, staffUserId.Value, cancellationToken);
         return Ok(result);
     }
 
@@ -73,7 +76,11 @@ public class CheckinsController : ApiControllerBase
         Guid id,
         CancellationToken cancellationToken)
     {
-        var result = await _checkinService.CheckOutByIdAsync(id, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        if (staffUserId == null)
+            return Unauthorized(new { message = "Vui lòng đăng nhập với tài khoản Lễ tân hoặc Admin." });
+
+        var result = await _checkinService.CheckOutByIdAsync(id, staffUserId.Value, cancellationToken);
         return Ok(result);
     }
 
@@ -84,7 +91,12 @@ public class CheckinsController : ApiControllerBase
         [FromQuery] Guid? branchId,
         CancellationToken cancellationToken)
     {
-        var active = await _checkinService.GetActiveCheckinsAsync(branchId, cancellationToken);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? string.Empty;
+        var includeSensitive = User.Identity?.IsAuthenticated == true
+            && (role.Equals("STAFF", StringComparison.OrdinalIgnoreCase)
+                || role.Equals("ADMIN", StringComparison.OrdinalIgnoreCase));
+
+        var active = await _checkinService.GetActiveCheckinsAsync(branchId, includeSensitive, cancellationToken);
         return Ok(active);
     }
 
@@ -95,10 +107,17 @@ public class CheckinsController : ApiControllerBase
         [FromQuery] Guid? branchId,
         [FromQuery] string? method,
         [FromQuery] DateTime? date,
+        [FromQuery] DateTime? fromDate,
+        [FromQuery] DateTime? toDate,
         [FromQuery] string? search,
         CancellationToken cancellationToken)
     {
-        var history = await _checkinService.GetHistoryAsync(branchId, method, date, search, cancellationToken);
+        var staffUserId = GetCurrentUserId();
+        if (staffUserId == null)
+            return Unauthorized(new { message = "Vui lòng đăng nhập với tài khoản Lễ tân hoặc Admin." });
+
+        var history = await _checkinService.GetHistoryAsync(
+            staffUserId.Value, branchId, method, date, fromDate, toDate, search, cancellationToken);
         return Ok(history);
     }
 

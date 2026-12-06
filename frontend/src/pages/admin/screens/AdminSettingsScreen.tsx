@@ -53,6 +53,26 @@ const SETTING_META: Record<string, { label: string; desc: string; inputType: 'nu
     desc: 'Thông báo khi số buổi PT còn lại <= N buổi (mặc định: 2 buổi).',
     inputType: 'number',
   },
+  PT_CONFIRM_TIMEOUT_HOURS: {
+    label: 'Thời hạn HLV xác nhận lịch PT (giờ)',
+    desc: 'Tự hủy và hoàn buổi nếu HLV chưa phản hồi trước giờ tập N giờ; đồng thời chặn đặt PT sát giờ dưới N giờ.',
+    inputType: 'number',
+  },
+  PAYMENT_TIMEOUT_MINUTES: {
+    label: 'Thời gian hết hạn giao dịch PENDING (phút)',
+    desc: 'Tự động chuyển các giao dịch chờ thanh toán quá N phút sang FAILED (mặc định: 15 phút).',
+    inputType: 'number',
+  },
+  CLASS_GENERATE_WEEKS_AHEAD: {
+    label: 'Số tuần tự động sinh lịch lớp nhóm',
+    desc: 'Job hàng tuần tự động sinh trước buổi học cho N tuần tiếp theo (mặc định: 4 tuần).',
+    inputType: 'number',
+  },
+  CHURN_THRESHOLD_DAYS: {
+    label: 'Ngưỡng đánh dấu hội viên rời đi (ngày)',
+    desc: 'Quá hạn gói N ngày không gia hạn sẽ được tính vào tỷ lệ rời bỏ (Churn rate, mặc định: 30 ngày).',
+    inputType: 'number',
+  },
 };
 
 export function AdminSettingsScreen() {
@@ -73,7 +93,7 @@ export function AdminSettingsScreen() {
   const [ruleForm, setRuleForm] = useState<UpsertGymRulePayload>({
     title: '',
     content: '',
-    category: 'General',
+    category: 'GENERAL',
     branchId: '',
     isActive: true,
   });
@@ -89,7 +109,7 @@ export function AdminSettingsScreen() {
       const [st, rl, mt, br] = await Promise.all([
         systemSettingsApi.getSettings().catch(() => [] as BackendSystemSetting[]),
         gymRulesApi.getRules({ includeInactive: true }).catch(() => [] as BackendGymRule[]),
-        bodyMeasurementsApi.getMetricTypes().catch(() => [] as ApiMetricTypeDto[]),
+        bodyMeasurementsApi.getMetricTypes(true).catch(() => [] as ApiMetricTypeDto[]),
         branchesApi.getAll().catch(() => [] as BranchApiDto[]),
       ]);
       setSettings(st);
@@ -127,12 +147,12 @@ export function AdminSettingsScreen() {
 
   const openRuleModal = (r: BackendGymRule | 'new') => {
     if (r === 'new') {
-      setRuleForm({ title: '', content: '', category: 'General', branchId: '', isActive: true });
+      setRuleForm({ title: '', content: '', category: 'GENERAL', branchId: '', isActive: true });
     } else {
       setRuleForm({
         title: r.title,
         content: r.content,
-        category: r.category,
+        category: (r.category || 'GENERAL').toUpperCase(),
         branchId: r.branchId ?? '',
         isActive: r.isActive,
       });
@@ -214,7 +234,6 @@ export function AdminSettingsScreen() {
     <>
       <PageHead
         title="Cấu hình Hệ thống & Nội quy"
-        desc="Quản lý tham số nghiệp vụ toàn chuỗi, nội quy phòng tập và danh mục chỉ số đo InBody."
         actions={
           <button className="btn sm" onClick={loadAll} disabled={loadingSettings}>
             <RefreshCw size={14} className={loadingSettings ? 'spin' : ''} /> Làm mới
@@ -226,9 +245,9 @@ export function AdminSettingsScreen() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'params', label: <><Settings size={15} /> Tham số hệ thống</>, count: orderedKeys.length },
-          { id: 'rules', label: <><BookOpen size={15} /> Nội quy phòng tập</>, count: rules.length },
-          { id: 'metrics', label: <><Activity size={15} /> Chỉ số cơ thể</>, count: metrics.length },
+          { id: 'params', label: <><Settings size={15} /> Tham số hệ thống</> },
+          { id: 'rules', label: <><BookOpen size={15} /> Nội quy phòng tập</> },
+          { id: 'metrics', label: <><Activity size={15} /> Chỉ số cơ thể</> },
         ]}
       />
 
@@ -365,12 +384,15 @@ export function AdminSettingsScreen() {
             </div>
             <div className="field">
               <label>Danh mục</label>
-              <select className="input" value={ruleForm.category || 'General'} onChange={(e) => setRuleForm({ ...ruleForm, category: e.target.value })}>
-                <option value="General">Chung</option>
-                <option value="CheckIn">Thẻ & Check-in</option>
-                <option value="Booking">Đặt & Hủy lịch</option>
-                <option value="Safety">An toàn & Thiết bị</option>
-                <option value="Freeze">Bảo lưu gói</option>
+              <select className="input" value={ruleForm.category || 'GENERAL'} onChange={(e) => setRuleForm({ ...ruleForm, category: e.target.value })}>
+                <option value="GENERAL">Quy định chung</option>
+                <option value="ATTIRE">Trang phục & Giày tập</option>
+                <option value="CHECKIN">Thẻ & Check-in</option>
+                <option value="BOOKING">Đặt & Hủy lịch</option>
+                <option value="TRAINER">Quy tắc PT / HLV</option>
+                <option value="SAFETY">An toàn & Thiết bị</option>
+                <option value="FREEZE">Bảo lưu gói</option>
+                <option value="ETIQUETTE">Văn hóa ứng xử</option>
               </select>
             </div>
             <div className="field">

@@ -35,6 +35,7 @@ public class CreateUpdateMembershipPlanRequest
     public string PlanType { get; set; } = "MEMBERSHIP";
     public int PtSessions { get; set; }
     public List<Guid>? BranchIds { get; set; }
+    public bool IsActive { get; set; } = true;
 }
 
 public record CreatePlanDto(

@@ -94,7 +94,6 @@ internal static class SchedulingHelpers
 
         var nonFrozen = coveringMemberships
             .Where(m =>
-                m.Status == MembershipStatus.Active &&
                 !m.FreezeRequests.Any(fr =>
                     fr.Status == FreezeRequestStatus.Approved &&
                     fr.FromDate.Date <= sessionVnDate &&
@@ -229,7 +228,8 @@ internal static class SchedulingHelpers
                 CancelDeadlineHours = cancelDeadlineHours,
                 CanReview = b.Status == BookingStatus.Attended && b.Review == null,
                 IsReviewed = b.Review != null,
-                CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended
+                CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended,
+                Note = b.Note
             };
         }
 
@@ -270,7 +270,8 @@ internal static class SchedulingHelpers
             CancelDeadlineHours = cancelDeadlineHours,
             CanReview = b.Status == BookingStatus.Attended && b.Review == null,
             IsReviewed = b.Review != null,
-            CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended
+            CheckedIn = b.Checkin != null || b.Status == BookingStatus.Attended,
+            Note = b.Note
         };
     }
 }

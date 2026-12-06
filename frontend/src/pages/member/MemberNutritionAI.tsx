@@ -27,6 +27,22 @@ const ACTIVITY_OPTIONS = [
   { id: 'VERY_ACTIVE', label: 'Cường độ cao mỗi ngày' },
 ];
 
+const GENDER_LABELS: Record<string, string> = {
+  male: 'Nam',
+  nam: 'Nam',
+  m: 'Nam',
+  female: 'Nữ',
+  nu: 'Nữ',
+  nữ: 'Nữ',
+  f: 'Nữ',
+  other: 'Khác',
+};
+
+function formatGenderVi(g?: string | null): string {
+  if (!g || !g.trim()) return 'Chưa rõ';
+  return GENDER_LABELS[g.trim().toLowerCase()] ?? g;
+}
+
 const DIET_STYLE_OPTIONS = [
   { id: 'EAT_CLEAN', label: 'Eat Clean' },
   { id: 'HIGH_PROTEIN', label: 'High Protein' },
@@ -76,6 +92,15 @@ export function MemberNutritionAI() {
 
   useEffect(() => {
     loadData();
+    const onChanged = () => {
+      void loadData();
+    };
+    window.addEventListener('dfgym:measurements-changed', onChanged);
+    window.addEventListener('focus', onChanged);
+    return () => {
+      window.removeEventListener('dfgym:measurements-changed', onChanged);
+      window.removeEventListener('focus', onChanged);
+    };
   }, [loadData]);
 
   const handleGenerate = async () => {
@@ -90,6 +115,8 @@ export function MemberNutritionAI() {
       });
       setPlans((prev) => [created, ...prev]);
       setSelectedPlan(created);
+      const latestCtx = await nutritionApi.getContext().catch(() => null);
+      if (latestCtx) setContext(latestCtx);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể tạo thực đơn AI.');
     } finally {
@@ -116,7 +143,6 @@ export function MemberNutritionAI() {
     <>
       <PageHead
         title="AI Gợi ý Dinh dưỡng & Thực đơn"
-        desc="Tính BMR, TDEE, Macros theo công thức Mifflin-St Jeor và thiết kế thực đơn 5 bữa cá nhân hóa từ mốc đo thể chất."
         actions={
           <button className="btn ghost sm" onClick={loadData} disabled={loading}>
             <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
@@ -144,7 +170,7 @@ export function MemberNutritionAI() {
               <div className="row between"><span className="muted">Chiều cao</span><b>{context.heightCm ?? '—'} cm</b></div>
               <div className="row between"><span className="muted">BMI / % Mỡ</span><b>{context.bmi ?? '—'} / {context.bodyFatPercent ?? '—'}%</b></div>
               <div className="row between"><span className="muted">Cơ nạc</span><b>{context.muscleMassKg ?? '—'} kg</b></div>
-              <div className="row between"><span className="muted">Tuổi / Giới tính</span><b>{context.age} · {context.gender ?? 'Chưa rõ'}</b></div>
+              <div className="row between"><span className="muted">Tuổi / Giới tính</span><b>{context.age} · {formatGenderVi(context.gender)}</b></div>
               {context.measuredAt && <div className="dim mt8">Đo lúc: {fmtDateTime(context.measuredAt)}</div>}
             </div>
           )}
@@ -260,7 +286,7 @@ export function MemberNutritionAI() {
         {plans.length === 0 ? (
           <Empty text="Chưa có thực đơn dinh dưỡng nào được lưu." />
         ) : (
-          <div className="col">
+          <div className="col" style={{ maxHeight: 300, overflowY: 'auto', paddingRight: 4 }}>
             {plans.map((p) => (
               <div
                 key={p.id}
@@ -269,7 +295,7 @@ export function MemberNutritionAI() {
                 onClick={() => setSelectedPlan(p)}
               >
                 <div className="grow">
-                  <b>{GOAL_OPTIONS.find((g) => g.id === p.goal)?.label ?? p.goal} · {p.dietStyle}</b>
+                  <b>{GOAL_OPTIONS.find((g) => g.id === p.goal)?.label ?? p.goal} · {DIET_STYLE_OPTIONS.find((s) => s.id === p.dietStyle)?.label ?? p.dietStyle}</b>
                   <div className="small muted">
                     {p.dailyCalories} kcal (P {p.proteinG}g / C {p.carbG}g / F {p.fatG}g) · {fmtDateTime(p.createdAt)}
                   </div>

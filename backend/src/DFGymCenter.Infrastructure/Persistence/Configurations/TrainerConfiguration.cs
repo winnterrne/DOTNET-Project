@@ -32,6 +32,9 @@ public class TrainerConfiguration : IEntityTypeConfiguration<Trainer>
         builder.Property(t => t.Bio)
             .HasMaxLength(1000);
 
+        builder.Property(t => t.Certifications)
+            .HasMaxLength(1000);
+
         builder.HasOne(t => t.User)
             .WithOne(u => u.Trainer)
             .HasForeignKey<Trainer>(t => t.UserId)

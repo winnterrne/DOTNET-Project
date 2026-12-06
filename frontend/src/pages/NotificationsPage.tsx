@@ -78,7 +78,6 @@ export function NotificationsPage() {
     <>
       <PageHead
         title="Thông báo"
-        desc="Nhắc lịch tập, biến động gói tập, kết quả duyệt freeze và các cập nhật quan trọng."
         actions={
           <div className="row wrap" style={{ gap: 8 }}>
             <button className="btn sm" onClick={markAllRead} disabled={unreadCount === 0} id="btn-mark-all-read">
@@ -97,7 +96,7 @@ export function NotificationsPage() {
         value={filter}
         onChange={setFilter}
         tabs={[
-          { id: 'all', label: 'Tất cả', count: list.length },
+          { id: 'all', label: 'Tất cả' },
           { id: 'unread', label: 'Chưa đọc', count: unreadCount },
         ]}
       />

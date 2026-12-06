@@ -47,7 +47,6 @@ export const TrainersListPage: React.FC = () => {
     <>
       <PageHead
         title="Đội ngũ Huấn luyện viên (Personal Trainers)"
-        desc="Lựa chọn Huấn luyện viên chuyên môn phù hợp để cùng bạn đạt mục tiêu thể hình nhanh nhất."
       />
 
       <div className="card row between wrap mb24" style={{ padding: 14, gap: 12 }}>

@@ -42,6 +42,9 @@ public class BookingConfiguration : IEntityTypeConfiguration<Booking>
         builder.Property(b => b.CancelledAt)
             .HasColumnName("Cancelled_At");
 
+        builder.Property(b => b.Note)
+            .HasMaxLength(500);
+
         builder.HasOne(b => b.Member)
             .WithMany(m => m.Bookings)
             .HasForeignKey(b => b.MemberId)

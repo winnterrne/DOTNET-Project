@@ -8,10 +8,12 @@ public class TrainerDto
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
+    public string? AvatarUrl { get; set; }
     public string? BranchName { get; set; }
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
     public List<TrainerAvailabilityDto> Availabilities { get; set; } = new();
@@ -28,9 +30,12 @@ public class TrainerAvailabilityDto
 
 public class UpdateTrainerProfileRequest
 {
+    public string? FullName { get; set; }
+    public string? AvatarUrl { get; set; }
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
     public string? Bio { get; set; }
+    public string? Certifications { get; set; }
     public string? Phone { get; set; }
     public Guid? BranchId { get; set; }
 }

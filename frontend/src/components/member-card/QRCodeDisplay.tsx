@@ -9,16 +9,59 @@ export interface QRCodeDisplayProps {
   showCaption?: boolean;
 }
 
+// Chuẩn mã vạch Code 39 (hỗ trợ 0-9, A-Z, -, ., space, $, /, +, %) — tương thích máy quét 1D tại quầy
+const CODE39_TABLE: Record<string, string> = {
+  '0': 'nnnwwnwnn', '1': 'wnnwnnnnw', '2': 'nnwwnnnnw', '3': 'wnwwnnnnn',
+  '4': 'nnnwwnnnw', '5': 'wnnwwnnnn', '6': 'nnwwwnnnn', '7': 'nnnwnnwnw',
+  '8': 'wnnwnnwnn', '9': 'nnwwnnwnn', 'A': 'wnnnnwnnw', 'B': 'nnwnnwnnw',
+  'C': 'wnwnnwnnn', 'D': 'nnnnwwnnw', 'E': 'wnnnwwnnn', 'F': 'nnwnwwnnn',
+  'G': 'nnnnnwwnw', 'H': 'wnnnnwwnn', 'I': 'nnwnnwwnn', 'J': 'nnnnwwwnn',
+  'K': 'wnnnnnnww', 'L': 'nnwnnnnww', 'M': 'wnwnnnnwn', 'N': 'nnnnwnnww',
+  'O': 'wnnnwnnwn', 'P': 'nnwnwnnwn', 'Q': 'nnnnnnwww', 'R': 'wnnnnnwwn',
+  'S': 'nnwnnnwwn', 'T': 'nnnnwnwwn', 'U': 'wwnnnnnnw', 'V': 'nwwnnnnnw',
+  'W': 'wwwnnnnnn', 'X': 'nwnnwnnnw', 'Y': 'wwnnwnnnn', 'Z': 'nwwnwnnnn',
+  '-': 'nwnnnnwnw', '.': 'wwnnnnwnn', ' ': 'nwwnnnwnn', '$': 'nwnwnwnnn',
+  '/': 'nwnwnnnwn', '+': 'nwnnnwnwn', '%': 'nnnwnwnwn', '*': 'nwnnwnwnn',
+};
+
+function buildCode39Bars(rawValue: string): { width: number; bars: Array<{ x: number; w: number }> } {
+  const sanitized = (rawValue || 'DF-INVALID')
+    .toUpperCase()
+    .replace(/[^0-9A-Z\-. $/+%]/g, '');
+  const full = `*${sanitized || 'DF-INVALID'}*`;
+
+  const narrow = 1.4;
+  const wide = 3.5;
+  const interCharGap = 1.4;
+  let x = 6; // quiet zone trái
+  const bars: Array<{ x: number; w: number }> = [];
+
+  for (let c = 0; c < full.length; c++) {
+    const pattern = CODE39_TABLE[full[c]] ?? CODE39_TABLE['-'];
+    for (let i = 0; i < pattern.length; i++) {
+      const w = pattern[i] === 'w' ? wide : narrow;
+      if (i % 2 === 0) {
+        bars.push({ x, w });
+      }
+      x += w;
+    }
+    x += interCharGap;
+  }
+
+  return { width: x + 6, bars };
+}
+
 export function QRCodeDisplay({
   value,
   size = 132,
   status = 'ACTIVE',
-  showCaption = false,
+  showCaption = true,
 }: QRCodeDisplayProps) {
   const isInactive = status === 'LOCKED' || status === 'LOST';
+  const barcode = buildCode39Bars(value);
 
   return (
-    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
       <div
         className="qr"
         style={{
@@ -69,33 +112,30 @@ export function QRCodeDisplay({
       </div>
 
       {showCaption && (
-        <div className="col" style={{ alignItems: 'center', gap: 6, width: '100%' }}>
+        <div
+          className="col"
+          style={{
+            alignItems: 'center',
+            gap: 3,
+            background: '#ffffff',
+            borderRadius: 8,
+            padding: '5px 8px',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.12)',
+            opacity: isInactive ? 0.45 : 1,
+          }}
+        >
           <svg
-            width={Math.min(size + 24, 210)}
-            height={28}
-            viewBox="0 0 120 28"
-            aria-label={`Mã vạch 1D ${value}`}
-            style={{ background: '#ffffff', borderRadius: 6, padding: '2px 6px' }}
+            width={Math.max(size + 28, 168)}
+            height={30}
+            viewBox={`0 0 ${barcode.width} 30`}
+            preserveAspectRatio="none"
+            aria-label={`Mã vạch Barcode 1D ${value}`}
           >
-            {(() => {
-              const bars: Array<{ key: string; x: number; w: number }> = [];
-              let x = 2;
-              for (let i = 0; i < value.length && x < 114; i++) {
-                const code = value.charCodeAt(i);
-                const w1 = (code % 3) + 1;
-                const gap = ((code >> 2) % 2) + 1;
-                const w2 = ((code >> 4) % 2) + 1;
-                bars.push({ key: `a-${i}`, x, w: w1 });
-                x += w1 + gap;
-                if (x < 114) {
-                  bars.push({ key: `b-${i}`, x, w: w2 });
-                  x += w2 + 1.5;
-                }
-              }
-              return bars.map((b) => <rect key={b.key} x={b.x} y={2} width={b.w} height={24} fill="#0b0d17" />);
-            })()}
+            {barcode.bars.map((b, idx) => (
+              <rect key={idx} x={b.x} y={2} width={b.w} height={26} fill="#0b0d17" />
+            ))}
           </svg>
-          <span className="small muted" style={{ fontFamily: 'monospace', letterSpacing: 1 }}>
+          <span style={{ fontFamily: 'monospace', fontSize: 11, fontWeight: 700, letterSpacing: 1.4, color: '#0b0d17' }}>
             {value}
           </span>
         </div>

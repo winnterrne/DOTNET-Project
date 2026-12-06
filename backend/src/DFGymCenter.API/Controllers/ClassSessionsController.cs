@@ -1,11 +1,13 @@
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace DFGymCenter.API.Controllers;
 
 [ApiController]
 [Route("api/class-sessions")]
+[Authorize]
 public class ClassSessionsController : ApiControllerBase
 {
     private readonly IGymClassService _gymClassService;
@@ -37,6 +39,7 @@ public class ClassSessionsController : ApiControllerBase
     /// Cập nhật buổi học: đổi giờ / phân công HLV dạy thay / Admin hủy buổi học (tự động hoàn lượt cho hội viên và đóng waitlist).
     /// </summary>
     [HttpPut("{id:guid}")]
+    [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(SessionDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

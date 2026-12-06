@@ -2,6 +2,7 @@ import React from 'react';
 import { Trash2, CheckCircle2, Lock } from 'lucide-react';
 import type { TrainerAvailabilityItem } from '../services/trainer.service';
 import { Badge } from './ui';
+import { toDateStr } from '../utils';
 
 interface AvailabilityGridProps {
   availabilities: TrainerAvailabilityItem[];
@@ -16,17 +17,20 @@ export const AvailabilityGrid: React.FC<AvailabilityGridProps> = ({
   onBookSlot,
   isOwner = false,
 }) => {
-  if (availabilities.length === 0) {
+  const nowMs = Date.now();
+  const visibleSlots = availabilities.filter((s) => new Date(s.startAt).getTime() > nowMs);
+
+  if (visibleSlots.length === 0) {
     return (
       <div className="card text-center" style={{ padding: 32 }}>
-        <p className="muted">Chưa có khung giờ rảnh nào được tạo trong thời gian này.</p>
+        <p className="muted">Chưa có khung giờ rảnh nào còn hiệu lực trong thời gian này.</p>
       </div>
     );
   }
 
-  // Nhóm theo ngày
-  const grouped = availabilities.reduce<Record<string, TrainerAvailabilityItem[]>>((acc, curr) => {
-    const day = curr.startAt.slice(0, 10);
+  // Nhóm theo ngày giờ địa phương
+  const grouped = visibleSlots.reduce<Record<string, TrainerAvailabilityItem[]>>((acc, curr) => {
+    const day = toDateStr(new Date(curr.startAt));
     if (!acc[day]) acc[day] = [];
     acc[day].push(curr);
     return acc;
@@ -34,7 +38,7 @@ export const AvailabilityGrid: React.FC<AvailabilityGridProps> = ({
 
   const formatDayName = (dateStr: string) => {
     try {
-      const d = new Date(dateStr);
+      const d = new Date(`${dateStr}T00:00:00`);
       return d.toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit' });
     } catch {
       return dateStr;

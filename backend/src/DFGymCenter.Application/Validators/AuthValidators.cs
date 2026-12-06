@@ -178,11 +178,18 @@ public class UpdateUserStatusRequestValidator : AbstractValidator<UpdateUserStat
 
 public class UpdateUserAdminRequestValidator : AbstractValidator<UpdateUserAdminRequest>
 {
+    private static readonly string[] AllowedRoles = ["ADMIN", "STAFF", "RECEPTIONIST", "TRAINER", "MEMBER"];
+
     public UpdateUserAdminRequestValidator()
     {
         RuleFor(x => x.FullName)
             .NotEmpty().WithMessage("Họ và tên không được để trống.")
             .MaximumLength(150).WithMessage("Họ và tên tối đa 150 ký tự.");
+
+        RuleFor(x => x.Role)
+            .Must(r => AllowedRoles.Contains(r!.Trim(), StringComparer.OrdinalIgnoreCase))
+            .WithMessage("Vai trò không hợp lệ (chỉ chấp nhận ADMIN, STAFF, RECEPTIONIST, TRAINER hoặc MEMBER).")
+            .When(x => !string.IsNullOrWhiteSpace(x.Role));
 
         RuleFor(x => x.Phone)
             .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
@@ -203,6 +210,55 @@ public class UpdateUserAdminRequestValidator : AbstractValidator<UpdateUserAdmin
         RuleFor(x => x.Bio)
             .MaximumLength(1000).WithMessage("Giới thiệu tối đa 1000 ký tự.")
             .When(x => x.Bio != null);
+
+        RuleFor(x => x.Certifications)
+            .MaximumLength(1000).WithMessage("Chứng chỉ tối đa 1000 ký tự.")
+            .When(x => x.Certifications != null);
+    }
+}
+
+public class CreateMemberByStaffRequestValidator : AbstractValidator<CreateMemberByStaffRequest>
+{
+    public CreateMemberByStaffRequestValidator()
+    {
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("Email không được để trống.")
+            .MaximumLength(150).WithMessage("Email tối đa 150 ký tự.")
+            .EmailAddress().WithMessage("Định dạng Email không hợp lệ.");
+
+        RuleFor(x => x.FullName)
+            .NotEmpty().WithMessage("Họ và tên không được để trống.")
+            .MaximumLength(150).WithMessage("Họ và tên tối đa 150 ký tự.");
+
+        RuleFor(x => x.Phone)
+            .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
+            .When(x => x.Phone != null);
+
+        RuleFor(x => x.Password)
+            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.")
+            .When(x => !string.IsNullOrWhiteSpace(x.Password));
+
+        RuleFor(x => x.Address)
+            .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
+            .When(x => x.Address != null);
+    }
+}
+
+public class UpdateMemberByStaffRequestValidator : AbstractValidator<UpdateMemberByStaffRequest>
+{
+    public UpdateMemberByStaffRequestValidator()
+    {
+        RuleFor(x => x.FullName)
+            .NotEmpty().WithMessage("Họ và tên không được để trống.")
+            .MaximumLength(150).WithMessage("Họ và tên tối đa 150 ký tự.");
+
+        RuleFor(x => x.Phone)
+            .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
+            .When(x => x.Phone != null);
+
+        RuleFor(x => x.Address)
+            .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
+            .When(x => x.Address != null);
     }
 }
 

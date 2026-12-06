@@ -126,7 +126,7 @@ public class ClassesController : ApiControllerBase
     }
 
     [HttpGet("sessions/{sessionId:guid}")]
-    [AllowAnonymous]
+    [Authorize]
     [ProducesResponseType(typeof(ClassSessionDetailDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<ClassSessionDetailDto>> GetSessionDetail(
         Guid sessionId,
@@ -134,6 +134,14 @@ public class ClassesController : ApiControllerBase
     {
         var userId = GetCurrentUserId();
         var detail = await _gymClassService.GetSessionDetailAsync(sessionId, userId, cancellationToken);
+        var canViewRoster = User.IsInRole("ADMIN") || User.IsInRole("Admin")
+            || User.IsInRole("STAFF") || User.IsInRole("Staff")
+            || User.IsInRole("TRAINER") || User.IsInRole("Trainer");
+        if (!canViewRoster)
+        {
+            detail.Roster.Clear();
+            detail.Waitlist.Clear();
+        }
         return Ok(detail);
     }
 

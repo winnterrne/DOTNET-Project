@@ -21,6 +21,7 @@ public class BodyMeasurementRepository : GenericRepository<BodyMeasurement>, IBo
                 .ThenInclude(v => v.MetricType)
             .Where(b => b.MemberId == memberId)
             .OrderByDescending(b => b.MeasuredAt)
+            .ThenByDescending(b => b.Id)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -43,6 +44,7 @@ public class BodyMeasurementRepository : GenericRepository<BodyMeasurement>, IBo
             .Where(v => v.Measurement.MemberId == memberId
                         && codes.Contains(v.MetricType.Code.ToUpper()))
             .OrderByDescending(v => v.Measurement.MeasuredAt)
+            .ThenByDescending(v => v.Measurement.Id)
             .Select(v => (decimal?)v.Value)
             .FirstOrDefaultAsync(cancellationToken);
     }
@@ -57,6 +59,7 @@ public class BodyMeasurementRepository : GenericRepository<BodyMeasurement>, IBo
                 .ThenInclude(v => v.MetricType)
             .Where(m => m.MemberId == memberId)
             .OrderBy(m => m.MeasuredAt)
+            .ThenBy(m => m.Id)
             .ToListAsync(cancellationToken);
     }
 

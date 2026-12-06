@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { gymRulesApi, type BackendGymRule } from '../../api/gymRulesApi';
+import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import {
   ShieldAlert,
   CheckCircle2,
@@ -55,8 +56,8 @@ const GOLDEN_RULES = [
   },
   {
     code: 'R-04',
-    title: 'Hủy lịch trước tối thiểu 2 giờ',
-    desc: 'Hủy lớp nhóm hoặc ca PT trước 2 tiếng để được hoàn lượt tự động và nhường chỗ cho Waitlist.',
+    title: 'Hủy lịch trước tối thiểu 4 giờ',
+    desc: 'Hủy lớp nhóm hoặc ca PT trước 4 tiếng để được hoàn lượt tự động và nhường chỗ cho Waitlist.',
     color: '#d97706',
   },
   {
@@ -112,13 +113,13 @@ const GYM_RULES_DATA: RuleSection[] = [
         detail: 'Lớp học nhóm mở đặt chỗ trước tối đa 7 ngày (tối đa 5 lớp đang giữ chỗ/tuần/hội viên). Buổi tập PT 1-kèm-1 phải được đặt trước giờ bắt đầu tối thiểu 2 giờ để HLV kịp chuẩn bị giáo án chuyên biệt.',
       },
       {
-        title: 'Thời hạn hủy lịch hợp lệ (Trước 2 tiếng)',
-        detail: 'Hội viên có quyền hủy lịch hẹn lớp học hoặc ca PT trước giờ bắt đầu tối thiểu 2 tiếng. Lượt đặt hoặc buổi tập PT sẽ được hoàn trả tự động vào gói của bạn.',
+        title: 'Thời hạn hủy lịch hợp lệ (Trước 4 tiếng)',
+        detail: 'Hội viên có quyền hủy lịch hẹn lớp học hoặc ca PT trước giờ bắt đầu tối thiểu 4 tiếng (theo tham số hệ thống). Lượt đặt hoặc buổi tập PT sẽ được hoàn trả tự động vào gói của bạn.',
         important: true,
       },
       {
         title: 'Chính sách Hủy muộn & Vắng mặt (No-Show)',
-        detail: 'Hủy lịch dưới 2 tiếng hoặc không đến buổi tập (No-show) sẽ bị tính là 1 buổi đã sử dụng và không được hoàn lượt.',
+        detail: 'Hủy lịch dưới 4 tiếng hoặc không đến buổi tập (No-show) sẽ bị tính là 1 buổi đã sử dụng và không được hoàn lượt.',
         penalty: 'Nếu vắng mặt không báo trước (No-show) từ 3 lần trong vòng 30 ngày, hệ thống sẽ tạm khóa tính năng đặt lịch trước trong 7 ngày.',
         important: true,
       },
@@ -247,6 +248,8 @@ const GYM_RULES_DATA: RuleSection[] = [
 export function GymRules() {
   const { toast } = useApp();
   const [activeTab, setActiveTab] = useState<string>('all');
+  const [branchId, setBranchId] = useState<string>('all');
+  const [branches, setBranches] = useState<BranchApiDto[]>([]);
   const [search, setSearch] = useState('');
   const [liveRules, setLiveRules] = useState<BackendGymRule[]>([]);
   const [acknowledged, setAcknowledged] = useState<boolean>(() => {
@@ -254,8 +257,29 @@ export function GymRules() {
   });
 
   useEffect(() => {
-    gymRulesApi.getRules().then(setLiveRules).catch(() => {});
+    branchesApi.getAll().then(setBranches).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    gymRulesApi
+      .getRules(branchId !== 'all' ? { branchId } : undefined)
+      .then(setLiveRules)
+      .catch(() => {});
+  }, [branchId]);
+
+  const matchesCategoryTab = (cat: string) => {
+    if (activeTab === 'all') return true;
+    const c = (cat || '').toUpperCase();
+    switch (activeTab) {
+      case 'checkin': return c === 'CHECKIN';
+      case 'booking': return c === 'BOOKING';
+      case 'trainer': return c === 'TRAINER';
+      case 'safety': return c === 'SAFETY' || c === 'ATTIRE';
+      case 'freeze': return c === 'FREEZE';
+      case 'etiquette': return c === 'ETIQUETTE' || c === 'GENERAL';
+      default: return true;
+    }
+  };
 
   const handleAck = () => {
     localStorage.setItem('dfgym_rules_ack', '1');
@@ -278,7 +302,6 @@ export function GymRules() {
     <>
       <PageHead
         title="Nội Quy Phòng Gym & Quy Chuẩn Vận Hành"
-        desc="Bộ quy tắc chuẩn mực dành cho Hội viên và Huấn luyện viên (PT) nhằm đảm bảo an toàn, công bằng và văn minh."
         actions={
           <div className="row" style={{ gap: 10 }}>
             {acknowledged ? (
@@ -344,15 +367,29 @@ export function GymRules() {
               { id: 'etiquette', label: 'Văn hóa phòng tập' },
             ]}
           />
-          <div className="input-icon" style={{ minWidth: 250 }}>
-            <Search size={16} className="icon" />
-            <input
-              type="text"
+          <div className="row wrap" style={{ gap: 10 }}>
+            <select
               className="input"
-              placeholder="Tìm quy định: giày, hủy lịch, PT, tạ..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+              style={{ width: 210 }}
+              value={branchId}
+              onChange={(e) => setBranchId(e.target.value)}
+              id="rules-branch-filter"
+            >
+              <option value="all">Tất cả chi nhánh</option>
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+            <div className="input-icon" style={{ minWidth: 230 }}>
+              <Search size={16} className="icon" />
+              <input
+                type="text"
+                className="input"
+                placeholder="Tìm quy định: giày, hủy lịch, PT, tạ..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -370,6 +407,7 @@ export function GymRules() {
           <div className="col" style={{ gap: 10 }}>
             {liveRules
               .filter((r) => {
+                if (!matchesCategoryTab(r.category)) return false;
                 if (!search.trim()) return true;
                 const q = search.toLowerCase();
                 return r.title.toLowerCase().includes(q) || r.content.toLowerCase().includes(q);

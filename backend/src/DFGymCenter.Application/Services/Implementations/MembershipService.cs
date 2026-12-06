@@ -263,10 +263,6 @@ public class MembershipService : IMembershipService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (notifTitle != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { member.UserId }, notifTitle, notifContent, cancellationToken);
-        }
 
         membership.Plan = plan;
         membership.Branch = branch;
@@ -364,10 +360,7 @@ public class MembershipService : IMembershipService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (notifTitle != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { member.UserId }, notifTitle, notifContent, cancellationToken);
-        }
+
 
         payment.Membership = membership;
         return (

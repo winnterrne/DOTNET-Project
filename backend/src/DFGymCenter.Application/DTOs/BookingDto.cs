@@ -65,6 +65,7 @@ public class BookingDto
     public bool CanReview { get; set; }
     public bool IsReviewed { get; set; }
     public bool CheckedIn { get; set; }
+    public string? Note { get; set; }
 }
 
 public class BookClassRequest

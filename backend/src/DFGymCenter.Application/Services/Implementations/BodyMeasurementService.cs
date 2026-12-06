@@ -46,21 +46,50 @@ public class BodyMeasurementService : IBodyMeasurementService
             ?? throw new NotFoundException("Không tìm thấy thông tin hội viên.");
 
         var metricTypes = await _metricTypeRepository.GetActiveOrderedAsync(cancellationToken);
-        var isFirst = !await _bodyMeasurementRepository.HasAnyForMemberAsync(member.Id, cancellationToken);
+        var nowUtc = DateTime.UtcNow;
+        var existingMeasurements = await _bodyMeasurementRepository.GetByMemberIdWithValuesAsync(member.Id, cancellationToken);
+
+        var measuredAtUtc = SchedulingHelpers.Utc(request.MeasuredAt ?? nowUtc);
+        if (request.MeasuredAt.HasValue && measuredAtUtc.TimeOfDay == TimeSpan.Zero && measuredAtUtc.Date == nowUtc.Date)
+        {
+            measuredAtUtc = nowUtc;
+        }
+
+        // Bảo đảm nhiều lần đo trong cùng một ngày luôn có thứ tự thời gian tăng dần
+        var sameDayMax = existingMeasurements
+            .Where(m => SchedulingHelpers.Utc(m.MeasuredAt).Date == measuredAtUtc.Date)
+            .Select(m => (DateTime?)SchedulingHelpers.Utc(m.MeasuredAt))
+            .Max();
+        if (sameDayMax.HasValue && measuredAtUtc <= sameDayMax.Value)
+        {
+            measuredAtUtc = sameDayMax.Value.AddSeconds(1);
+        }
+
+        var isFirst = existingMeasurements.Count == 0
+            || measuredAtUtc < existingMeasurements.Min(m => SchedulingHelpers.Utc(m.MeasuredAt));
+
+        var effectiveHeight = request.Height.HasValue && request.Height.Value > 0
+            ? request.Height
+            : await _bodyMeasurementRepository.GetLatestMetricValueAsync(member.Id, ["HEIGHT", "CHIEU_CAO"], cancellationToken);
+
+        var calculatedBmi = request.Bmi ?? (effectiveHeight.HasValue && effectiveHeight.Value > 0 && request.Weight > 0
+            ? Math.Round(request.Weight / (effectiveHeight.Value / 100m * (effectiveHeight.Value / 100m)), 1)
+            : null);
 
         var measurement = new BodyMeasurement
         {
             MemberId = member.Id,
-            MeasuredAt = SchedulingHelpers.Utc(request.MeasuredAt ?? DateTime.UtcNow),
+            MeasuredAt = measuredAtUtc,
             IsInitial = isFirst,
             Note = request.Note
         };
 
+        var addedMetricTypeIds = new HashSet<Guid>();
         void AddValue(string code, decimal? val)
         {
             if (!val.HasValue) return;
             var mt = metricTypes.FirstOrDefault(t => t.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
-            if (mt != null)
+            if (mt != null && addedMetricTypeIds.Add(mt.Id))
             {
                 measurement.Values.Add(new MeasurementValue
                 {
@@ -72,15 +101,21 @@ public class BodyMeasurementService : IBodyMeasurementService
         }
 
         AddValue("WEIGHT", request.Weight);
-        AddValue("HEIGHT", request.Height);
-        AddValue("BMI", request.Bmi ?? (request.Height.HasValue && request.Height > 0
-            ? Math.Round(request.Weight / (request.Height.Value / 100 * (request.Height.Value / 100)), 1)
-            : null));
+        AddValue("HEIGHT", effectiveHeight);
+        AddValue("BMI", calculatedBmi);
         AddValue("BODY_FAT", request.BodyFat);
         AddValue("MUSCLE_MASS", request.MuscleMass);
         AddValue("WAIST", request.Waist);
         AddValue("CHEST", request.Chest);
         AddValue("HIPS", request.Hips);
+
+        if (request.Values != null)
+        {
+            foreach (var kv in request.Values)
+            {
+                AddValue(kv.Key, kv.Value);
+            }
+        }
 
         await _bodyMeasurementRepository.AddAsync(measurement, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -116,6 +151,7 @@ public class BodyMeasurementService : IBodyMeasurementService
 
         var list = (await _bodyMeasurementRepository.GetByMemberIdWithValuesAsync(member.Id, cancellationToken))
             .OrderBy(m => m.MeasuredAt)
+            .ThenBy(m => m.Id)
             .Select(MapToDto)
             .ToList();
 
@@ -136,20 +172,20 @@ public class BodyMeasurementService : IBodyMeasurementService
             };
         }
 
-        var initial = list.FirstOrDefault(x => x.IsInitial) ?? list[0];
+        var initial = list[0];
         var previous = list[^2];
         var latest = list[^1];
 
         var wInit = Math.Round(latest.Weight - initial.Weight, 2);
-        var fInit = Math.Round(latest.BodyFat - initial.BodyFat, 2);
-        var mInit = Math.Round(latest.MuscleMass - initial.MuscleMass, 2);
+        decimal? fInit = initial.BodyFat > 0 && latest.BodyFat > 0 ? Math.Round(latest.BodyFat - initial.BodyFat, 2) : null;
+        decimal? mInit = initial.MuscleMass > 0 && latest.MuscleMass > 0 ? Math.Round(latest.MuscleMass - initial.MuscleMass, 2) : null;
 
         var wPrev = Math.Round(latest.Weight - previous.Weight, 2);
-        var fPrev = Math.Round(latest.BodyFat - previous.BodyFat, 2);
-        var mPrev = Math.Round(latest.MuscleMass - previous.MuscleMass, 2);
+        decimal? fPrev = previous.BodyFat > 0 && latest.BodyFat > 0 ? Math.Round(latest.BodyFat - previous.BodyFat, 2) : null;
+        decimal? mPrev = previous.MuscleMass > 0 && latest.MuscleMass > 0 ? Math.Round(latest.MuscleMass - previous.MuscleMass, 2) : null;
 
         var (status, headline, summary, recommendation) = EvaluateRecomposition(
-            wInit, fInit, mInit, wPrev, fPrev, mPrev, initial, latest);
+            wInit, fInit, mInit, wPrev, fPrev, mPrev);
 
         return new BodyRecompositionDto
         {
@@ -171,9 +207,11 @@ public class BodyMeasurementService : IBodyMeasurementService
         };
     }
 
-    public async Task<IEnumerable<MetricTypeDto>> GetMetricTypesAsync(CancellationToken cancellationToken = default)
+    public async Task<IEnumerable<MetricTypeDto>> GetMetricTypesAsync(bool includeInactive = false, CancellationToken cancellationToken = default)
     {
-        var list = await _metricTypeRepository.GetActiveOrderedAsync(cancellationToken);
+        var list = includeInactive
+            ? await _metricTypeRepository.GetAllOrderedAsync(cancellationToken)
+            : await _metricTypeRepository.GetActiveOrderedAsync(cancellationToken);
         return list.Select(MapMetricType);
     }
 
@@ -229,58 +267,60 @@ public class BodyMeasurementService : IBodyMeasurementService
 
     private static (string Status, string Headline, string Summary, string Recommendation) EvaluateRecomposition(
         decimal wInit,
-        decimal fInit,
-        decimal mInit,
+        decimal? fInit,
+        decimal? mInit,
         decimal wPrev,
-        decimal fPrev,
-        decimal mPrev,
-        BodyMeasurementDto initial,
-        BodyMeasurementDto latest)
+        decimal? fPrev,
+        decimal? mPrev)
     {
-        var hasBodyComp = initial.BodyFat > 0 && latest.BodyFat > 0 && initial.MuscleMass > 0 && latest.MuscleMass > 0;
-        if (hasBodyComp)
+        if (fInit.HasValue && mInit.HasValue)
         {
-            if (fInit <= -0.3m && mInit >= 0.2m)
+            if (fInit.Value <= -0.3m && mInit.Value >= 0.2m)
             {
                 return (
                     "IDEAL_RECOMP",
                     "Body Recomposition lý tưởng (Giảm mỡ & Tăng cơ)",
-                    $"So với mốc ban đầu, tỷ lệ mỡ giảm {Math.Abs(fInit):0.##}% và khối lượng cơ tăng +{mInit:0.##} kg (cân nặng thay đổi {wInit:+0.##;-0.##;0} kg).",
+                    $"So với mốc ban đầu, tỷ lệ mỡ giảm {Math.Abs(fInit.Value):0.##}% và khối lượng cơ tăng +{mInit.Value:0.##} kg (cân nặng thay đổi {wInit:+0.##;-0.##;0} kg).",
                     "Bạn đang tái cấu trúc cơ thể rất hiệu quả! Hãy duy trì mức đạm cao (~1.8–2.2g/kg) và giữ lịch tập kháng lực + cardio nhẹ như hiện tại."
                 );
             }
 
-            if (fInit <= -0.3m && mInit > -0.3m)
+            if (fInit.Value <= -0.3m && mInit.Value > -0.3m)
             {
                 return (
                     "STEADY_FAT_LOSS",
                     "Giảm mỡ ổn định & Bảo toàn khối cơ",
-                    $"Tỷ lệ mỡ giảm {Math.Abs(fInit):0.##}% trong khi khối lượng cơ gần như giữ nguyên ({mInit:+0.##;-0.##;0} kg).",
+                    $"Tỷ lệ mỡ giảm {Math.Abs(fInit.Value):0.##}% trong khi khối lượng cơ gần như giữ nguyên ({mInit.Value:+0.##;-0.##;0} kg).",
                     "Xu hướng giảm mỡ tốt mà không mất cơ. Tiếp tục thâm hụt 300–400 kcal/ngày và ưu tiên bài tập đa khớp."
                 );
             }
 
-            if (mInit >= 0.3m)
+            if (mInit.Value >= 0.3m)
             {
                 return (
                     "MUSCLE_GAIN",
                     "Tăng trưởng khối cơ bắp tích cực",
-                    $"Khối lượng cơ tăng +{mInit:0.##} kg so với mốc khởi tạo (biến động mỡ cơ thể {fInit:+0.##;-0.##;0}%).",
-                    fInit > 0.8m
+                    $"Khối lượng cơ tăng +{mInit.Value:0.##} kg so với mốc khởi tạo (biến động mỡ cơ thể {fInit.Value:+0.##;-0.##;0}%).",
+                    fInit.Value > 0.8m
                         ? "Cơ tăng tốt nhưng mỡ cũng tăng nhẹ; cân nhắc giảm ~150–200 kcal tinh bột vào ngày không tập."
                         : "Đà tăng cơ nạc rất sạch! Giữ nguyên giáo án progressive overload và giấc ngủ ≥ 7 tiếng."
                 );
             }
+        }
 
-            if (Math.Abs(fPrev) <= 0.25m && Math.Abs(mPrev) <= 0.25m && Math.Abs(wPrev) <= 0.4m)
-            {
-                return (
-                    "PLATEAU",
-                    "Cơ thể đang chững tiến độ (Plateau)",
-                    $"Giữa 2 lần đo gần nhất, mỡ ({fPrev:+0.##;-0.##;0}%), cơ ({mPrev:+0.##;-0.##;0} kg) và cân nặng ({wPrev:+0.##;-0.##;0} kg) gần như đi ngang.",
-                    "Hãy điều chỉnh nhẹ lượng calo hàng ngày (±200 kcal tùy mục tiêu), đổi biến thể bài tập hoặc đặt lịch 1 buổi đánh giá cùng PT."
-                );
-            }
+        var hasFlatPrevComp = (!fPrev.HasValue || Math.Abs(fPrev.Value) <= 0.25m)
+            && (!mPrev.HasValue || Math.Abs(mPrev.Value) <= 0.25m);
+        if (hasFlatPrevComp && Math.Abs(wPrev) <= 0.4m && Math.Abs(wInit) < 0.5m)
+        {
+            var prevDetail = fPrev.HasValue && mPrev.HasValue
+                ? $"Giữa 2 lần đo gần nhất, mỡ ({fPrev.Value:+0.##;-0.##;0}%), cơ ({mPrev.Value:+0.##;-0.##;0} kg) và cân nặng ({wPrev:+0.##;-0.##;0} kg) gần như đi ngang."
+                : $"Giữa 2 lần đo gần nhất, cân nặng ({wPrev:+0.##;-0.##;0} kg) hầu như không thay đổi.";
+            return (
+                "PLATEAU",
+                "Cơ thể đang chững tiến độ (Plateau)",
+                prevDetail,
+                "Hãy điều chỉnh nhẹ lượng calo hàng ngày (±200 kcal tùy mục tiêu), đổi biến thể bài tập hoặc đặt lịch 1 buổi đánh giá cùng PT."
+            );
         }
 
         if (wInit <= -0.5m)
@@ -303,10 +343,14 @@ public class BodyMeasurementService : IBodyMeasurementService
             );
         }
 
+        var stableParts = new List<string> { $"Cân nặng {wInit:+0.##;-0.##;0} kg" };
+        if (fInit.HasValue) stableParts.Add($"Mỡ {fInit.Value:+0.##;-0.##;0}%");
+        if (mInit.HasValue) stableParts.Add($"Cơ {mInit.Value:+0.##;-0.##;0} kg");
+
         return (
             "STABLE",
             "Các chỉ số cơ thể đang ổn định",
-            $"Biến động tổng thể so với mốc đầu: Cân nặng {wInit:+0.##;-0.##;0} kg, Mỡ {fInit:+0.##;-0.##;0}%, Cơ {mInit:+0.##;-0.##;0} kg.",
+            $"Biến động tổng thể so với mốc đầu: {string.Join(", ", stableParts)}.",
             "Duy trì đều đặn ≥ 3–4 buổi tập mỗi tuần và kết hợp Thực đơn AI 5 bữa để tối ưu mục tiêu Body Recomposition."
         );
     }

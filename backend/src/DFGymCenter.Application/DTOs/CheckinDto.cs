@@ -32,7 +32,7 @@ public class CheckinOperationResultDto
     public bool Allowed { get; set; }
     public string Action { get; set; } = "CHECK_IN"; // CHECK_IN | CHECK_OUT | DENIED
     public string Message { get; set; } = string.Empty;
-    public string? DenyCode { get; set; } // CARD_INVALID | CARD_LOCKED | USER_LOCKED | ALREADY_CHECKED_IN | NO_MEMBERSHIP | EXPIRED | FROZEN | WRONG_BRANCH
+    public string? DenyCode { get; set; } // CARD_INVALID | CARD_LOCKED | CARD_LOST | USER_LOCKED | ALREADY_CHECKED_IN | DOUBLE_SCAN | CHECKOUT_TOO_SOON | NO_MEMBERSHIP | EXPIRED | FROZEN | WRONG_BRANCH | BRANCH_INACTIVE
     public CheckinDto? Checkin { get; set; }
 
     public Guid? MemberId { get; set; }
@@ -53,7 +53,6 @@ public class CardCheckinRequest
     /// <summary>"QR" hoặc "Card" (mặc định "QR").</summary>
     public string Method { get; set; } = "QR";
 }
-
 public class CardCheckoutRequest
 {
     public string CardCode { get; set; } = string.Empty;

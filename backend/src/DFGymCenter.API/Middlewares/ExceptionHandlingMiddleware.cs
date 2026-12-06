@@ -9,6 +9,7 @@ using DFGymCenter.Domain.Exceptions;
 using DFGymCenter.Infrastructure.Persistence.Context;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Internal;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 
@@ -123,11 +124,11 @@ public class JwtAuthenticationHandler : AuthenticationHandler<AuthenticationSche
         {
             token = Request.Query["access_token"].FirstOrDefault()?.Trim();
         }
-
         if (string.IsNullOrWhiteSpace(token))
         {
             return Task.FromResult(AuthenticateResult.NoResult());
         }
+
 
         try
         {

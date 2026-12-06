@@ -112,6 +112,9 @@ export function MemberClasses() {
   const [weekIdx, setWeekIdx] = useState<number>(0);
   const [branch, setBranch] = useState<string>('all');
   const [cat, setCat] = useState<string>('all');
+  const [trainerFilter, setTrainerFilter] = useState<string>('all');
+  const [timeSlotFilter, setTimeSlotFilter] = useState<'all' | 'morning' | 'afternoon' | 'evening'>('all');
+  const [dayOfWeekFilter, setDayOfWeekFilter] = useState<string>('all');
   const [scheduleScope, setScheduleScope] = useState<'all_classes' | 'my_schedule'>('all_classes');
   const [onlyAvailable, setOnlyAvailable] = useState<boolean>(false);
   const [selId, setSelId] = useState<string | null>(null);
@@ -300,18 +303,38 @@ export function MemberClasses() {
 
   const isMySession = (s: SessionCardVM) => !!s.myBookingId || !!s.myWaitlistEntryId;
 
+  const trainerOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of allWeekSessions) {
+      if (s.trainerId && s.trainerName) {
+        map.set(s.trainerId, s.trainerName);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
+  }, [allWeekSessions]);
+
   const baseFilteredSessions = useMemo(
     () =>
       allWeekSessions
         .filter((s) => days.includes(s.localDate))
         .filter((s) => {
           if (branch !== 'all' && s.branchId !== branch) return false;
+          if (trainerFilter !== 'all' && s.trainerId !== trainerFilter) return false;
+          if (timeSlotFilter !== 'all') {
+            const h = new Date(s.startAt).getHours();
+            if (timeSlotFilter === 'morning' && h >= 12) return false;
+            if (timeSlotFilter === 'afternoon' && (h < 12 || h >= 17)) return false;
+            if (timeSlotFilter === 'evening' && h < 17) return false;
+          }
+          if (dayOfWeekFilter !== 'all' && String(new Date(s.startAt).getDay()) !== dayOfWeekFilter) return false;
           if (scheduleScope === 'my_schedule' && !isMySession(s)) return false;
           if (onlyAvailable && (s.bookedCount >= s.capacity || s.status === 'CANCELLED')) return false;
           return true;
         })
         .sort((a, b) => a.startAt.localeCompare(b.startAt)),
-    [allWeekSessions, days, branch, scheduleScope, onlyAvailable],
+    [allWeekSessions, days, branch, trainerFilter, timeSlotFilter, dayOfWeekFilter, scheduleScope, onlyAvailable],
   );
 
   const categoryCounts = useMemo(() => {
@@ -478,6 +501,51 @@ export function MemberClasses() {
                   {b.name}
                 </option>
               ))}
+            </select>
+
+            <select
+              className="input sm"
+              style={{ width: 'auto', maxWidth: 185, fontSize: 12.5, padding: '5px 9px' }}
+              value={trainerFilter}
+              onChange={(e) => setTrainerFilter(e.target.value)}
+              id="member-trainer-filter"
+            >
+              <option value="all">Tất cả HLV ({trainerOptions.length})</option>
+              {trainerOptions.map((t) => (
+                <option key={t.id} value={t.id}>
+                  HLV: {t.name}
+                </option>
+              ))}
+            </select>
+
+            <select
+              className="input sm"
+              style={{ width: 'auto', maxWidth: 145, fontSize: 12.5, padding: '5px 9px' }}
+              value={timeSlotFilter}
+              onChange={(e) => setTimeSlotFilter(e.target.value as 'all' | 'morning' | 'afternoon' | 'evening')}
+              id="member-timeslot-filter"
+            >
+              <option value="all">Mọi khung giờ</option>
+              <option value="morning">Sáng (&lt; 12h)</option>
+              <option value="afternoon">Chiều (12h–17h)</option>
+              <option value="evening">Tối (&ge; 17h)</option>
+            </select>
+
+            <select
+              className="input sm"
+              style={{ width: 'auto', maxWidth: 135, fontSize: 12.5, padding: '5px 9px' }}
+              value={dayOfWeekFilter}
+              onChange={(e) => setDayOfWeekFilter(e.target.value)}
+              id="member-dow-filter"
+            >
+              <option value="all">Mọi thứ</option>
+              <option value="1">Thứ Hai</option>
+              <option value="2">Thứ Ba</option>
+              <option value="3">Thứ Tư</option>
+              <option value="4">Thứ Năm</option>
+              <option value="5">Thứ Sáu</option>
+              <option value="6">Thứ Bảy</option>
+              <option value="0">Chủ Nhật</option>
             </select>
 
             <select
@@ -1165,7 +1233,6 @@ export function MemberPT() {
     <>
       <PageHead
         title="Đặt Lịch HLV Cá Nhân (PT 1-kèm-1)"
-        desc="Quy trình 3 bước rõ ràng: Chọn HLV chuyên môn → Chọn Ca rảnh theo buổi → Chọn mục tiêu tập & Xác nhận."
         actions={
           <div className="card row" style={{ padding: '8px 16px', gap: 16 }}>
             <span className="row small">
@@ -1920,7 +1987,7 @@ export function MemberBookings() {
         desc={
           apiMode && apiSchedule?.activePlanName
             ? `Gói ${apiSchedule.activePlanName} · Đã dùng ${apiSchedule.usedBookingsThisMonth}${apiSchedule.maxBookingsPerMonth > 0 ? `/${apiSchedule.maxBookingsPerMonth}` : ''} lượt lớp trong tháng.`
-            : 'Quản lý tập trung toàn bộ lịch Lớp nhóm và buổi PT 1-kèm-1 đã đăng ký theo chuẩn bảng tuần.'
+            : undefined
         }
         actions={
           <div className="row wrap" style={{ gap: 8 }}>

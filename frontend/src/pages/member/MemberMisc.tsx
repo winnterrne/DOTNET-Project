@@ -16,7 +16,7 @@ import {
   type ApiBodyRecompositionDto,
 } from '../../api/bodyMeasurementsApi';
 import { equipmentsApi } from '../../api/equipmentsApi';
-import { emitAppDataChanged } from '../../api/notificationsApi';
+import { emitAppDataChanged, subscribeRealtimeRefresh } from '../../api/notificationsApi';
 import { membershipPlansApi, type ApiMembershipDto, type ApiPaymentDto } from '../../api/membershipPlansApi';
 import { checkinsApi, type ApiCheckinDto } from '../../api/checkinsApi';
 import { userService } from '../../api/user.service';
@@ -66,8 +66,8 @@ export function MemberProfile() {
         phone: f.phone.trim(),
         address: f.address,
         dateOfBirth: f.dob || undefined,
-        gender: f.gender,
-        avatarUrl: f.avatarUrl?.trim() || undefined,
+        gender: f.gender || undefined,
+        avatarUrl: f.avatarUrl?.trim() ?? '',
       });
       updateCurrentUser({
         fullName: updated.fullName || f.fullName.trim(),
@@ -75,7 +75,7 @@ export function MemberProfile() {
         address: updated.address ?? f.address,
         dob: updated.dateOfBirth ? updated.dateOfBirth.slice(0, 10) : f.dob,
         gender: (updated.gender as User['gender']) || f.gender,
-        avatarUrl: updated.avatarUrl ?? (f.avatarUrl?.trim() || undefined),
+        avatarUrl: updated.avatarUrl ?? undefined,
       });
       toast('Đã lưu hồ sơ', 'success');
     } catch (err) {
@@ -102,7 +102,7 @@ export function MemberProfile() {
   };
   return (
     <>
-      <PageHead title="Hồ sơ cá nhân" desc="Cập nhật thông tin liên hệ và bảo mật tài khoản." />
+      <PageHead title="Hồ sơ cá nhân" />
       <div className="grid g3">
         <div className="card" style={{ textAlign: 'center' }}>
           <div style={{ display: 'flex', justifyContent: 'center' }}><Avatar user={f} size="lg" /></div>
@@ -117,8 +117,8 @@ export function MemberProfile() {
             <div className="field"><label>Họ và tên</label><input className="input" value={f.fullName} onChange={set('fullName')} id="profile-name" /></div>
             <div className="field"><label>Email</label><input className="input" value={f.email} disabled /></div>
             <div className="field"><label>Số điện thoại</label><input className="input" value={f.phone} onChange={set('phone')} id="profile-phone" /></div>
-            <div className="field"><label>Ngày sinh</label><input type="date" className="input" value={f.dob} onChange={set('dob')} /></div>
-            <div className="field"><label>Giới tính</label><select className="input" value={f.gender} onChange={set('gender')}><option value="male">Nam</option><option value="female">Nữ</option><option value="other">Khác</option></select></div>
+            <div className="field"><label>Ngày sinh</label><input type="date" className="input" value={f.dob || ''} onChange={set('dob')} /></div>
+            <div className="field"><label>Giới tính</label><select className="input" value={f.gender || ''} onChange={set('gender')}><option value="">— Chưa chọn —</option><option value="male">Nam</option><option value="female">Nữ</option><option value="other">Khác</option></select></div>
             <div className="field"><label>Địa chỉ</label><input className="input" value={f.address} onChange={set('address')} /></div>
             <div className="field full"><label>Ảnh đại diện (Avatar URL)</label><input className="input" placeholder="https://example.com/avatar.jpg" value={f.avatarUrl || ''} onChange={set('avatarUrl')} /></div>
           </div>
@@ -132,11 +132,6 @@ export function MemberProfile() {
           </div>
           <div className="row mt16" style={{ justifyContent: 'flex-end' }}><button className="btn" onClick={changePw}>Cập nhật mật khẩu</button></div>
         </div>
-      </div>
-
-      {/* Thẻ hội viên & Mã QR (qrcode.react) + Báo mất thẻ */}
-      <div className="mt24">
-        <MemberCardWidget memberId={user!.id} showHistory />
       </div>
     </>
   );
@@ -156,14 +151,31 @@ export function MemberProgress() {
   const [selectedMilestoneId, setSelectedMilestoneId] = useState<string | null>(null);
   const [metricKey, setMetricKey] = useState<MetricKey>('weight');
   const [compareKey, setCompareKey] = useState<MetricKey | 'none'>('muscleMass');
+  const [selectedMetrics, setSelectedMetrics] = useState<MetricKey[]>(['weight', 'muscleMass']);
   const [apiMeasurements, setApiMeasurements] = useState<ApiBodyMeasurementDto[] | null>(null);
   const [recomp, setRecomp] = useState<ApiBodyRecompositionDto | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const toggleChartMetric = (k: MetricKey) => {
+    setSelectedMetrics((prev) => {
+      if (prev.includes(k)) {
+        if (prev.length === 1) return prev; // Giữ tối thiểu 1 đường
+        const next = prev.filter((x) => x !== k);
+        if (metricKey === k) setMetricKey(next[0]);
+        if (compareKey === k) setCompareKey(next[1] ?? 'none');
+        return next;
+      }
+      const next = [...prev, k];
+      if (next.length === 2) setCompareKey(k);
+      return next;
+    });
+  };
 
   const handleDeleteMeasurement = async (id: string) => {
     if (getAuthToken() && apiMeasurements !== null) {
       try {
         await bodyMeasurementsApi.deleteMeasurement(id);
+        window.dispatchEvent(new Event('dfgym:measurements-changed'));
         toast('Đã xóa bản ghi mốc đo', 'success');
         await fetchMeasurements();
         return;
@@ -208,8 +220,8 @@ export function MemberProgress() {
         memberId: m.memberId,
         date: m.measuredAt.slice(0, 10),
         weight: Number(m.weight),
-        height: Number(m.height || 175),
-        bmi: Number(m.bmi || 24),
+        height: m.height ? Number(m.height) : 0,
+        bmi: m.bmi ? Number(m.bmi) : 0,
         bodyFat: m.bodyFat ? Number(m.bodyFat) : undefined,
         muscleMass: m.muscleMass ? Number(m.muscleMass) : undefined,
         waist: m.waist ? Number(m.waist) : undefined,
@@ -247,18 +259,6 @@ export function MemberProgress() {
     hips: { label: 'Vòng mông (cm)', color: '#db2777', unit: 'cm' },
   };
 
-  const activeIdx = activeMilestone ? list.findIndex((m) => m.id === activeMilestone.id) : -1;
-  const prevMilestone = activeIdx > 0 ? list[activeIdx - 1] : undefined;
-
-  const diffFrom = (target: BodyMetric | undefined, base: BodyMetric | undefined, key: MetricKey): string => {
-    if (!target || !base) return '—';
-    const vNow = target[key];
-    const vBase = base[key];
-    if (typeof vNow !== 'number' || typeof vBase !== 'number') return '—';
-    const d = +(vNow - vBase).toFixed(1);
-    return `${d > 0 ? '+' : ''}${d}${meta[key].unit}`;
-  };
-
   return (
     <>
       <PageHead
@@ -266,7 +266,7 @@ export function MemberProgress() {
         desc={
           first
             ? `Lộ trình từ ${fmtDate(first.date)} đến ${fmtDate(last!.date)} · Đã lưu ${list.length} mốc đo InBody.`
-            : 'Ghi nhận mốc đo đầu tiên để theo dõi lộ trình thay đổi chỉ số cơ thể InBody.'
+            : undefined
         }
         actions={
           <button className="btn primary" onClick={() => setOpenAddModal(true)} id="add-metric">
@@ -302,11 +302,11 @@ export function MemberProgress() {
               />
               <StatCard
                 icon={<Ruler size={22} />}
-                label={`BMI · ${bmiLabel(last.bmi)}`}
-                value={last.bmi}
+                label={`BMI · ${last.bmi > 0 ? bmiLabel(last.bmi) : 'Chưa có chiều cao'}`}
+                value={last.bmi > 0 ? last.bmi : '—'}
                 color="#d97706"
                 trend={
-                  list.length > 1
+                  list.length > 1 && last.bmi > 0 && first.bmi > 0
                     ? { v: `${delta('bmi') > 0 ? '+' : ''}${delta('bmi')} điểm`, up: delta('bmi') <= 0 }
                     : undefined
                 }
@@ -335,33 +335,52 @@ export function MemberProgress() {
               />
             </div>
 
-            {recomp && recomp.hasEnoughData && (
+            {recomp && (
               <div
                 className="card mb16"
                 style={{
-                  background: 'rgba(124, 92, 255, 0.08)',
-                  borderColor: 'rgba(124, 92, 255, 0.3)',
+                  background: recomp.status === 'PLATEAU' ? 'rgba(255, 176, 32, 0.08)' : 'rgba(124, 92, 255, 0.08)',
+                  borderColor: recomp.status === 'PLATEAU' ? 'rgba(255, 176, 32, 0.35)' : 'rgba(124, 92, 255, 0.3)',
                 }}
               >
                 <div className="row between wrap mb8" style={{ gap: 8 }}>
                   <div className="row" style={{ gap: 8 }}>
-                    <Sparkles size={18} color="var(--primary)" />
+                    <Sparkles size={18} color={recomp.status === 'PLATEAU' ? '#ffb020' : 'var(--primary)'} />
                     <h3>{recomp.headline}</h3>
                   </div>
-                  <Badge color={recomp.status.toLowerCase().includes('recomp') ? 'green' : 'purple'}>
-                    Phân tích từ hệ thống ({recomp.totalMeasurements} mốc đo)
+                  <Badge
+                    color={
+                      recomp.status === 'IDEAL_RECOMP' || recomp.status === 'STEADY_FAT_LOSS'
+                        ? 'green'
+                        : recomp.status === 'PLATEAU'
+                        ? 'amber'
+                        : 'purple'
+                    }
+                  >
+                    Body Recomposition AI ({recomp.totalMeasurements} mốc đo)
                   </Badge>
                 </div>
                 <p className="small muted" style={{ lineHeight: 1.55 }}>{recomp.summary}</p>
+                {recomp.hasEnoughData && (
+                  <div className="row wrap mt8" style={{ gap: 12 }}>
+                    {recomp.weightDeltaFromPrevious != null && (
+                      <span className="small">
+                        So với lần đo liền trước: <b>{recomp.weightDeltaFromPrevious > 0 ? `+${recomp.weightDeltaFromPrevious}` : recomp.weightDeltaFromPrevious} kg</b>
+                        {recomp.bodyFatDeltaFromPrevious != null && ` · Mỡ ${recomp.bodyFatDeltaFromPrevious > 0 ? `+${recomp.bodyFatDeltaFromPrevious}` : recomp.bodyFatDeltaFromPrevious}%`}
+                        {recomp.muscleMassDeltaFromPrevious != null && ` · Cơ ${recomp.muscleMassDeltaFromPrevious > 0 ? `+${recomp.muscleMassDeltaFromPrevious}` : recomp.muscleMassDeltaFromPrevious} kg`}
+                      </span>
+                    )}
+                  </div>
+                )}
                 {recomp.recommendation && (
-                  <p className="small mt8" style={{ color: '#2ed47a', lineHeight: 1.5 }}>
+                  <p className="small mt8" style={{ color: recomp.status === 'PLATEAU' ? '#ffb020' : '#2ed47a', lineHeight: 1.5 }}>
                     <b>Khuyến nghị:</b> {recomp.recommendation}
                   </p>
                 )}
               </div>
             )}
 
-            {/* KHỐI BIỂU ĐỒ TƯƠNG TÁC + SO SÁNH KÉP */}
+            {/* KHỐI BIỂU ĐỒ TƯƠNG TÁC + TICK CHỌN ĐA CHỈ SỐ */}
             <div className="card mb16">
               <div className="card-head between wrap" style={{ gap: 12 }}>
                 <div>
@@ -369,44 +388,55 @@ export function MemberProgress() {
                     <Activity size={18} /> Biểu đồ theo dõi tiến độ qua từng mốc đo
                   </h2>
                   <span className="small muted">
-                    Chọn chỉ số muốn vẽ biểu đồ hoặc bấm trực tiếp vào bất kỳ mốc đo nào để xem lịch sử chi tiết
+                    Tick chọn nhiều chỉ số để so sánh xu hướng hoặc bấm trực tiếp vào bất kỳ mốc đo nào để xem chi tiết
                   </span>
                 </div>
 
                 <div className="row wrap" style={{ gap: 8 }}>
-                  <span className="small muted">So sánh kèm:</span>
+                  <span className="small muted">Trục trái chính:</span>
                   <select
                     className="input sm"
                     style={{ width: 'auto', minWidth: 165 }}
-                    value={compareKey}
-                    onChange={(e) => setCompareKey(e.target.value as MetricKey | 'none')}
+                    value={metricKey}
+                    onChange={(e) => {
+                      const nextKey = e.target.value as MetricKey;
+                      setMetricKey(nextKey);
+                      if (!selectedMetrics.includes(nextKey)) {
+                        setSelectedMetrics((prev) => [...prev, nextKey]);
+                      }
+                      if (compareKey === nextKey) setCompareKey('none');
+                    }}
                   >
-                    <option value="none">— Không so sánh phụ —</option>
-                    {(Object.keys(meta) as MetricKey[])
-                      .filter((k) => k !== metricKey)
-                      .map((k) => (
-                        <option key={k} value={k}>
-                          + {meta[k].label}
-                        </option>
-                      ))}
+                    {(Object.keys(meta) as MetricKey[]).map((k) => (
+                      <option key={k} value={k}>
+                        {meta[k].label}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
 
-              {/* Danh sách chỉ số chính */}
-              <div className="chips mb12">
-                {(Object.keys(meta) as MetricKey[]).map((k) => (
-                  <button
-                    key={k}
-                    className={`chip ${metricKey === k ? 'on' : ''}`}
-                    onClick={() => {
-                      setMetricKey(k);
-                      if (compareKey === k) setCompareKey('none');
-                    }}
-                  >
-                    {meta[k].label}
-                  </button>
-                ))}
+              {/* Tick chọn/bỏ chọn các chỉ số vẽ biểu đồ */}
+              <div className="row wrap mb12" style={{ gap: 8 }}>
+                {(Object.keys(meta) as MetricKey[]).map((k) => {
+                  const checked = selectedMetrics.includes(k);
+                  return (
+                    <label
+                      key={k}
+                      className={`chip ${checked ? 'on' : ''}`}
+                      style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleChartMetric(k)}
+                        style={{ accentColor: meta[k].color }}
+                      />
+                      <span style={{ width: 8, height: 8, borderRadius: 99, background: meta[k].color }} />
+                      {meta[k].label}
+                    </label>
+                  );
+                })}
               </div>
 
               <div style={{ height: 320, width: '100%', marginTop: 4 }}>
@@ -421,6 +451,7 @@ export function MemberProgress() {
                       const clicked = st?.activePayload?.[0]?.payload;
                       if (clicked) {
                         setSelectedMilestoneId(clicked.id);
+                        setInspectedMetric(clicked);
                       }
                     }}
                   >
@@ -478,7 +509,7 @@ export function MemberProgress() {
                               )}
                               {data.note && <div className="small muted mt4">“{data.note}”</div>}
                               <div className="small bold mt8" style={{ color: 'var(--primary)' }}>
-                                👉 Click để ghim xem mốc đo này bên dưới
+                                👉 Click để xem chi tiết &amp; so sánh mốc này
                               </div>
                             </div>
                           );
@@ -497,141 +528,24 @@ export function MemberProgress() {
                       dot={{ r: 6, fill: meta[metricKey].color, strokeWidth: 2, stroke: 'var(--surface)' }}
                       activeDot={{ r: 9, stroke: '#fff', strokeWidth: 2 }}
                     />
-                    {compareKey !== 'none' && (
-                      <Line
-                        yAxisId="right"
-                        type="monotone"
-                        dataKey={compareKey}
-                        name={meta[compareKey].label}
-                        stroke={meta[compareKey].color}
-                        strokeWidth={2.5}
-                        strokeDasharray="5 5"
-                        dot={{ r: 5, fill: meta[compareKey].color, strokeWidth: 2, stroke: 'var(--surface)' }}
-                      />
-                    )}
+                    {selectedMetrics
+                      .filter((k) => k !== metricKey)
+                      .map((k, idx) => (
+                        <Line
+                          key={k}
+                          yAxisId={idx === 0 && compareKey !== 'none' ? 'right' : 'left'}
+                          type="monotone"
+                          dataKey={k}
+                          name={meta[k].label}
+                          stroke={meta[k].color}
+                          strokeWidth={2.5}
+                          strokeDasharray={idx === 0 ? '5 5' : undefined}
+                          dot={{ r: 4, fill: meta[k].color, strokeWidth: 2, stroke: 'var(--surface)' }}
+                        />
+                      ))}
                   </LineChart>
                 </ResponsiveContainer>
               </div>
-
-              {/* THANH CHỌN NHANH TỪNG MỐC ĐO LỊCH SỬ (MILESTONE TIMELINE SCRUBBER) */}
-              <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-                <div className="row between wrap mb8">
-                  <span className="small bold">
-                    🎯 Chọn mốc đo lịch sử để xem chi tiết & so sánh ({list.length} mốc):
-                  </span>
-                  <span className="small muted">Bấm vào từng mốc bên dưới hoặc chấm tròn trên biểu đồ</span>
-                </div>
-                <div className="row wrap" style={{ gap: 8 }}>
-                  {list.map((m, idx) => {
-                    const isSel = activeMilestone?.id === m.id;
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setSelectedMilestoneId(m.id)}
-                        className="card hover"
-                        style={{
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          borderRadius: 10,
-                          border: isSel ? '2px solid var(--primary)' : '1px solid var(--border)',
-                          background: isSel ? 'var(--primary-soft)' : 'var(--surface-2)',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <div className="small bold" style={{ color: isSel ? 'var(--primary)' : 'var(--text)' }}>
-                          Lần {idx + 1} · {fmtDate(m.date).slice(0, 5)}
-                        </div>
-                        <div className="small dim" style={{ fontSize: 11 }}>
-                          {m[metricKey] ?? '—'} {meta[metricKey].unit}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* BẢNG PHÂN TÍCH MỐC ĐO ĐANG CHỌN (INLINE MILESTONE INSPECTOR) */}
-              {activeMilestone && (
-                <div
-                  className="card mt16"
-                  style={{
-                    background: 'var(--surface-2)',
-                    border: '1px solid var(--border-strong)',
-                    padding: 16,
-                  }}
-                >
-                  <div className="row between wrap mb12" style={{ gap: 10 }}>
-                    <div className="row wrap" style={{ gap: 10 }}>
-                      <Badge color="purple">
-                        Đang xem Mốc #{activeIdx + 1}/{list.length}
-                      </Badge>
-                      <h3 style={{ fontSize: 16 }}>Ngày đo: {fmtDate(activeMilestone.date)}</h3>
-                      {activeMilestone.id === first.id && <Badge color="amber" plain>Khởi điểm (Baseline)</Badge>}
-                      {activeMilestone.id === last.id && <Badge color="green">Mới nhất</Badge>}
-                    </div>
-                    <div className="row" style={{ gap: 8 }}>
-                      <button
-                        className="btn sm"
-                        onClick={() => setInspectedMetric(activeMilestone)}
-                      >
-                        <Eye size={14} /> Mở bảng so sánh đầy đủ
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-4" style={{ gap: 10 }}>
-                    <div className="card" style={{ padding: '10px 12px' }}>
-                      <div className="small muted">Cân nặng & BMI</div>
-                      <div className="bold" style={{ fontSize: 16, marginTop: 2 }}>
-                        {activeMilestone.weight} kg · BMI {activeMilestone.bmi}
-                      </div>
-                      <div className="small dim mt4">
-                        So với lần trước: <b>{diffFrom(activeMilestone, prevMilestone, 'weight')}</b> · So với đầu kỳ:{' '}
-                        <b>{diffFrom(activeMilestone, first, 'weight')}</b>
-                      </div>
-                    </div>
-
-                    <div className="card" style={{ padding: '10px 12px' }}>
-                      <div className="small muted">Tỷ lệ mỡ cơ thể</div>
-                      <div className="bold" style={{ fontSize: 16, marginTop: 2, color: 'var(--red)' }}>
-                        {activeMilestone.bodyFat != null ? `${activeMilestone.bodyFat}%` : '—'}
-                      </div>
-                      <div className="small dim mt4">
-                        So với lần trước: <b>{diffFrom(activeMilestone, prevMilestone, 'bodyFat')}</b> · So với đầu kỳ:{' '}
-                        <b>{diffFrom(activeMilestone, first, 'bodyFat')}</b>
-                      </div>
-                    </div>
-
-                    <div className="card" style={{ padding: '10px 12px' }}>
-                      <div className="small muted">Khối lượng cơ nạc</div>
-                      <div className="bold" style={{ fontSize: 16, marginTop: 2, color: 'var(--accent)' }}>
-                        {activeMilestone.muscleMass != null ? `${activeMilestone.muscleMass} kg` : '—'}
-                      </div>
-                      <div className="small dim mt4">
-                        So với lần trước: <b>{diffFrom(activeMilestone, prevMilestone, 'muscleMass')}</b> · So với đầu kỳ:{' '}
-                        <b>{diffFrom(activeMilestone, first, 'muscleMass')}</b>
-                      </div>
-                    </div>
-
-                    <div className="card" style={{ padding: '10px 12px' }}>
-                      <div className="small muted">Số đo 3 vòng (Ngực - Eo - Mông)</div>
-                      <div className="bold" style={{ fontSize: 16, marginTop: 2, color: 'var(--primary)' }}>
-                        {activeMilestone.chest ?? '—'} / {activeMilestone.waist ?? '—'} / {activeMilestone.hips ?? '—'} cm
-                      </div>
-                      <div className="small dim mt4">
-                        Vòng eo so với đầu kỳ: <b>{diffFrom(activeMilestone, first, 'waist')}</b>
-                      </div>
-                    </div>
-                  </div>
-
-                  {activeMilestone.note && (
-                    <div className="small muted mt12" style={{ padding: '8px 12px', background: 'var(--surface)', borderRadius: 8 }}>
-                      📝 <b>Ghi chú huấn luyện tại mốc này:</b> “{activeMilestone.note}”
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
 
             {/* BẢNG LỊCH SỬ TỪNG MỐC ĐO */}
@@ -648,9 +562,9 @@ export function MemberProgress() {
                 </button>
               </div>
 
-              <div className="table-wrap">
+              <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto', overflowX: 'auto' }}>
                 <table>
-                  <thead>
+                  <thead style={{ position: 'sticky', top: 0, zIndex: 2, background: 'var(--surface-solid)' }}>
                     <tr>
                       <th>Mốc đo</th>
                       <th>Cân nặng</th>
@@ -728,16 +642,18 @@ export function MemberProgress() {
                               >
                                 <Eye size={15} /> So sánh
                               </button>
-                              <button
-                                className="btn sm ghost"
-                                title="Xóa bản ghi này"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteMeasurement(m.id);
-                                }}
-                              >
-                                <Trash2 size={15} color="var(--red)" />
-                              </button>
+                              {!isFirst && (
+                                <button
+                                  className="btn sm ghost"
+                                  title="Xóa bản ghi này"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDeleteMeasurement(m.id);
+                                  }}
+                                >
+                                  <Trash2 size={15} color="var(--red)" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -771,6 +687,7 @@ export function MemberProgress() {
           checkpoint={inspectedMetric}
           baseline={first!}
           allMetrics={list}
+          recomp={recomp}
           onClose={() => setInspectedMetric(null)}
         />
       )}
@@ -783,11 +700,13 @@ function CheckpointDetailModal({
   checkpoint,
   baseline,
   allMetrics,
+  recomp,
   onClose,
 }: {
   checkpoint: BodyMetric;
   baseline: BodyMetric;
   allMetrics: BodyMetric[];
+  recomp?: ApiBodyRecompositionDto | null;
   onClose: () => void;
 }) {
   const currentIndex = allMetrics.findIndex((m) => m.id === checkpoint.id);
@@ -993,13 +912,17 @@ function CheckpointDetailModal({
             <span className="bold">Đánh giá tiến độ từ hệ thống:</span>
           </div>
           <p className="small muted" style={{ lineHeight: 1.5 }}>
-            {weightDeltaBase != null && weightDeltaBase < 0 && muscleDeltaBase != null && muscleDeltaBase >= 0
-              ? '🎉 Tuyệt vời! Bạn đang giảm mỡ đồng thời bảo toàn/tăng khối lượng cơ nạc. Đây là trạng thái Body Recomposition lý tưởng nhất.'
-              : weightDeltaBase != null && weightDeltaBase < 0
-              ? '👍 Bạn đang giảm cân ổn định. Tiếp tục duy trì lượng Protein để bảo toàn cơ bắp nhé.'
-              : muscleDeltaBase != null && muscleDeltaBase > 0
-              ? '💪 Bạn đang tăng trưởng khối lượng cơ bắp hiệu quả. Hãy duy trì thặng dư calo vừa phải.'
-              : '🌟 Cơ thể đang duy trì trạng thái ổn định. Tiếp tục duy trì lịch tập đều đặn để bứt phá mục tiêu.'}
+            {currentIndex === allMetrics.length - 1 && recomp?.hasEnoughData
+              ? `${recomp.headline}: ${recomp.summary} ${recomp.recommendation}`
+              : fatDeltaBase != null && muscleDeltaBase != null && fatDeltaBase <= -0.3 && muscleDeltaBase >= 0.2
+              ? '🎉 Tuyệt vời! Tỷ lệ mỡ giảm đồng thời khối lượng cơ nạc tăng. Đây là trạng thái Body Recomposition lý tưởng nhất.'
+              : fatDeltaBase != null && fatDeltaBase <= -0.3 && (muscleDeltaBase == null || muscleDeltaBase > -0.3)
+              ? '👍 Bạn đang giảm mỡ ổn định và bảo toàn được khối lượng cơ bắp.'
+              : weightDeltaBase != null && weightDeltaBase <= -0.5
+              ? '👍 Cân nặng đang giảm ổn định. Tiếp tục theo dõi % mỡ và khối cơ để tối ưu vóc dáng.'
+              : muscleDeltaBase != null && muscleDeltaBase >= 0.3
+              ? '💪 Khối lượng cơ bắp đang tăng trưởng tích cực.'
+              : '🌟 Các chỉ số đang duy trì ổn định. Tiếp tục duy trì lịch tập đều đặn để bứt phá mục tiêu.'}
           </p>
         </div>
       </div>
@@ -1042,38 +965,50 @@ function MetricModal({
     note: '',
   });
 
-  const bmi = calcBMI(+f.weight, +f.height);
+  const effectiveHeight = +f.height || lastHeight || 0;
+  const bmi = calcBMI(+f.weight, effectiveHeight);
 
   const save = async () => {
-    if (!+f.weight || !+f.height) {
-      toast('Vui lòng nhập cân nặng và chiều cao hợp lệ', 'error');
+    if (!+f.weight || +f.weight <= 0) {
+      toast('Vui lòng nhập cân nặng hợp lệ (> 0 kg)', 'error');
+      return;
+    }
+    if (!effectiveHeight || effectiveHeight <= 0) {
+      toast('Vui lòng nhập chiều cao cho lần đo đầu tiên (> 0 cm)', 'error');
       return;
     }
 
     try {
       await bodyMeasurementsApi.createMeasurement({
         weight: +f.weight,
-        height: +f.height,
-        bmi,
+        height: +f.height > 0 ? +f.height : undefined,
+        bmi: bmi > 0 ? bmi : undefined,
         bodyFat: f.bodyFat ? +f.bodyFat : undefined,
         muscleMass: f.muscleMass ? +f.muscleMass : undefined,
         chest: f.chest ? +f.chest : undefined,
         waist: f.waist ? +f.waist : undefined,
         hips: f.hips ? +f.hips : undefined,
         note: f.note,
-        measuredAt: f.date ? `${f.date}T00:00:00Z` : undefined,
+        measuredAt: !f.date || f.date === todayStr()
+          ? new Date().toISOString()
+          : new Date(`${f.date}T12:00:00`).toISOString(),
       });
+      window.dispatchEvent(new Event('dfgym:measurements-changed'));
       toast('Đã lưu mốc đo chỉ số cơ thể thành công', 'success');
       onSaved?.();
       onClose();
-    } catch {
+    } catch (err) {
+      if (!isApiNetworkError(err)) {
+        toast((err as Error).message || 'Không thể lưu mốc đo chỉ số cơ thể', 'error');
+        return;
+      }
       const r = act((d) => {
         d.bodyMetrics.push({
           id: genId('bm'),
           memberId: user!.id,
           date: f.date,
           weight: +f.weight,
-          height: +f.height,
+          height: effectiveHeight,
           bmi,
           bodyFat: f.bodyFat ? +f.bodyFat : undefined,
           muscleMass: f.muscleMass ? +f.muscleMass : undefined,
@@ -1249,7 +1184,7 @@ export function MemberCard() {
 
   return (
     <>
-      <PageHead title="Thẻ hội viên" desc="Đưa mã QR này vào máy quét tại quầy để check-in / check-out hoặc báo mất thẻ khẩn cấp." />
+      <PageHead title="Thẻ hội viên" />
       <div className="grid g2">
         <div className="col" style={{ gap: 18 }}>
           <MemberCardWidget memberId={user!.id} showHistory />
@@ -1334,8 +1269,10 @@ export function MemberPayments() {
   const [apiPayments, setApiPayments] = useState<ApiPaymentDto[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [invoiceTarget, setInvoiceTarget] = useState<ApiPaymentDto | null>(null);
+  const [retryTarget, setRetryTarget] = useState<ApiPaymentDto | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
-  useEffect(() => {
+  const loadPayments = useCallback(() => {
     if (!getAuthToken()) {
       setApiMode(false);
       return;
@@ -1356,6 +1293,35 @@ export function MemberPayments() {
       })
       .finally(() => setLoading(false));
   }, [toast]);
+
+  useEffect(() => {
+    loadPayments();
+  }, [loadPayments]);
+
+  const handleRetryGateway = async (method: 'VNPAY' | 'ZALOPAY') => {
+    if (!retryTarget) return;
+    setRetrying(true);
+    try {
+      const gw = await membershipPlansApi.processGatewayPayment({
+        membershipId: retryTarget.membershipId,
+        method,
+        idempotencyKey: `${method}_${retryTarget.membershipId.slice(0, 8)}_${Date.now()}`,
+        useSandbox: true,
+        mockSuccess: true,
+      });
+      if (gw.success && gw.paymentUrl) {
+        setRetryTarget(null);
+        window.location.href = gw.paymentUrl;
+        return;
+      }
+      toast(gw.errorMessage || 'Không thể khởi tạo cổng thanh toán.', 'error');
+      await loadPayments();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   if (apiMode) {
     const total = apiPayments
@@ -1388,13 +1354,24 @@ export function MemberPayments() {
                       <td className="bold">{fmtMoney(p.amount)}</td>
                       <td><Badge color={color}>{label}</Badge></td>
                       <td style={{ textAlign: 'right' }}>
-                        <button
-                          className="btn sm ghost"
-                          onClick={() => setInvoiceTarget(p)}
-                          id={`invoice-${p.id}`}
-                        >
-                          <Receipt size={14} /> Xem hóa đơn
-                        </button>
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                          {st !== 'completed' && (
+                            <button
+                              className="btn sm primary"
+                              onClick={() => setRetryTarget(p)}
+                              id={`retry-pay-${p.id}`}
+                            >
+                              Thanh toán lại
+                            </button>
+                          )}
+                          <button
+                            className="btn sm ghost"
+                            onClick={() => setInvoiceTarget(p)}
+                            id={`invoice-${p.id}`}
+                          >
+                            <Receipt size={14} /> Xem hóa đơn
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1402,6 +1379,37 @@ export function MemberPayments() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {retryTarget && (
+          <Modal
+            title="Thanh toán lại giao dịch"
+            onClose={() => setRetryTarget(null)}
+            footer={<button className="btn" onClick={() => setRetryTarget(null)} disabled={retrying}>Đóng</button>}
+          >
+            <div className="col" style={{ gap: 12 }}>
+              <div className="card" style={{ background: 'var(--surface-2)', padding: 14 }}>
+                <div><b>{retryTarget.description}</b></div>
+                <div className="small muted mt4">Số tiền: <b style={{ color: 'var(--primary)' }}>{fmtMoney(retryTarget.amount)}</b></div>
+              </div>
+              <div className="grid g2" style={{ gap: 10 }}>
+                <button
+                  className="btn primary"
+                  disabled={retrying}
+                  onClick={() => handleRetryGateway('ZALOPAY')}
+                >
+                  Thanh toán qua ZaloPay
+                </button>
+                <button
+                  className="btn"
+                  disabled={retrying}
+                  onClick={() => handleRetryGateway('VNPAY')}
+                >
+                  Thanh toán qua VNPay
+                </button>
+              </div>
+            </div>
+          </Modal>
         )}
 
         {invoiceTarget && (
@@ -1495,10 +1503,11 @@ export function MemberPayments() {
 /* ================= Báo thiết bị hỏng ================= */
 export function MemberEquipment() {
   const { db, user } = useApp();
-  const [tab, setTab] = useState<'mine' | 'new'>('mine');
+  const [tab, setTab] = useState<'list' | 'new' | 'mine'>('list');
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [equipments, setEquipments] = useState<Equipment[]>([]);
   const [reports, setReports] = useState<EquipmentReport[]>([]);
+  const [listBranch, setListBranch] = useState('all');
   const [branch, setBranch] = useState('');
   const [eq, setEq] = useState('');
   const [desc, setDesc] = useState('');
@@ -1507,8 +1516,8 @@ export function MemberEquipment() {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setErr('');
     try {
       const [brList, eqList, repList] = await Promise.all([
@@ -1519,30 +1528,47 @@ export function MemberEquipment() {
       setBranches(brList);
       setEquipments(eqList);
       setReports(repList);
-      setBranch((prev) => prev || brList[0]?.id || '');
+      const branchWithEq =
+        brList.find((b) => eqList.some((e) => e.branchId === b.id && e.status === 'active')) ??
+        brList.find((b) => eqList.some((e) => e.branchId === b.id && e.status !== 'retired')) ??
+        brList[0];
+      setBranch((prev) => (prev && brList.some((b) => b.id === prev) ? prev : branchWithEq?.id || ''));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Không thể tải dữ liệu thiết bị');
+      if (!silent) setErr(e instanceof Error ? e.message : 'Không thể tải dữ liệu thiết bị');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [db.branches]);
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
+    return subscribeRealtimeRefresh(() => {
+      void loadData(true);
+    });
   }, [loadData]);
 
   const mine = useMemo(
-    () => reports.filter((r) => !r.reporterId || r.reporterId === user?.id),
-    [reports, user?.id]
+    () =>
+      reports.filter(
+        (r) =>
+          (!!user?.memberId && r.reporterId === user.memberId) ||
+          (!!user?.id && (r.reporterUserId === user.id || r.reporterId === user.id)),
+      ),
+    [reports, user?.id, user?.memberId],
   );
 
-  const eqs = useMemo(
+  const branchEqs = useMemo(
     () => equipments.filter((e) => (!branch || e.branchId === branch) && e.status !== 'retired'),
     [equipments, branch]
   );
 
-  const getEqText = (status: string) =>
-    (eqLabel as Record<string, [string, string]>)[status]?.[0] ?? status;
+  const visibleListEqs = useMemo(
+    () => equipments.filter((e) => listBranch === 'all' || e.branchId === listBranch),
+    [equipments, listBranch]
+  );
+
+  const getEqInfo = (status: string): [string, 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'slate'] =>
+    ((eqLabel as Record<string, [string, 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'slate']>)[status] ?? [status, 'slate']);
 
   const getReportInfo = (status: string): [string, 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'slate'] =>
     ((reportLabel as Record<string, [string, 'green' | 'amber' | 'red' | 'blue' | 'purple' | 'slate']>)[status] ?? [status, 'slate']);
@@ -1554,6 +1580,10 @@ export function MemberEquipment() {
     setErr('');
     setMsg('');
     if (!eq) return setErr('Vui lòng chọn thiết bị');
+    const selectedEq = equipments.find((x) => x.id === eq);
+    if (selectedEq && selectedEq.status !== 'active') {
+      return setErr(`Thiết bị đang ở trạng thái "${getEqInfo(selectedEq.status)[0]}", không thể gửi báo hỏng mới.`);
+    }
     if (!desc.trim()) return setErr('Vui lòng mô tả sự cố');
 
     setSubmitting(true);
@@ -1577,7 +1607,7 @@ export function MemberEquipment() {
 
   return (
     <>
-      <PageHead title="Phản ánh thiết bị" desc="Phát hiện thiết bị hỏng hoặc sự cố? Hãy báo cho chúng tôi." />
+      <PageHead title="Thiết bị & Phản ánh sự cố" />
 
       {err && <div className="card mb12" style={{ borderColor: 'var(--red)', color: 'var(--red)', padding: 12 }}>{err}</div>}
       {msg && <div className="card mb12" style={{ borderColor: 'var(--green)', color: 'var(--green)', padding: 12 }}>{msg}</div>}
@@ -1586,34 +1616,101 @@ export function MemberEquipment() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'mine', label: 'Phản ánh của tôi', count: mine.filter((r) => r.status !== 'resolved').length },
+          { id: 'list', label: 'Danh sách thiết bị', count: equipments.length },
           { id: 'new', label: <><Wrench size={15} /> Gửi phản ánh mới</> },
+          { id: 'mine', label: 'Phản ánh của tôi', count: mine.filter((r) => r.status !== 'resolved' && r.status !== 'rejected').length },
         ]}
       />
 
       {loading ? (
         <div className="card" style={{ padding: 24 }}>Đang tải dữ liệu thiết bị...</div>
+      ) : tab === 'list' ? (
+        <>
+          <div className="row between mb16" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <select className="input" style={{ maxWidth: 340 }} value={listBranch} onChange={(e) => setListBranch(e.target.value)}>
+              <option value="all">Tất cả chi nhánh ({equipments.length} thiết bị)</option>
+              {branches.map((b) => {
+                const count = equipments.filter((e) => e.branchId === b.id).length;
+                return (
+                  <option key={b.id} value={b.id}>{b.name} ({count} thiết bị)</option>
+                );
+              })}
+            </select>
+          </div>
+          {visibleListEqs.length === 0 ? (
+            <div className="card"><Empty text="Chi nhánh này hiện chưa có thiết bị nào" /></div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Mã</th><th>Thiết bị</th><th>Loại</th><th>Chi nhánh</th><th>Tình trạng</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {visibleListEqs.map((e) => {
+                    const [eqText, eqColor] = getEqInfo(e.status);
+                    const canReport = e.status === 'active';
+                    return (
+                      <tr key={e.id}>
+                        <td className="small" style={{ fontFamily: 'monospace' }}>{e.code}</td>
+                        <td><b>{e.name}</b></td>
+                        <td className="small">{e.category}</td>
+                        <td className="small">{branchName(e.branchId)}</td>
+                        <td><Badge color={eqColor}>{eqText}</Badge></td>
+                        <td style={{ textAlign: 'right' }}>
+                          {canReport ? (
+                            <button
+                              className="btn sm"
+                              onClick={() => {
+                                setErr('');
+                                setMsg('');
+                                setBranch(e.branchId);
+                                setEq(e.id);
+                                setTab('new');
+                              }}
+                            >
+                              <Wrench size={14} /> Báo sự cố
+                            </button>
+                          ) : (
+                            <span className="small dim">
+                              {e.status === 'retired' ? 'Đã thanh lý' : e.status === 'repairing' ? 'Đang bảo trì' : 'Đã báo hỏng'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       ) : tab === 'new' ? (
         <div className="card" style={{ maxWidth: 720 }}>
           <div className="form-grid">
             <div className="field">
               <label>Chi nhánh</label>
               <select className="input" value={branch} onChange={(e) => { setBranch(e.target.value); setEq(''); }}>
-                {branches.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
+                {branches.map((b) => {
+                  const count = equipments.filter((x) => x.branchId === b.id && x.status !== 'retired').length;
+                  return (
+                    <option key={b.id} value={b.id}>{b.name} ({count} thiết bị)</option>
+                  );
+                })}
               </select>
             </div>
             <div className="field">
               <label>Thiết bị</label>
               <select className="input" value={eq} onChange={(e) => setEq(e.target.value)} id="eq-select">
                 <option value="">— Chọn thiết bị —</option>
-                {eqs.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.code ? `${e.code} · ` : ''}{e.name} ({getEqText(e.status)})
+                {branchEqs.map((e) => (
+                  <option key={e.id} value={e.id} disabled={e.status !== 'active'}>
+                    {e.code ? `${e.code} · ` : ''}{e.name} ({getEqInfo(e.status)[0]}{e.status !== 'active' ? ' - không thể báo thêm' : ''})
                   </option>
                 ))}
               </select>
+              {branchEqs.length === 0 && (
+                <div className="small dim mt4">Chi nhánh này hiện chưa có thiết bị khả dụng; vui lòng chọn chi nhánh khác.</div>
+              )}
             </div>
             <div className="field full">
               <label>Mô tả sự cố</label>
@@ -1643,9 +1740,11 @@ export function MemberEquipment() {
               <div className="card" key={r.id}>
                 <div className="row between">
                   <div>
-                    <b>{e?.name ?? 'Thiết bị'}</b>
+                    <b>{r.equipmentName ?? e?.name ?? 'Thiết bị'}</b>
                     <div className="small dim">
-                      {e?.code ? `${e.code} · ` : ''}{branchName(r.branchId ?? e?.branchId)}
+                      {(r.equipmentCode ?? e?.code) ? `${r.equipmentCode ?? e?.code} · ` : ''}
+                      {branchName(r.branchId ?? e?.branchId)}
+                      {r.createdAt ? ` · gửi ${fmtDateTime(r.createdAt)}` : ''}
                     </div>
                   </div>
                   <Badge color={badgeColor}>{badgeText}</Badge>
@@ -1657,12 +1756,13 @@ export function MemberEquipment() {
                     <div className="col" style={{ gap: 8 }}>
                       {r.updates.map((u, i) => {
                         const [uText] = getReportInfo(u.status);
+                        const actorName = u.byName ?? L.userById(db, u.by)?.fullName;
                         return (
                           <div key={i} className="row small" style={{ alignItems: 'flex-start' }}>
                             <span style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6, background: 'var(--primary-2)', flexShrink: 0 }} />
                             <div>
-                              <b>{uText}</b> · <span className="dim">{fmtDateTime(u.at)} {u.by ? `· ${L.userById(db, u.by)?.fullName ?? u.by}` : ''}</span>
-                              <div className="muted">{u.note}</div>
+                              <b>{uText}</b> · <span className="dim">{fmtDateTime(u.at)}{actorName ? ` · ${actorName}` : ''}</span>
+                              {u.note && <div className="muted">{u.note}</div>}
                             </div>
                           </div>
                         );

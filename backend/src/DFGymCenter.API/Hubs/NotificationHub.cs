@@ -16,7 +16,6 @@ public class NotificationHub : Hub
         {
             await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{parsedId}");
         }
-
         var roles = Context.User?.FindAll(ClaimTypes.Role)
             .Select(c => c.Value)
             .Where(r => !string.IsNullOrWhiteSpace(r))

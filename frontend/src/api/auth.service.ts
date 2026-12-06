@@ -19,6 +19,7 @@ export interface RegisterPayload {
   specialty?: string;
   experienceYears?: number;
   bio?: string;
+  certifications?: string;
   avatarUrl?: string;
 }
 
@@ -34,6 +35,7 @@ export interface ApiUserDto {
   createdAt: string;
   memberId?: string;
   cardCode?: string;
+  cardStatus?: string;
   address?: string;
   dateOfBirth?: string;
   gender?: string;
@@ -43,6 +45,7 @@ export interface ApiUserDto {
   specialty?: string;
   experienceYears?: number;
   bio?: string;
+  certifications?: string;
   avatarUrl?: string;
 }
 

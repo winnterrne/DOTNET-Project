@@ -17,7 +17,11 @@ public class EquipmentIssueLogConfiguration : IEntityTypeConfiguration<Equipment
 
         builder.Property(l => l.StaffId)
             .HasColumnName("Staff_Id")
-            .IsRequired();
+            .IsRequired(false);
+
+        builder.Property(l => l.ByName)
+            .HasColumnName("By_Name")
+            .HasMaxLength(150);
 
         builder.Property(l => l.Note)
             .IsRequired()

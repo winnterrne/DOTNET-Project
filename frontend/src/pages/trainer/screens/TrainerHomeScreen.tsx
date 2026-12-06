@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, Inbox, Star, Clock, ClipboardCheck, ArrowRight, UserCheck, RefreshCw } from 'lucide-react';
 import { useApp } from '../../../store/AppContext';
 import { Badge, Empty, StatCard, Stars } from '../../../components/ui';
-import { addDays, todayStr, fmtDate, fmtTime, fmtDateTime, fmtWeekday } from '../../../utils';
+import { addDays, todayStr, fmtDate, fmtTime, fmtDateTime, fmtWeekday, toDateStr } from '../../../utils';
 import { ptApi, type ApiTrainerPtRequestDto } from '../../../api/ptApi';
 import { reviewsApi, type ApiTrainerReviewSummaryDto } from '../../../api/reviewsApi';
 import { classesApi, type ApiClassSessionDto } from '../../../api/classesApi';
@@ -56,6 +56,30 @@ export function TrainerHomeScreen() {
     [apiRequests],
   );
 
+  const classDoneCount = useMemo(
+    () =>
+      apiSessions.filter(
+        (x) => x.status.toLowerCase() === 'completed' || x.attendanceConfirmed,
+      ).length,
+    [apiSessions],
+  );
+
+  const sessionsDoneThisMonth = useMemo(() => {
+    const now = new Date();
+    const m = now.getMonth();
+    const y = now.getFullYear();
+    const ptM = apiRequests.filter((r) => {
+      const st = r.status.toLowerCase();
+      const dt = new Date(r.startAt);
+      return (st === 'attended' || st === 'completed') && dt.getMonth() === m && dt.getFullYear() === y;
+    }).length;
+    const clsM = apiSessions.filter((s) => {
+      const dt = new Date(s.startAt);
+      return (s.status.toLowerCase() === 'completed' || s.attendanceConfirmed) && dt.getMonth() === m && dt.getFullYear() === y;
+    }).length;
+    return ptM + clsM;
+  }, [apiRequests, apiSessions]);
+
   const upcomingSessions = useMemo(() => {
     const nowMs = Date.now();
     return apiSessions
@@ -85,7 +109,7 @@ export function TrainerHomeScreen() {
     const nowMs = Date.now();
 
     const classAgenda = upcomingSessions
-      .filter((x) => x.startAt.slice(0, 10) <= limitDate)
+      .filter((x) => toDateStr(new Date(x.startAt)) <= limitDate)
       .map((x) => ({
         at: x.startAt,
         title: x.className,
@@ -99,7 +123,7 @@ export function TrainerHomeScreen() {
         (r) =>
           r.status.toLowerCase() === 'confirmed' &&
           new Date(r.startAt).getTime() > nowMs &&
-          r.startAt.slice(0, 10) <= ptLimitDate,
+          toDateStr(new Date(r.startAt)) <= ptLimitDate,
       )
       .map((b) => ({
         at: b.startAt,
@@ -141,7 +165,7 @@ export function TrainerHomeScreen() {
       <div className="grid g4 mb16">
         <StatCard icon={<Inbox size={22} />} label="Yêu cầu chờ xác nhận" value={pendingCount} color="#ffb020" />
         <StatCard icon={<CalendarDays size={22} />} label="Buổi lớp sắp tới" value={upcomingSessions.length} color="#7c5cff" />
-        <StatCard icon={<UserCheck size={22} />} label="Buổi PT đã dạy" value={ptDoneCount} color="#00d1b2" />
+        <StatCard icon={<UserCheck size={22} />} label="Buổi đã dạy tháng này" value={sessionsDoneThisMonth} sub={`${ptDoneCount} PT · ${classDoneCount} lớp (tổng)`} color="#00d1b2" />
         <StatCard icon={<Star size={22} />} label={`Đánh giá TB (${reviewCount})`} value={avgRating ? avgRating.toFixed(2) : '—'} color="#ff5c8a" />
       </div>
       <div className="grid g2">

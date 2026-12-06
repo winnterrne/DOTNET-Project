@@ -4,6 +4,26 @@ import { useApp } from '../../../store/AppContext';
 import * as L from '../../../store/logic';
 import { Avatar, Badge, Modal, PageHead, ReasonModal } from '../../../components/ui';
 import { ptbLabel } from '../../../components/labels';
+
+function ptStatusBadge(rawStatus: string): [string, string] {
+  const key = rawStatus.toLowerCase();
+  switch (key) {
+    case 'attended':
+    case 'completed':
+      return ptbLabel.completed;
+    case 'noshow':
+    case 'no_show':
+      return ptbLabel.no_show;
+    case 'latecancelled':
+    case 'late_cancelled':
+      return ptbLabel.late_cancelled;
+    case 'autocancelled':
+    case 'auto_cancelled':
+      return ptbLabel.auto_cancelled;
+    default:
+      return ptbLabel[key as keyof typeof ptbLabel] ?? [rawStatus, 'gray'];
+  }
+}
 import { addDays, diffDays, fmtDate, fmtDateTime, fmtTime, fmtWeekday, toDateStr, todayStr } from '../../../utils';
 import { GYM_TIME_SLOTS, matchSlotId, getMondayStr, fullDayName, shortDayMonth } from '../../member/MemberBooking';
 import { ptApi, type ApiTrainerPtRequestDto } from '../../../api/ptApi';
@@ -183,7 +203,6 @@ export function TrainerRequestsScreen() {
     <>
       <PageHead
         title="Lịch hẹn 1-kèm-1"
-        desc="Quản lý yêu cầu đặt lịch PT và điểm danh buổi tập 1-kèm-1 theo từng tuần."
         actions={
           <div className="row wrap" style={{ gap: 8 }}>
             {weekIdx !== 0 && (
@@ -317,12 +336,11 @@ export function TrainerRequestsScreen() {
                     return (
                       <td key={`${slotDef.id}-${d}`} className={`tkb-data-cell ${isToday ? 'is-today-col' : ''}`}>
                         {cellItems.map((b) => {
-                          const statusKey = b.status as keyof typeof ptbLabel;
                           const started = new Date(b.startAt).getTime() <= nowMs;
                           const isPending = b.status === 'pending';
                           const isConfirmed = b.status === 'confirmed';
                           const isDone = ['completed', 'attended'].includes(b.status);
-                          const isMuted = ['cancelled', 'late_cancelled', 'auto_cancelled', 'rejected', 'no_show', 'noshow'].includes(b.status);
+                          const isMuted = ['cancelled', 'late_cancelled', 'latecancelled', 'auto_cancelled', 'autocancelled', 'rejected', 'no_show', 'noshow'].includes(b.status);
                           const eventClass = isPending
                             ? 'tkb-event is-full'
                             : isDone
@@ -332,10 +350,10 @@ export function TrainerRequestsScreen() {
                                 : 'tkb-event';
 
                           const tagText = isPending
-                            ? 'Chờ duyệt'
+                            ? (started ? 'Quá hạn' : 'Chờ duyệt')
                             : isConfirmed
                               ? (started ? 'Điểm danh' : 'Đã nhận')
-                              : (ptbLabel[statusKey]?.[0] ?? b.status);
+                              : ptStatusBadge(b.status)[0];
 
                           return (
                             <div
@@ -384,22 +402,26 @@ export function TrainerRequestsScreen() {
             <>
               <button className="btn" onClick={() => setSelectedBookingId(null)}>Đóng</button>
               {selectedBooking.status === 'pending' && (
-                <>
-                  <button
-                    className="btn danger"
-                    onClick={() => setReject(selectedBooking.id)}
-                    id={`reject-${selectedBooking.id}`}
-                  >
-                    <X size={14} /> Từ chối
-                  </button>
-                  <button
-                    className="btn success"
-                    onClick={() => handleRespond(selectedBooking.id, true)}
-                    id={`accept-${selectedBooking.id}`}
-                  >
-                    <Check size={14} /> Xác nhận lịch
-                  </button>
-                </>
+                new Date(selectedBooking.startAt).getTime() > nowMs ? (
+                  <>
+                    <button
+                      className="btn danger"
+                      onClick={() => setReject(selectedBooking.id)}
+                      id={`reject-${selectedBooking.id}`}
+                    >
+                      <X size={14} /> Từ chối
+                    </button>
+                    <button
+                      className="btn success"
+                      onClick={() => handleRespond(selectedBooking.id, true)}
+                      id={`accept-${selectedBooking.id}`}
+                    >
+                      <Check size={14} /> Xác nhận lịch
+                    </button>
+                  </>
+                ) : (
+                  <span className="small muted">Khung giờ đã quá hạn xác nhận</span>
+                )
               )}
               {selectedBooking.status === 'confirmed' && (
                 new Date(selectedBooking.startAt).getTime() <= nowMs ? (
@@ -447,8 +469,8 @@ export function TrainerRequestsScreen() {
               </div>
               <div className="kv">
                 <span>Trạng thái</span>
-                <Badge color={ptbLabel[selectedBooking.status as keyof typeof ptbLabel]?.[1] ?? 'gray'}>
-                  {ptbLabel[selectedBooking.status as keyof typeof ptbLabel]?.[0] ?? selectedBooking.status}
+                <Badge color={ptStatusBadge(selectedBooking.status)[1]}>
+                  {ptStatusBadge(selectedBooking.status)[0]}
                 </Badge>
               </div>
               <div className="kv">

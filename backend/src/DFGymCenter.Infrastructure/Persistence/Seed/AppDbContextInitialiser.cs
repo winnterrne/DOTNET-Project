@@ -447,7 +447,8 @@ public class AppDbContextInitialiser
                 ("EXPIRY_REMINDER_DAYS", "7", "INT", "Số ngày trước hạn gói để nhắc gia hạn"),
                 ("LOW_PT_SESSIONS_THRESHOLD", "2", "INT", "Ngưỡng số buổi PT còn lại để nhắc mua thêm"),
                 ("PT_CONFIRM_TIMEOUT_HOURS", "4", "INT", "Thời gian tối đa HLV phải xác nhận lịch hẹn PT trước giờ tập"),
-                ("CLASS_GENERATE_WEEKS_AHEAD", "4", "INT", "Số tuần tự động sinh trước lịch buổi học (ClassSession)")
+                ("CLASS_GENERATE_WEEKS_AHEAD", "4", "INT", "Số tuần tự động sinh trước lịch buổi học (ClassSession)"),
+                ("CHURN_THRESHOLD_DAYS", "30", "INT", "Số ngày quá hạn không gia hạn tính là hội viên rời đi")
             };
             var existingSettingKeys = await _context.SystemSettings
                 .Where(s => s.BranchId == null || s.BranchId == firstBranch.Id)
@@ -474,10 +475,11 @@ public class AppDbContextInitialiser
             // 5. Seed Thiết bị mẫu (Equipments), 3 mốc InBody & 1 FreezeRequest mẫu
             if (!await _context.Equipments.AnyAsync())
             {
+                var nowUtc = DateTime.UtcNow;
                 await _context.Equipments.AddRangeAsync(
-                    new Equipment { BranchId = firstBranch.Id, Name = "Máy chạy bộ Technogym Run #01", Type = "Cardio", Status = EquipmentStatus.Operational },
-                    new Equipment { BranchId = firstBranch.Id, Name = "Khung Squat & Deadlift Olympic #01", Type = "Strength", Status = EquipmentStatus.Operational },
-                    new Equipment { BranchId = firstBranch.Id, Name = "Giàn kéo xô Cable Crossover #02", Type = "Machine", Status = EquipmentStatus.UnderMaintenance }
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-CAD-001", Name = "Máy chạy bộ Technogym Run #01", Type = "Cardio", Status = EquipmentStatus.Operational, CreatedAt = nowUtc },
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-STR-001", Name = "Khung Squat & Deadlift Olympic #01", Type = "Strength", Status = EquipmentStatus.Operational, CreatedAt = nowUtc },
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-MCH-002", Name = "Giàn kéo xô Cable Crossover #02", Type = "Machine", Status = EquipmentStatus.UnderMaintenance, CreatedAt = nowUtc }
                 );
             }
 

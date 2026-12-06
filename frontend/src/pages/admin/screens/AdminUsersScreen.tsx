@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  UserPlus, Lock, Unlock, Edit2, RefreshCw,
+  UserPlus, Lock, Unlock, Edit2, RefreshCw, KeyRound,
 } from 'lucide-react';
 import { useApp, mapApiUserToAppUser } from '../../../store/AppContext';
 import { Avatar, Badge, Empty, Modal, PageHead, Tabs } from '../../../components/ui';
@@ -71,7 +71,6 @@ export function AdminUsersScreen() {
     <>
       <PageHead
         title="Quản lý Tài khoản & Phân quyền"
-        desc="Quản trị người dùng toàn hệ thống, tạo tài khoản nhân viên/HLV và phân quyền chi nhánh."
         actions={
           <div className="row" style={{ gap: 8 }}>
             <button className="btn ghost sm" onClick={loadData} disabled={loading}>
@@ -220,10 +219,12 @@ function CreateStaffModal({
   const [role, setRole] = useState<'receptionist' | 'trainer' | 'admin'>('receptionist');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [branchId, setBranchId] = useState(branches[0]?.id || '');
   const [specialties, setSpecialties] = useState('Gym, HIIT, Cardio');
   const [experienceYears, setExperienceYears] = useState(3);
+  const [certifications, setCertifications] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -235,18 +236,29 @@ function CreateStaffModal({
       toast('Vui lòng điền đủ họ tên và email', 'error');
       return;
     }
+    if (password.trim() && password.trim().length < 6) {
+      toast('Mật khẩu tối thiểu 6 ký tự', 'error');
+      return;
+    }
     setSaving(true);
     try {
       await userService.createStaff({
         fullName: fullName.trim(),
         email: email.trim(),
+        password: password.trim() || undefined,
         phone: phone.trim(),
         role: role === 'receptionist' ? 'STAFF' : role === 'trainer' ? 'TRAINER' : 'ADMIN',
         branchId: role !== 'admin' ? branchId : undefined,
         specialty: role === 'trainer' ? specialties : undefined,
         experienceYears: role === 'trainer' ? experienceYears : undefined,
+        certifications: role === 'trainer' && certifications.trim() ? certifications.trim() : undefined,
       });
-      toast('Tạo tài khoản thành công! Mật khẩu mặc định là 123456', 'success');
+      toast(
+        password.trim()
+          ? 'Tạo tài khoản nhân viên thành công!'
+          : 'Tạo tài khoản thành công! Mật khẩu mặc định là 123456',
+        'success',
+      );
       await onCreated();
       onClose();
     } catch (err) {
@@ -297,9 +309,20 @@ function CreateStaffModal({
           <label>Số điện thoại</label>
           <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0901234567" />
         </div>
+        <div className="field">
+          <label>Mật khẩu ban đầu (tùy chọn)</label>
+          <input
+            type="password"
+            className="input"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Để trống mặc định là 123456"
+            id="staff-password"
+          />
+        </div>
 
         {role !== 'admin' && (
-          <div className="field">
+          <div className="field full">
             <label>{role === 'receptionist' ? 'Chi nhánh làm việc *' : 'Chi nhánh chính *'}</label>
             <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
               {branches.map((b) => (
@@ -311,7 +334,7 @@ function CreateStaffModal({
 
         {role === 'trainer' && (
           <>
-            <div className="field full">
+            <div className="field">
               <label>Chuyên môn (ngăn cách bằng dấu phẩy)</label>
               <input className="input" value={specialties} onChange={(e) => setSpecialties(e.target.value)} placeholder="Tăng cơ, Giảm mỡ, Yoga..." />
             </div>
@@ -319,10 +342,14 @@ function CreateStaffModal({
               <label>Số năm kinh nghiệm</label>
               <input className="input" type="number" min={0} value={experienceYears} onChange={(e) => setExperienceYears(+e.target.value)} />
             </div>
+            <div className="field full">
+              <label>Chứng chỉ thể hình</label>
+              <input className="input" value={certifications} onChange={(e) => setCertifications(e.target.value)} placeholder="VD: NASM-CPT, ACE Personal Trainer..." />
+            </div>
           </>
         )}
       </div>
-      <p className="small muted mt16">💡 Mật khẩu đăng nhập ban đầu mặc định là <b>123456</b>. Người dùng có thể tự đổi sau khi đăng nhập.</p>
+      <p className="small muted mt16">💡 Nếu để trống mật khẩu, hệ thống đặt mặc định là <b>123456</b>.</p>
     </Modal>
   );
 }
@@ -341,24 +368,72 @@ function EditUserModal({
   const { toast } = useApp();
   const [fullName, setFullName] = useState(user.fullName);
   const [phone, setPhone] = useState(user.phone);
+  const [role, setRole] = useState<Role>(user.role);
   const [branchId, setBranchId] = useState(user.branchId || branches[0]?.id || '');
+  const [specialty, setSpecialty] = useState(user.trainer?.specialties.join(', ') || '');
+  const [experienceYears, setExperienceYears] = useState(user.trainer?.experienceYears ?? 1);
+  const [certifications, setCertifications] = useState(user.trainer?.certifications.join(', ') || '');
+  const [newPassword, setNewPassword] = useState('');
   const [saving, setSaving] = useState(false);
+  const [resettingPw, setResettingPw] = useState(false);
 
   const handleUpdate = async () => {
+    if (!fullName.trim()) {
+      toast('Họ và tên không được để trống', 'error');
+      return;
+    }
+    if ((role === 'receptionist' || role === 'trainer') && !branchId) {
+      toast('Vui lòng chọn chi nhánh làm việc', 'error');
+      return;
+    }
     setSaving(true);
     try {
+      const apiRole =
+        role === 'receptionist'
+          ? 'STAFF'
+          : role === 'trainer'
+          ? 'TRAINER'
+          : role === 'admin'
+          ? 'ADMIN'
+          : 'MEMBER';
       await userService.updateUserByAdmin(user.id, {
         fullName: fullName.trim(),
         phone: phone.trim(),
-        branchId: user.role === 'receptionist' || user.role === 'trainer' ? branchId : undefined,
+        role: apiRole,
+        branchId: role === 'receptionist' || role === 'trainer' ? branchId : undefined,
+        specialty: role === 'trainer' ? specialty.trim() : undefined,
+        experienceYears: role === 'trainer' ? experienceYears : undefined,
+        certifications: role === 'trainer' ? certifications.trim() : undefined,
       });
-      toast('Cập nhật thông tin người dùng thành công', 'success');
+      toast('Cập nhật thông tin & phân quyền thành công', 'success');
       await onUpdated();
       onClose();
     } catch (err) {
       toast((err as Error).message || 'Cập nhật thất bại', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetPw = async () => {
+    if (newPassword.trim() && newPassword.trim().length < 6) {
+      toast('Mật khẩu mới tối thiểu 6 ký tự', 'error');
+      return;
+    }
+    setResettingPw(true);
+    try {
+      await userService.resetUserPassword(user.id, newPassword.trim() || undefined);
+      toast(
+        newPassword.trim()
+          ? `Đã đặt lại mật khẩu cho ${user.fullName}`
+          : `Đã đặt lại mật khẩu của ${user.fullName} về mặc định 123456`,
+        'success',
+      );
+      setNewPassword('');
+    } catch (err) {
+      toast((err as Error).message || 'Đặt lại mật khẩu thất bại', 'error');
+    } finally {
+      setResettingPw(false);
     }
   };
 
@@ -388,8 +463,17 @@ function EditUserModal({
           <label>Số điện thoại</label>
           <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </div>
-        {(user.role === 'receptionist' || user.role === 'trainer') && (
-          <div className="field">
+        <div className="field">
+          <label>Vai trò hệ thống</label>
+          <select className="input" value={role} onChange={(e) => setRole(e.target.value as Role)} id="edit-user-role">
+            <option value="member">Hội viên (Member)</option>
+            <option value="receptionist">Lễ tân (Receptionist)</option>
+            <option value="trainer">Huấn luyện viên (Trainer)</option>
+            <option value="admin">Quản trị viên (Admin)</option>
+          </select>
+        </div>
+        {(role === 'receptionist' || role === 'trainer') && (
+          <div className="field full">
             <label>Chi nhánh làm việc</label>
             <select className="input" value={branchId} onChange={(e) => setBranchId(e.target.value)}>
               {branches.map((b) => (
@@ -398,6 +482,48 @@ function EditUserModal({
             </select>
           </div>
         )}
+        {role === 'trainer' && (
+          <>
+            <div className="field">
+              <label>Chuyên môn</label>
+              <input className="input" value={specialty} onChange={(e) => setSpecialty(e.target.value)} placeholder="Gym, Yoga, Boxing..." />
+            </div>
+            <div className="field">
+              <label>Kinh nghiệm (năm)</label>
+              <input className="input" type="number" min={0} value={experienceYears} onChange={(e) => setExperienceYears(+e.target.value)} />
+            </div>
+            <div className="field full">
+              <label>Chứng chỉ</label>
+              <input className="input" value={certifications} onChange={(e) => setCertifications(e.target.value)} placeholder="NASM-CPT, ACE..." />
+            </div>
+          </>
+        )}
+      </div>
+
+      <div className="divider" />
+      <div className="col" style={{ gap: 8 }}>
+        <label className="small bold row" style={{ gap: 6 }}>
+          <KeyRound size={14} /> Đặt lại mật khẩu tài khoản
+        </label>
+        <div className="row" style={{ gap: 8 }}>
+          <input
+            type="password"
+            className="input grow"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Mật khẩu mới (để trống = 123456)"
+            id="reset-user-pw-input"
+          />
+          <button
+            type="button"
+            className="btn sm"
+            onClick={handleResetPw}
+            disabled={resettingPw}
+            id="btn-reset-user-pw"
+          >
+            {resettingPw ? 'Đang đặt...' : 'Đặt lại MK'}
+          </button>
+        </div>
       </div>
     </Modal>
   );
