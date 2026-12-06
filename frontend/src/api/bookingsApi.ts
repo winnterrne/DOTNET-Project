@@ -47,12 +47,30 @@ export interface CancelBookingResultDto {
   message: string;
 }
 
+export interface ApiMonthlyClassQuotaDto {
+  year: number;
+  month: number;
+  membershipId?: string | null;
+  planName?: string | null;
+  membershipStatus?: string | null;
+  maxBookingsPerMonth: number;
+  usedBookings: number;
+  remainingBookings?: number | null;
+  isUnlimited: boolean;
+}
+
 export interface ApiMyScheduleSummaryDto {
+  activeMembershipId?: string | null;
   activePlanName?: string | null;
   membershipStatus?: string | null;
   priorityLevel: number;
   maxBookingsPerMonth: number;
   usedBookingsThisMonth: number;
+  remainingBookingsThisMonth?: number | null;
+  isUnlimitedBookingsThisMonth: boolean;
+  currentYear: number;
+  currentMonth: number;
+  monthlyQuotas: ApiMonthlyClassQuotaDto[];
   cancelDeadlineHours: number;
   waitlistCutoffHours: number;
   bookings: ApiBookingDto[];

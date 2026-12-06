@@ -96,3 +96,35 @@ export const calcBMI = (w: number, hCm: number) => (hCm > 0 ? +(w / (hCm / 100) 
 
 export const bmiLabel = (bmi: number) =>
   bmi < 18.5 ? 'Thiếu cân' : bmi < 23 ? 'Bình thường' : bmi < 25 ? 'Thừa cân' : 'Béo phì';
+
+const VIETNAM_OFFSET_MS = 7 * 3600_000;
+
+export interface YearMonth {
+  year: number;
+  month: number;
+}
+
+/** Lấy (năm, tháng) theo múi giờ Việt Nam (UTC+7) để đối chiếu tháng đang xem */
+export const getVietnamYearMonth = (input: string | Date = new Date()): YearMonth => {
+  if (typeof input === 'string' && input.length <= 10) {
+    const [y, m] = input.slice(0, 10).split('-').map(Number);
+    if (y && m) return { year: y, month: m };
+  }
+  const d = typeof input === 'string' ? new Date(input) : input;
+  const vn = new Date(d.getTime() + VIETNAM_OFFSET_MS);
+  return { year: vn.getUTCFullYear(), month: vn.getUTCMonth() + 1 };
+};
+
+export const getDistinctYearMonths = (dateStrs: string[]): YearMonth[] => {
+  const seen = new Set<string>();
+  const out: YearMonth[] = [];
+  for (const s of dateStrs) {
+    const ym = getVietnamYearMonth(s);
+    const key = `${ym.year}-${ym.month}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(ym);
+    }
+  }
+  return out;
+};

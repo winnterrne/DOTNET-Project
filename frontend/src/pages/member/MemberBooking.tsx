@@ -28,9 +28,26 @@ import { useApp } from '../../store/AppContext';
 import * as L from '../../store/logic';
 import { Avatar, Badge, Empty, Modal, PageHead, Stars, Tabs, ConfirmModal, Progress } from '../../components/ui';
 import { cbLabel, ptbLabel } from '../../components/labels';
-import { addDays, todayStr, fmtTime, fmtDate, WEEKDAYS, parseDate, fmtDateTime, hoursUntil, fmtWeekday, toDateStr, atTime } from '../../utils';
+import {
+  addDays,
+  todayStr,
+  fmtTime,
+  fmtDate,
+  WEEKDAYS,
+  parseDate,
+  fmtDateTime,
+  hoursUntil,
+  fmtWeekday,
+  toDateStr,
+  atTime,
+  getDistinctYearMonths,
+} from '../../utils';
 import { classesApi, type ApiClassSessionDetailDto, type ApiClassSessionDto } from '../../api/classesApi';
-import { bookingsApi, type ApiMyScheduleSummaryDto } from '../../api/bookingsApi';
+import {
+  bookingsApi,
+  type ApiMonthlyClassQuotaDto,
+  type ApiMyScheduleSummaryDto,
+} from '../../api/bookingsApi';
 import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { ptApi, type ApiPtBalanceDto } from '../../api/ptApi';
 import { emitAppDataChanged } from '../../api/notificationsApi';
@@ -95,6 +112,74 @@ export function shortDayMonth(dateStr: string): string {
 }
 
 type SessionCardVM = ApiClassSessionDto & { localDate: string };
+
+interface MonthQuotaSummary {
+  year: number;
+  month: number;
+  quota: ApiMonthlyClassQuotaDto | null;
+}
+
+function resolveMonthQuotaSummaries(
+  dateStrs: string[],
+  schedule: ApiMyScheduleSummaryDto | null,
+): MonthQuotaSummary[] {
+  const months = getDistinctYearMonths(dateStrs);
+  return months.map(({ year, month }) => {
+    const matched = schedule?.monthlyQuotas?.find((q) => q.year === year && q.month === month) ?? null;
+    if (matched) return { year, month, quota: matched };
+
+    if (schedule?.activeMembershipId && schedule.currentYear === year && schedule.currentMonth === month) {
+      return {
+        year,
+        month,
+        quota: {
+          year,
+          month,
+          membershipId: schedule.activeMembershipId,
+          planName: schedule.activePlanName,
+          membershipStatus: schedule.membershipStatus,
+          maxBookingsPerMonth: schedule.maxBookingsPerMonth,
+          usedBookings: schedule.usedBookingsThisMonth,
+          remainingBookings:
+            schedule.remainingBookingsThisMonth ??
+            Math.max(0, schedule.maxBookingsPerMonth - schedule.usedBookingsThisMonth),
+          isUnlimited: schedule.isUnlimitedBookingsThisMonth,
+        },
+      };
+    }
+
+    return { year, month, quota: null };
+  });
+}
+
+function renderMonthQuotaSummaries(summaries: MonthQuotaSummary[]) {
+  return summaries.map((item, idx) => {
+    const q = item.quota;
+    const prevPlan = idx > 0 ? summaries[idx - 1]?.quota?.planName : null;
+    return (
+      <span key={`${item.year}-${item.month}`}>
+        {idx > 0 && ' · '}
+        {q ? (
+          <>
+            {q.planName && (idx === 0 || prevPlan !== q.planName) ? (
+              <>Gói <b>{q.planName}</b> · </>
+            ) : null}
+            Tháng <b>{item.month}/{item.year}</b>:{' '}
+            <b>
+              {q.isUnlimited
+                ? `Không giới hạn (đã đặt ${q.usedBookings})`
+                : `Còn ${q.remainingBookings ?? 0}/${q.maxBookingsPerMonth} buổi khả dụng (đã đặt ${q.usedBookings})`}
+            </b>
+          </>
+        ) : (
+          <>
+            Tháng <b>{item.month}/{item.year}</b>: Chưa có gói hiệu lực
+          </>
+        )}
+      </span>
+    );
+  });
+}
 
 /* ================= Lớp học nhóm theo danh sách tuần ================= */
 function formatMemberWeekLabel(offset: number): string {
@@ -376,6 +461,11 @@ export function MemberClasses() {
   const localMembership = L.membershipOn(db, user!.id);
   const localPlan = localMembership ? L.planById(db, localMembership.planId) : undefined;
 
+  const weekQuotaSummaries = useMemo(
+    () => (apiMode ? resolveMonthQuotaSummaries(days, apiSchedule) : []),
+    [apiMode, days, apiSchedule],
+  );
+
   const selectedSession = selId ? allWeekSessions.find((x) => x.id === selId) ?? null : null;
 
   return (
@@ -384,15 +474,10 @@ export function MemberClasses() {
         title="Đăng ký Lớp học Nhóm"
         desc={
           apiMode ? (
-            apiSchedule?.activePlanName ? (
+            apiSchedule ? (
               <>
-                Gói <b>{apiSchedule.activePlanName}</b> ({apiSchedule.membershipStatus}) · Hạn mức{' '}
-                <b>
-                  {apiSchedule.maxBookingsPerMonth > 0
-                    ? `${apiSchedule.usedBookingsThisMonth}/${apiSchedule.maxBookingsPerMonth} lượt/tháng`
-                    : 'Không giới hạn'}
-                </b>{' '}
-                · Đóng Waitlist trước <b>{apiSchedule.waitlistCutoffHours}h</b>
+                {renderMonthQuotaSummaries(weekQuotaSummaries)} · Đóng Waitlist trước{' '}
+                <b>{apiSchedule.waitlistCutoffHours ?? db.settings.waitlistCutoffHours}h</b>
               </>
             ) : getAuthToken() ? (
               'Bạn chưa có gói hội viên còn hiệu lực hoặc đang tạm ngưng.'
@@ -1949,8 +2034,17 @@ export function MemberBookings() {
   const list = baseList.filter((r) => (kindFilter === 'all' ? true : r.kind === kindFilter));
   const toReview = past.filter((r) => r.canReview && !r.reviewed).length;
 
-  const monday = getMondayStr(todayStr(), weekIdx);
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const [today] = useState(() => todayStr());
+  const monday = getMondayStr(today, weekIdx);
+  const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(monday, i)), [monday]);
+
+  const scheduleQuotaSummaries = useMemo(
+    () =>
+      apiMode
+        ? resolveMonthQuotaSummaries(layoutMode === 'calendar' ? weekDays : [today], apiSchedule)
+        : [],
+    [apiMode, layoutMode, weekDays, today, apiSchedule],
+  );
 
   const doCancel = async () => {
     if (!cancel) return;
@@ -1985,8 +2079,8 @@ export function MemberBookings() {
       <PageHead
         title="Thời Khóa Biểu Cá Nhân Của Tôi"
         desc={
-          apiMode && apiSchedule?.activePlanName
-            ? `Gói ${apiSchedule.activePlanName} · Đã dùng ${apiSchedule.usedBookingsThisMonth}${apiSchedule.maxBookingsPerMonth > 0 ? `/${apiSchedule.maxBookingsPerMonth}` : ''} lượt lớp trong tháng.`
+          apiMode && apiSchedule
+            ? renderMonthQuotaSummaries(scheduleQuotaSummaries)
             : undefined
         }
         actions={

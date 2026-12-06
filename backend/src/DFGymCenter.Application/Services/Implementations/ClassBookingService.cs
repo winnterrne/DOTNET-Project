@@ -453,16 +453,17 @@ public class ClassBookingService : IClassBookingService
         var waitlistCutoffHours = await GetWaitlistCutoffHoursAsync(null, cancellationToken);
 
         var member = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken);
+        var todayVn = DateTime.UtcNow.Add(SchedulingHelpers.VietnamOffset).Date;
         if (member == null)
         {
             return new MyScheduleSummaryDto
             {
+                CurrentYear = todayVn.Year,
+                CurrentMonth = todayVn.Month,
                 CancelDeadlineHours = cancelDeadlineHours,
                 WaitlistCutoffHours = waitlistCutoffHours
             };
         }
-
-        var todayVn = DateTime.UtcNow.Add(SchedulingHelpers.VietnamOffset).Date;
 
         var memberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(member.Id, cancellationToken);
         var gymMemberships = memberships
@@ -471,10 +472,19 @@ public class ClassBookingService : IClassBookingService
             .ThenByDescending(m => m.EndDate)
             .ToList();
 
-        var currentMembership = gymMemberships.FirstOrDefault(m =>
-                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+        var validGymMemberships = gymMemberships
+            .Where(m => m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen)
+            .ToList();
+
+        var currentMembership = validGymMemberships.FirstOrDefault(m =>
                 m.StartDate.Date <= todayVn && todayVn <= m.EndDate.Date)
             ?? gymMemberships.FirstOrDefault();
+
+        var bookings = await _bookingRepository.GetByMemberIdWithDetailsAsync(member.Id, null, cancellationToken);
+        var waitlistEntries = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
+
+        var monthlyQuotas = BuildMonthlyClassQuotas(validGymMemberships, bookings, waitlistEntries, todayVn);
+        var currentQuota = monthlyQuotas.FirstOrDefault(q => q.Year == todayVn.Year && q.Month == todayVn.Month);
 
         var isFrozenToday = currentMembership != null && (
             currentMembership.Status == MembershipStatus.Frozen ||
@@ -486,18 +496,6 @@ public class ClassBookingService : IClassBookingService
         var membershipStatusLabel = currentMembership == null
             ? null
             : isFrozenToday ? "FROZEN" : currentMembership.Status.ToString().ToUpperInvariant();
-
-        var bookings = await _bookingRepository.GetByMemberIdWithDetailsAsync(member.Id, null, cancellationToken);
-        var waitlistEntries = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
-
-        var usedThisMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
-            member.Id, todayVn.Year, todayVn.Month, currentMembership?.Id, cancellationToken);
-        var waitingThisMonth = waitlistEntries.Count(w =>
-        {
-            if (!w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) || w.ClassSession == null) return false;
-            var wVn = SchedulingHelpers.Utc(w.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset);
-            return wVn.Year == todayVn.Year && wVn.Month == todayVn.Month;
-        });
 
         var mappedBookings = bookings
             .Select(b => SchedulingHelpers.MapBookingDto(b, cancelDeadlineHours))
@@ -523,18 +521,121 @@ public class ClassBookingService : IClassBookingService
             })
             .ToList();
 
+        var currentMax = currentQuota?.MaxBookingsPerMonth ?? 0;
+        var currentUsed = currentQuota?.UsedBookings ?? 0;
+        var currentUnlimited = currentQuota != null && currentQuota.IsUnlimited;
+        var currentRemaining = currentQuota == null
+            ? 0
+            : currentQuota.RemainingBookings;
+
         return new MyScheduleSummaryDto
         {
+            ActiveMembershipId = currentQuota?.MembershipId,
             ActivePlanName = currentMembership?.Plan?.Name,
             MembershipStatus = membershipStatusLabel,
             PriorityLevel = currentMembership?.Plan?.PriorityLevel ?? 0,
-            MaxBookingsPerMonth = currentMembership?.Plan?.MaxBookingsPerMonth ?? 0,
-            UsedBookingsThisMonth = usedThisMonth + waitingThisMonth,
+            MaxBookingsPerMonth = currentMax,
+            UsedBookingsThisMonth = currentUsed,
+            RemainingBookingsThisMonth = currentRemaining,
+            IsUnlimitedBookingsThisMonth = currentUnlimited,
+            CurrentYear = todayVn.Year,
+            CurrentMonth = todayVn.Month,
+            MonthlyQuotas = monthlyQuotas,
             CancelDeadlineHours = cancelDeadlineHours,
             WaitlistCutoffHours = waitlistCutoffHours,
             Bookings = mappedBookings,
             WaitlistEntries = mappedWaitlist
         };
+    }
+
+    private static List<MonthlyClassQuotaDto> BuildMonthlyClassQuotas(
+        IReadOnlyList<Membership> validGymMemberships,
+        IReadOnlyList<Booking> bookings,
+        IReadOnlyList<WaitlistEntry> waitlistEntries,
+        DateTime todayVn)
+    {
+        if (validGymMemberships.Count == 0)
+            return new List<MonthlyClassQuotaDto>();
+
+        var currentMonthStart = new DateTime(todayVn.Year, todayVn.Month, 1);
+        var minMonth = currentMonthStart;
+        var maxMonth = currentMonthStart;
+
+        foreach (var m in validGymMemberships)
+        {
+            var startMonth = new DateTime(m.StartDate.Year, m.StartDate.Month, 1);
+            var endMonth = new DateTime(m.EndDate.Year, m.EndDate.Month, 1);
+            if (startMonth < minMonth) minMonth = startMonth;
+            if (endMonth > maxMonth) maxMonth = endMonth;
+        }
+
+        // Giới hạn tối đa 24 tháng tính từ hiện tại để JSON gọn ngay cả với gói dài hạn đặc biệt
+        var maxHorizonMonth = currentMonthStart.AddMonths(24);
+        if (maxMonth > maxHorizonMonth) maxMonth = maxHorizonMonth;
+        var minHorizonMonth = currentMonthStart.AddMonths(-12);
+        if (minMonth < minHorizonMonth) minMonth = minHorizonMonth;
+
+        var result = new List<MonthlyClassQuotaDto>();
+
+        for (var cursor = minMonth; cursor <= maxMonth; cursor = cursor.AddMonths(1))
+        {
+            var monthStart = cursor;
+            var monthEnd = cursor.AddMonths(1).AddDays(-1);
+            var isCurrentMonth = cursor.Year == todayVn.Year && cursor.Month == todayVn.Month;
+
+            var coveringMembership = isCurrentMonth
+                ? validGymMemberships.FirstOrDefault(m => m.StartDate.Date <= todayVn && todayVn <= m.EndDate.Date)
+                  ?? validGymMemberships.FirstOrDefault(m => m.StartDate.Date <= monthEnd && m.EndDate.Date >= monthStart)
+                : validGymMemberships.FirstOrDefault(m => m.StartDate.Date <= monthEnd && m.EndDate.Date >= monthStart);
+
+            if (coveringMembership == null)
+                continue;
+
+            var usedBookings = bookings.Count(b =>
+            {
+                if (b.Type != BookingType.Class || b.MembershipId != coveringMembership.Id || b.ClassSession == null)
+                    return false;
+                if (b.Status != BookingStatus.Confirmed &&
+                    b.Status != BookingStatus.Attended &&
+                    b.Status != BookingStatus.NoShow &&
+                    b.Status != BookingStatus.LateCancelled)
+                    return false;
+                var bVn = SchedulingHelpers.Utc(b.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset);
+                return bVn.Year == cursor.Year && bVn.Month == cursor.Month;
+            });
+
+            var waitingInMonth = waitlistEntries.Count(w =>
+            {
+                if (!w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) || w.ClassSession == null)
+                    return false;
+                var wVn = SchedulingHelpers.Utc(w.ClassSession.StartAt).Add(SchedulingHelpers.VietnamOffset);
+                return wVn.Year == cursor.Year && wVn.Month == cursor.Month;
+            });
+
+            var maxBookings = Math.Max(0, coveringMembership.Plan?.MaxBookingsPerMonth ?? 0);
+            var usedTotal = usedBookings + waitingInMonth;
+            var isUnlimited = maxBookings == 0;
+            var isFrozen = coveringMembership.Status == MembershipStatus.Frozen ||
+                (isCurrentMonth && coveringMembership.FreezeRequests.Any(fr =>
+                    fr.Status == FreezeRequestStatus.Approved &&
+                    fr.FromDate.Date <= todayVn &&
+                    todayVn <= fr.ToDate.Date));
+
+            result.Add(new MonthlyClassQuotaDto
+            {
+                Year = cursor.Year,
+                Month = cursor.Month,
+                MembershipId = coveringMembership.Id,
+                PlanName = coveringMembership.Plan?.Name,
+                MembershipStatus = isFrozen ? "FROZEN" : coveringMembership.Status.ToString().ToUpperInvariant(),
+                MaxBookingsPerMonth = maxBookings,
+                UsedBookings = usedTotal,
+                RemainingBookings = isUnlimited ? null : Math.Max(0, maxBookings - usedTotal),
+                IsUnlimited = isUnlimited
+            });
+        }
+
+        return result;
     }
 
     public async Task<IReadOnlyList<BookingDto>> GetMyClassBookingsAsync(
