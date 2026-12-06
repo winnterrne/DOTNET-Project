@@ -4,8 +4,8 @@ namespace DFGymCenter.Application.Services.Interfaces;
 
 public interface ITrainerService
 {
-    Task<IEnumerable<TrainerDto>> GetAllTrainersAsync(Guid? branchId = null, CancellationToken cancellationToken = default);
-    Task<TrainerDto?> GetTrainerByIdAsync(Guid id, CancellationToken cancellationToken = default);
+    Task<IEnumerable<TrainerDto>> GetAllTrainersAsync(Guid? branchId = null, bool includeContact = false, CancellationToken cancellationToken = default);
+    Task<TrainerDto?> GetTrainerByIdAsync(Guid id, bool includeContact = false, CancellationToken cancellationToken = default);
     Task<TrainerDto?> GetCurrentTrainerProfileAsync(Guid userId, CancellationToken cancellationToken = default);
     Task<TrainerDto> UpdateTrainerProfileAsync(Guid userId, UpdateTrainerProfileRequest request, CancellationToken cancellationToken = default);
 

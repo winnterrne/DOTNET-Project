@@ -17,7 +17,7 @@ public class CardPaymentStrategy : IPaymentStrategy
         _config = config;
     }
 
-    public async Task<GatewayRespone> ChargeAsync(decimal amount, bool mockSuccess = true, PaymentContext? context = null, CancellationToken ct = default)
+    public async Task<GatewayRespone> ChargeAsync(decimal amount, bool mockSuccess = false, PaymentContext? context = null, CancellationToken ct = default)
     {
         if (context?.UseSandbox == true)
         {
@@ -44,8 +44,11 @@ public class CardPaymentStrategy : IPaymentStrategy
     private GatewayRespone BuildVnpayUrl(decimal amount, PaymentContext context)
     {
         var vnpSettings = _config.GetSection("PaymentSettings:Vnpay");
-        var tmnCode = vnpSettings["TmnCode"] ?? "8O0IA3FA";
-        var hashSecret = vnpSettings["HashSecret"] ?? "ICFVGKFTSDUXWXLDYBBHRSCWZZEEBDBU";
+        var tmnCode = vnpSettings["TmnCode"];
+        var hashSecret = vnpSettings["HashSecret"];
+        if (string.IsNullOrWhiteSpace(tmnCode) || string.IsNullOrWhiteSpace(hashSecret))
+            throw new InvalidOperationException("Chưa cấu hình đầy đủ PaymentSettings:Vnpay (TmnCode/HashSecret).");
+
         var baseUrl = vnpSettings["BaseUrl"] ?? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
         var returnUrl = context.ReturnUrl ?? vnpSettings["ReturnUrl"] ?? "http://localhost:5173/payment-return";
         var txnRef = $"CARD_{context.OrderCode}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
@@ -87,7 +90,10 @@ public class CardPaymentStrategy : IPaymentStrategy
     public bool VerifyVnpaySignature(IDictionary<string, string> queryParams)
     {
         var vnpSettings = _config.GetSection("PaymentSettings:Vnpay");
-        var hashSecret = vnpSettings["HashSecret"] ?? "ICFVGKFTSDUXWXLDYBBHRSCWZZEEBDBU";
+        var hashSecret = vnpSettings["HashSecret"];
+        if (string.IsNullOrWhiteSpace(hashSecret))
+            return false;
+
         if (!queryParams.TryGetValue("vnp_SecureHash", out var vnpSecureHash))
             return false;
 

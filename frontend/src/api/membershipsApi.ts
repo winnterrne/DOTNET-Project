@@ -1,13 +1,13 @@
 import { request } from './apiClient';
 
-export type BackendMembershipStatus = 1 | 2 | 3 | 4 | 5; // 1: Active, 2: Expired, 3: Frozen, 4: Pending, 5: Cancelled
+export type BackendMembershipStatus = 'Active' | 'Expired' | 'Frozen' | 'Pending' | 'Cancelled' | string;
 
 export interface BackendMembership {
   id: string;
   memberId: string;
   planId: string;
   planName: string;
-  planType: 'MEMBERSHIP' | 'PT_PACKAGE';
+  planType: 'MEMBERSHIP' | 'PT' | 'PT_PACKAGE' | string;
   branchId?: string | null;
   branchName?: string | null;
   renewedFromId?: string | null;

@@ -1,3 +1,4 @@
+using System.Data;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Entities;
@@ -42,86 +43,98 @@ public class BodyMeasurementService : IBodyMeasurementService
         CreateBodyMeasurementRequest request,
         CancellationToken cancellationToken = default)
     {
-        var member = await _memberRepository.GetByUserIdWithUserAsync(userId, asNoTracking: true, cancellationToken)
-            ?? throw new NotFoundException("Không tìm thấy thông tin hội viên.");
-
-        var metricTypes = await _metricTypeRepository.GetActiveOrderedAsync(cancellationToken);
-        var nowUtc = DateTime.UtcNow;
-        var existingMeasurements = await _bodyMeasurementRepository.GetByMemberIdWithValuesAsync(member.Id, cancellationToken);
-
-        var measuredAtUtc = SchedulingHelpers.Utc(request.MeasuredAt ?? nowUtc);
-        if (request.MeasuredAt.HasValue && measuredAtUtc.TimeOfDay == TimeSpan.Zero && measuredAtUtc.Date == nowUtc.Date)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            measuredAtUtc = nowUtc;
-        }
+            var member = await _memberRepository.GetByUserIdWithUserAsync(userId, asNoTracking: true, ct)
+                ?? throw new NotFoundException("Không tìm thấy thông tin hội viên.");
 
-        // Bảo đảm nhiều lần đo trong cùng một ngày luôn có thứ tự thời gian tăng dần
-        var sameDayMax = existingMeasurements
-            .Where(m => SchedulingHelpers.Utc(m.MeasuredAt).Date == measuredAtUtc.Date)
-            .Select(m => (DateTime?)SchedulingHelpers.Utc(m.MeasuredAt))
-            .Max();
-        if (sameDayMax.HasValue && measuredAtUtc <= sameDayMax.Value)
-        {
-            measuredAtUtc = sameDayMax.Value.AddSeconds(1);
-        }
+            var metricTypes = await _metricTypeRepository.GetActiveOrderedAsync(ct);
+            var nowUtc = DateTime.UtcNow;
+            var existingMeasurements = await _bodyMeasurementRepository.GetByMemberIdWithValuesAsync(member.Id, ct);
 
-        var isFirst = existingMeasurements.Count == 0
-            || measuredAtUtc < existingMeasurements.Min(m => SchedulingHelpers.Utc(m.MeasuredAt));
-
-        var effectiveHeight = request.Height.HasValue && request.Height.Value > 0
-            ? request.Height
-            : await _bodyMeasurementRepository.GetLatestMetricValueAsync(member.Id, ["HEIGHT", "CHIEU_CAO"], cancellationToken);
-
-        var calculatedBmi = request.Bmi ?? (effectiveHeight.HasValue && effectiveHeight.Value > 0 && request.Weight > 0
-            ? Math.Round(request.Weight / (effectiveHeight.Value / 100m * (effectiveHeight.Value / 100m)), 1)
-            : null);
-
-        var measurement = new BodyMeasurement
-        {
-            MemberId = member.Id,
-            MeasuredAt = measuredAtUtc,
-            IsInitial = isFirst,
-            Note = request.Note
-        };
-
-        var addedMetricTypeIds = new HashSet<Guid>();
-        void AddValue(string code, decimal? val)
-        {
-            if (!val.HasValue) return;
-            var mt = metricTypes.FirstOrDefault(t => t.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
-            if (mt != null && addedMetricTypeIds.Add(mt.Id))
+            var measuredAtUtc = SchedulingHelpers.Utc(request.MeasuredAt ?? nowUtc);
+            if (request.MeasuredAt.HasValue && measuredAtUtc.TimeOfDay == TimeSpan.Zero && measuredAtUtc.Date == nowUtc.Date)
             {
-                measurement.Values.Add(new MeasurementValue
+                measuredAtUtc = nowUtc;
+            }
+
+            // Bảo đảm nhiều lần đo trong cùng một ngày luôn có thứ tự thời gian tăng dần
+            var sameDayMax = existingMeasurements
+                .Where(m => SchedulingHelpers.Utc(m.MeasuredAt).Date == measuredAtUtc.Date)
+                .Select(m => (DateTime?)SchedulingHelpers.Utc(m.MeasuredAt))
+                .Max();
+            if (sameDayMax.HasValue && measuredAtUtc <= sameDayMax.Value)
+            {
+                measuredAtUtc = sameDayMax.Value.AddSeconds(1);
+            }
+
+            var isFirst = existingMeasurements.Count == 0
+                || measuredAtUtc < existingMeasurements.Min(m => SchedulingHelpers.Utc(m.MeasuredAt));
+
+            if (isFirst && existingMeasurements.Count > 0)
+            {
+                var oldInitials = await _bodyMeasurementRepository.GetInitialMeasurementsByMemberIdAsync(member.Id, ct);
+                foreach (var old in oldInitials)
                 {
-                    MeasurementId = measurement.Id,
-                    MetricTypeId = mt.Id,
-                    Value = val.Value
-                });
+                    old.IsInitial = false;
+                }
             }
-        }
 
-        AddValue("WEIGHT", request.Weight);
-        AddValue("HEIGHT", effectiveHeight);
-        AddValue("BMI", calculatedBmi);
-        AddValue("BODY_FAT", request.BodyFat);
-        AddValue("MUSCLE_MASS", request.MuscleMass);
-        AddValue("WAIST", request.Waist);
-        AddValue("CHEST", request.Chest);
-        AddValue("HIPS", request.Hips);
+            var effectiveHeight = request.Height.HasValue && request.Height.Value > 0
+                ? request.Height
+                : await _bodyMeasurementRepository.GetLatestMetricValueAsync(member.Id, ["HEIGHT", "CHIEU_CAO"], ct);
 
-        if (request.Values != null)
-        {
-            foreach (var kv in request.Values)
+            var calculatedBmi = request.Bmi ?? (effectiveHeight.HasValue && effectiveHeight.Value > 0 && request.Weight > 0
+                ? Math.Round(request.Weight / (effectiveHeight.Value / 100m * (effectiveHeight.Value / 100m)), 1)
+                : null);
+
+            var measurement = new BodyMeasurement
             {
-                AddValue(kv.Key, kv.Value);
+                MemberId = member.Id,
+                MeasuredAt = measuredAtUtc,
+                IsInitial = isFirst,
+                Note = request.Note
+            };
+
+            var addedMetricTypeIds = new HashSet<Guid>();
+            void AddValue(string code, decimal? val)
+            {
+                if (!val.HasValue) return;
+                var mt = metricTypes.FirstOrDefault(t => t.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
+                if (mt != null && addedMetricTypeIds.Add(mt.Id))
+                {
+                    measurement.Values.Add(new MeasurementValue
+                    {
+                        MeasurementId = measurement.Id,
+                        MetricTypeId = mt.Id,
+                        Value = val.Value
+                    });
+                }
             }
-        }
 
-        await _bodyMeasurementRepository.AddAsync(measurement, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            AddValue("WEIGHT", request.Weight);
+            AddValue("HEIGHT", effectiveHeight);
+            AddValue("BMI", calculatedBmi);
+            AddValue("BODY_FAT", request.BodyFat);
+            AddValue("MUSCLE_MASS", request.MuscleMass);
+            AddValue("WAIST", request.Waist);
+            AddValue("CHEST", request.Chest);
+            AddValue("HIPS", request.Hips);
 
-        var saved = await _bodyMeasurementRepository.GetByIdWithValuesAsync(measurement.Id, cancellationToken) ?? measurement;
-        return MapToDto(saved);
+            if (request.Values != null)
+            {
+                foreach (var kv in request.Values)
+                {
+                    AddValue(kv.Key, kv.Value);
+                }
+            }
+
+            await _bodyMeasurementRepository.AddAsync(measurement, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            var saved = await _bodyMeasurementRepository.GetByIdWithValuesAsync(measurement.Id, ct) ?? measurement;
+            return MapToDto(saved);
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task DeleteMeasurementAsync(
@@ -243,6 +256,11 @@ public class BodyMeasurementService : IBodyMeasurementService
         return MapMetricType(metricType);
     }
 
+    private static readonly HashSet<string> CoreMetricCodes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "WEIGHT", "HEIGHT", "BMI", "BODY_FAT", "MUSCLE_MASS"
+    };
+
     public async Task<MetricTypeDto> UpdateMetricTypeAsync(
         Guid id,
         CreateUpdateMetricTypeRequest request,
@@ -252,7 +270,21 @@ public class BodyMeasurementService : IBodyMeasurementService
             ?? throw new NotFoundException($"Không tìm thấy loại chỉ số với mã: {id}");
 
         if (!string.IsNullOrWhiteSpace(request.Code))
-            metricType.Code = request.Code.Trim().ToUpperInvariant();
+        {
+            var normalizedCode = request.Code.Trim().ToUpperInvariant();
+            var all = await _metricTypeRepository.GetAllAsync(cancellationToken);
+            if (all.Any(m => m.Id != id && m.Code.Equals(normalizedCode, StringComparison.OrdinalIgnoreCase)))
+                throw new ValidationException($"Mã chỉ số '{normalizedCode}' đã tồn tại.");
+
+            if (CoreMetricCodes.Contains(metricType.Code) && !normalizedCode.Equals(metricType.Code, StringComparison.OrdinalIgnoreCase))
+                throw new ValidationException($"Không thể đổi mã chỉ số cốt lõi '{metricType.Code}'.");
+
+            metricType.Code = normalizedCode;
+        }
+
+        if (!request.IsActive && CoreMetricCodes.Contains(metricType.Code))
+            throw new ValidationException($"Không thể vô hiệu hóa chỉ số cốt lõi '{metricType.Code}'.");
+
         if (!string.IsNullOrWhiteSpace(request.Name))
             metricType.Name = request.Name.Trim();
         if (request.Unit != null)

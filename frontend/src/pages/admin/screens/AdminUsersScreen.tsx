@@ -236,8 +236,8 @@ function CreateStaffModal({
       toast('Vui lòng điền đủ họ tên và email', 'error');
       return;
     }
-    if (password.trim() && password.trim().length < 6) {
-      toast('Mật khẩu tối thiểu 6 ký tự', 'error');
+    if (password.trim().length < 6) {
+      toast('Vui lòng nhập mật khẩu ban đầu (tối thiểu 6 ký tự)', 'error');
       return;
     }
     setSaving(true);
@@ -245,7 +245,7 @@ function CreateStaffModal({
       await userService.createStaff({
         fullName: fullName.trim(),
         email: email.trim(),
-        password: password.trim() || undefined,
+        password: password.trim(),
         phone: phone.trim(),
         role: role === 'receptionist' ? 'STAFF' : role === 'trainer' ? 'TRAINER' : 'ADMIN',
         branchId: role !== 'admin' ? branchId : undefined,
@@ -253,12 +253,7 @@ function CreateStaffModal({
         experienceYears: role === 'trainer' ? experienceYears : undefined,
         certifications: role === 'trainer' && certifications.trim() ? certifications.trim() : undefined,
       });
-      toast(
-        password.trim()
-          ? 'Tạo tài khoản nhân viên thành công!'
-          : 'Tạo tài khoản thành công! Mật khẩu mặc định là 123456',
-        'success',
-      );
+      toast('Tạo tài khoản nhân viên thành công!', 'success');
       await onCreated();
       onClose();
     } catch (err) {
@@ -310,13 +305,13 @@ function CreateStaffModal({
           <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="0901234567" />
         </div>
         <div className="field">
-          <label>Mật khẩu ban đầu (tùy chọn)</label>
+          <label>Mật khẩu ban đầu *</label>
           <input
             type="password"
             className="input"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Để trống mặc định là 123456"
+            placeholder="Tối thiểu 6 ký tự"
             id="staff-password"
           />
         </div>
@@ -416,19 +411,14 @@ function EditUserModal({
   };
 
   const handleResetPw = async () => {
-    if (newPassword.trim() && newPassword.trim().length < 6) {
-      toast('Mật khẩu mới tối thiểu 6 ký tự', 'error');
+    if (newPassword.trim().length < 6) {
+      toast('Vui lòng nhập mật khẩu mới tối thiểu 6 ký tự', 'error');
       return;
     }
     setResettingPw(true);
     try {
-      await userService.resetUserPassword(user.id, newPassword.trim() || undefined);
-      toast(
-        newPassword.trim()
-          ? `Đã đặt lại mật khẩu cho ${user.fullName}`
-          : `Đã đặt lại mật khẩu của ${user.fullName} về mặc định 123456`,
-        'success',
-      );
+      await userService.resetUserPassword(user.id, newPassword.trim());
+      toast(`Đã đặt lại mật khẩu cho ${user.fullName}`, 'success');
       setNewPassword('');
     } catch (err) {
       toast((err as Error).message || 'Đặt lại mật khẩu thất bại', 'error');
@@ -511,7 +501,7 @@ function EditUserModal({
             className="input grow"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Mật khẩu mới (để trống = 123456)"
+            placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)"
             id="reset-user-pw-input"
           />
           <button

@@ -1,3 +1,4 @@
+using System.Data;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
@@ -22,8 +23,6 @@ public class MemberCardService : IMemberCardService
     private readonly IUserRepository _userRepository;
     private readonly IStaffRepository _staffRepository;
     private readonly INotificationRepository _notificationRepository;
-    private readonly IRealtimeNotifier _realtimeNotifier;
-    private readonly IAppDbContext _context;
     private readonly IUnitOfWork _unitOfWork;
 
     public MemberCardService(
@@ -32,8 +31,6 @@ public class MemberCardService : IMemberCardService
         IUserRepository userRepository,
         IStaffRepository staffRepository,
         INotificationRepository notificationRepository,
-        IRealtimeNotifier realtimeNotifier,
-        IAppDbContext context,
         IUnitOfWork unitOfWork)
     {
         _memberCardRepository = memberCardRepository;
@@ -41,56 +38,60 @@ public class MemberCardService : IMemberCardService
         _userRepository = userRepository;
         _staffRepository = staffRepository;
         _notificationRepository = notificationRepository;
-        _realtimeNotifier = realtimeNotifier;
-        _context = context;
         _unitOfWork = unitOfWork;
     }
 
-    public async Task<MemberCardDto> GetMyCardAsync(Guid currentUserId, CancellationToken cancellationToken = default)
+    public async Task<MemberCardDto> GetMyCardAsync(Guid currentUserId, string currentUserRole = "MEMBER", CancellationToken cancellationToken = default)
     {
-        var member = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken);
-        if (member == null)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var user = await _userRepository.GetByIdWithDetailsAsync(currentUserId, cancellationToken)
-                ?? throw new NotFoundException("Không tìm thấy thông tin người dùng.");
-
-            member = new Member
+            var member = await _memberRepository.GetByUserIdAsync(currentUserId, ct);
+            if (member == null)
             {
-                UserId = user.Id,
-                User = user,
-                Gender = "male"
-            };
-            await _memberRepository.AddAsync(member, cancellationToken);
+                var user = await _userRepository.GetByIdWithDetailsAsync(currentUserId, ct)
+                    ?? throw new NotFoundException("Không tìm thấy thông tin người dùng.");
 
-            var initialCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(cancellationToken);
-            var initialCard = new MemberCard
-            {
-                MemberId = member.Id,
-                CardCode = initialCode,
-                Status = "ACTIVE",
-                Member = member
-            };
-            member.MemberCards.Add(initialCard);
-            await _memberCardRepository.AddAsync(initialCard, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-        }
-        else if (!member.MemberCards.Any())
-        {
-            var initialCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(cancellationToken);
-            var initialCard = new MemberCard
-            {
-                MemberId = member.Id,
-                CardCode = initialCode,
-                Status = "ACTIVE",
-                Member = member
-            };
-            member.MemberCards.Add(initialCard);
-            await _memberCardRepository.AddAsync(initialCard, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-        }
+                if (user.Role != UserRole.Member)
+                    throw new NotFoundException("Chỉ tài khoản hội viên (Member) mới có thẻ hội viên.");
 
-        var primaryCard = SelectPrimaryCard(member.MemberCards);
-        return MapToDto(primaryCard, member);
+                member = new Member
+                {
+                    UserId = user.Id,
+                    User = user,
+                    Gender = "male"
+                };
+                await _memberRepository.AddAsync(member, ct);
+
+                var initialCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(ct);
+                var initialCard = new MemberCard
+                {
+                    MemberId = member.Id,
+                    CardCode = initialCode,
+                    Status = "ACTIVE",
+                    Member = member
+                };
+                member.MemberCards.Add(initialCard);
+                await _memberCardRepository.AddAsync(initialCard, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
+            else if (!member.MemberCards.Any())
+            {
+                var initialCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(ct);
+                var initialCard = new MemberCard
+                {
+                    MemberId = member.Id,
+                    CardCode = initialCode,
+                    Status = "ACTIVE",
+                    Member = member
+                };
+                member.MemberCards.Add(initialCard);
+                await _memberCardRepository.AddAsync(initialCard, ct);
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
+
+            var primaryCard = SelectPrimaryCard(member.MemberCards);
+            return MapToDto(primaryCard, member);
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task<IReadOnlyList<MemberCardDto>> GetCardsAsync(
@@ -110,64 +111,61 @@ public class MemberCardService : IMemberCardService
             throw new ValidationException("Vui lòng chọn hội viên (Member_Id) cần cấp thẻ.");
         }
 
-        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId, cancellationToken);
-        if (member == null)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            throw new NotFoundException($"Không tìm thấy hồ sơ hội viên với mã: {request.MemberId}");
-        }
-
-        // Xác định trạng thái chuyển đổi cho thẻ cũ đang ACTIVE (LOCKED hoặc LOST)
-        var oldStatusTarget = DetermineOldCardTargetStatus(request.PreviousCardStatus, request.Reason);
-
-        foreach (var existingCard in member.MemberCards)
-        {
-            if (existingCard.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+            var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId, ct);
+            if (member == null)
             {
-                existingCard.Status = oldStatusTarget;
-                _memberCardRepository.Update(existingCard);
+                throw new NotFoundException($"Không tìm thấy hồ sơ hội viên với mã: {request.MemberId}");
             }
-            else if (oldStatusTarget == "LOST" && existingCard.Status.Equals("LOCKED", StringComparison.OrdinalIgnoreCase))
+
+            // Xác định trạng thái chuyển đổi cho thẻ cũ đang ACTIVE (LOCKED hoặc LOST)
+            var oldStatusTarget = DetermineOldCardTargetStatus(request.PreviousCardStatus, request.Reason);
+
+            foreach (var existingCard in member.MemberCards)
             {
-                existingCard.Status = "LOST";
-                _memberCardRepository.Update(existingCard);
+                if (existingCard.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+                {
+                    existingCard.Status = oldStatusTarget;
+                    _memberCardRepository.Update(existingCard);
+                }
             }
-        }
 
-        // Sinh Card_Code ngẫu nhiên, duy nhất, không đoán được
-        var newCardCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(cancellationToken);
+            // Sinh Card_Code ngẫu nhiên, duy nhất, không đoán được
+            var newCardCode = await _memberCardRepository.GenerateUniqueRandomCardCodeAsync(ct);
 
-        var newCard = new MemberCard
-        {
-            MemberId = member.Id,
-            CardCode = newCardCode,
-            Status = "ACTIVE",
-            CreatedAt = DateTime.UtcNow,
-            Member = member
-        };
+            var newCard = new MemberCard
+            {
+                MemberId = member.Id,
+                CardCode = newCardCode,
+                Status = "ACTIVE",
+                CreatedAt = DateTime.UtcNow,
+                Member = member
+            };
 
-        member.MemberCards.Add(newCard);
-        await _memberCardRepository.AddAsync(newCard, cancellationToken);
+            member.MemberCards.Add(newCard);
+            await _memberCardRepository.AddAsync(newCard, ct);
 
-        const string issueTitle = "Đã cấp thẻ hội viên mới";
-        var issueContent = $"Thẻ hội viên mới của bạn ({newCardCode}) đã được kích hoạt (ACTIVE). Các thẻ cũ đã được vô hiệu hóa.";
+            const string issueTitle = "Đã cấp thẻ hội viên mới";
+            var issueContent = $"Thẻ hội viên mới của bạn ({newCardCode}) đã được kích hoạt (ACTIVE). Các thẻ cũ đã được vô hiệu hóa.";
 
-        await _notificationRepository.AddAsync(new Notification
-        {
-            UserId = member.UserId,
-            Type = "SUCCESS",
-            Title = issueTitle,
-            Content = issueContent,
-            RefType = "MEMBER_CARD",
-            RefId = newCard.Id,
-            IsRead = false,
-            CreatedAt = DateTime.UtcNow
-        }, cancellationToken);
+            await _notificationRepository.AddAsync(new Notification
+            {
+                UserId = member.UserId,
+                Type = "SUCCESS",
+                Title = issueTitle,
+                Content = issueContent,
+                RefType = "MEMBER_CARD",
+                RefId = newCard.Id,
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            }, ct);
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { member.UserId }, issueTitle, issueContent, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(ct);
 
-        var refreshedMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(member.Id, cancellationToken) ?? member;
-        return MapToDto(newCard, refreshedMember);
+            var refreshedMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(member.Id, ct) ?? member;
+            return MapToDto(newCard, refreshedMember);
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task<MemberCardDto> UpdateCardStatusAsync(
@@ -229,6 +227,11 @@ public class MemberCardService : IMemberCardService
             throw new ValidationException("Thẻ đã báo mất (LOST) bị vô hiệu hóa vĩnh viễn và không thể kích hoạt lại. Vui lòng sử dụng chức năng Cấp thẻ mới.");
         }
 
+        if (card.Status.Equals(targetStatus, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ValidationException($"Thẻ {card.CardCode} hiện đã ở trạng thái {targetStatus}.");
+        }
+
         // Nếu Lễ tân mở khóa thẻ sang ACTIVE, đảm bảo các thẻ ACTIVE khác (nếu có) của hội viên này chuyển sang LOCKED
         if (targetStatus == "ACTIVE")
         {
@@ -269,7 +272,6 @@ public class MemberCardService : IMemberCardService
             CreatedAt = DateTime.UtcNow
         }, cancellationToken);
 
-        var notifyUserIds = new List<Guid> { card.Member.UserId };
         if (targetStatus == "LOST" && !isStaffOrAdmin)
         {
             var allStaff = await _staffRepository.GetAllAsync(cancellationToken);
@@ -289,12 +291,10 @@ public class MemberCardService : IMemberCardService
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow
                 }, cancellationToken);
-                notifyUserIds.Add(staffUid);
             }
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(notifyUserIds, statusTitle, statusMessage, cancellationToken);
 
         var updatedMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(card.MemberId, cancellationToken) ?? card.Member;
         return MapToDto(card, updatedMember);
@@ -374,11 +374,11 @@ public class MemberCardService : IMemberCardService
             MemberEmail = member.User?.Email ?? string.Empty,
             MemberPhone = member.User?.Phone,
             UserStatus = member.User?.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
-            MemberCreatedAt = member.User?.CreatedAt ?? DateTime.UtcNow,
+            MemberCreatedAt = member.User != null ? SchedulingHelpers.Utc(member.User.CreatedAt) : DateTime.UtcNow,
             CurrentPlanName = latestMembership?.Plan?.Name,
             MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
-            PlanStartDate = latestMembership?.StartDate,
-            PlanEndDate = latestMembership?.EndDate,
+            PlanStartDate = SchedulingHelpers.Utc(latestMembership?.StartDate),
+            PlanEndDate = SchedulingHelpers.Utc(latestMembership?.EndDate),
             AllCards = allCards
         };
     }

@@ -36,12 +36,19 @@ public class SystemSettingService : ISystemSettingService
             if (string.IsNullOrEmpty(key))
                 throw new ValidationException("SettingKey không được để trống.");
 
+            if (item.SettingValue == null)
+                throw new ValidationException($"Giá trị cho tham số '{key}' không được null.");
+
+            var trimmedVal = item.SettingValue.Trim();
+            if (trimmedVal.Length > 500)
+                throw new ValidationException($"Giá trị của tham số '{key}' tối đa 500 ký tự.");
+
             var existing = await _context.SystemSettings
                 .FirstOrDefaultAsync(s => s.SettingKey == key && s.BranchId == item.BranchId, ct);
 
             if (existing != null)
             {
-                existing.SettingValue = item.SettingValue.Trim();
+                existing.SettingValue = trimmedVal;
                 existing.UpdatedBy = updatedByUserId;
                 existing.UpdatedAt = DateTime.UtcNow;
             }
@@ -51,8 +58,8 @@ public class SystemSettingService : ISystemSettingService
                 {
                     BranchId = item.BranchId,
                     SettingKey = key,
-                    SettingValue = item.SettingValue.Trim(),
-                    DataType = int.TryParse(item.SettingValue, out _) ? "INT" : "STRING",
+                    SettingValue = trimmedVal,
+                    DataType = int.TryParse(trimmedVal, out _) ? "INT" : "STRING",
                     UpdatedBy = updatedByUserId,
                     UpdatedAt = DateTime.UtcNow
                 });
@@ -85,6 +92,6 @@ public class SystemSettingService : ISystemSettingService
         s.SettingValue,
         s.DataType,
         s.Description,
-        s.UpdatedAt
+        SchedulingHelpers.Utc(s.UpdatedAt)
     );
 }

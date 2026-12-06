@@ -452,7 +452,7 @@ public class NutritionService : INutritionService
             Id = entity.Id,
             MemberId = entity.MemberId,
             MeasurementId = entity.MeasurementId,
-            MeasuredAt = entity.Measurement?.MeasuredAt,
+            MeasuredAt = SchedulingHelpers.Utc(entity.Measurement?.MeasuredAt),
             Goal = entity.Goal,
             ActivityLevel = entity.ActivityLevel,
             DietStyle = payload?.DietStyle ?? "EAT_CLEAN",
@@ -467,7 +467,7 @@ public class NutritionService : INutritionService
             Advice = payload?.Advice ?? (entity.MealSuggestion ?? string.Empty),
             UsedAi = payload?.UsedAi ?? false,
             Meals = payload?.Meals ?? [],
-            CreatedAt = entity.CreatedAt
+            CreatedAt = SchedulingHelpers.Utc(entity.CreatedAt)
         };
     }
 

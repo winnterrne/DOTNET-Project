@@ -105,14 +105,15 @@ public class BookingsController : ApiControllerBase
 
     // Legacy compatibility routes
     [HttpPost("class")]
-    [Authorize]
+    [Authorize(Roles = "MEMBER,STAFF,ADMIN,Member,Staff,Admin")]
     [ProducesResponseType(typeof(BookingResultDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<BookingResultDto>> BookClass([FromBody] ClassBookingRequest request, CancellationToken cancellationToken)
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
 
-        var result = await _classBookingService.BookClassAsync(request, userId.Value, cancellationToken);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var result = await _classBookingService.BookClassAsync(request, userId.Value, role, cancellationToken);
         return Ok(result);
     }
 

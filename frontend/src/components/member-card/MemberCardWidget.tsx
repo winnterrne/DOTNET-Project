@@ -2,11 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { Wifi, Copy, Check, CreditCard, ShieldAlert, Lock, CheckCircle2, History } from 'lucide-react';
 import { Badge } from '../ui';
 import { cardStatusMeta } from '../labels';
-import { fmtDate } from '../../utils';
 import { useApp } from '../../store/AppContext';
 import { memberCardService, type MemberCardDto } from '../../api/memberCard.service';
 import { getAuthToken } from '../../api/apiClient';
-import { QRCodeDisplay } from './QRCodeDisplay';
+import { BarcodeDisplay, QRCodeDisplay } from './QRCodeDisplay';
 import { ReportLostCardButton } from './ReportLostCardButton';
 import type { CardStatus } from '../../types';
 
@@ -17,21 +16,6 @@ export interface MemberCardWidgetProps {
   showHistory?: boolean;
   onCardChanged?: () => void | Promise<void>;
 }
-
-const mapMembershipStatusBadge = (status?: string | null): [string, string] => {
-  switch (status?.toLowerCase()) {
-    case 'active':
-      return ['Đang hiệu lực', 'green'];
-    case 'frozen':
-      return ['Đang tạm ngưng', 'purple'];
-    case 'pending':
-      return ['Chờ thanh toán', 'amber'];
-    case 'cancelled':
-      return ['Đã hủy', 'red'];
-    default:
-      return ['Hết hạn', 'gray'];
-  }
-};
 
 export function MemberCardWidget({
   memberId,
@@ -87,13 +71,16 @@ export function MemberCardWidget({
   const cardStatus: CardStatus = displayCard.status || 'ACTIVE';
   const cardId = displayCard.id;
   const isOwner = !!user && (user.id === displayCard.userId || user.memberId === displayCard.memberId);
-  const [mLabel, mColor] = mapMembershipStatusBadge(displayCard.membershipStatus);
   const historyCards = displayCard.allCards ?? [];
 
-  const copyCardCode = () => {
-    navigator.clipboard.writeText(cardCode);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const copyCardCode = async () => {
+    try {
+      await navigator.clipboard.writeText(cardCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard API có thể bị từ chối trên HTTP không an toàn
+    }
   };
 
   return (
@@ -129,73 +116,69 @@ export function MemberCardWidget({
           </div>
 
           <div
-            className="row between mt24 wrap"
-            style={{ alignItems: 'flex-end', gap: 16 }}
+            className="row between wrap"
+            style={{ marginTop: 18, alignItems: 'flex-start', gap: 16 }}
           >
-            <div>
-              <div className="small" style={{ opacity: 0.75 }}>
-                Chủ thẻ hội viên
-              </div>
-              <div style={{ fontSize: compact ? 19 : 22, fontWeight: 800 }}>
-                {displayCard.memberName}
+            <div className="col" style={{ alignItems: 'flex-start', gap: 14 }}>
+              <div>
+                <div className="small" style={{ opacity: 0.75 }}>
+                  Chủ thẻ hội viên
+                </div>
+                <div style={{ fontSize: compact ? 19 : 22, fontWeight: 800 }}>
+                  {displayCard.memberName}
+                </div>
+
+                <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                  <div
+                    style={{
+                      fontFamily: 'monospace',
+                      fontSize: compact ? 16 : 19,
+                      letterSpacing: 2.5,
+                      fontWeight: 700,
+                      background: 'rgba(255,255,255,0.14)',
+                      padding: '4px 10px',
+                      borderRadius: 8,
+                    }}
+                  >
+                    {cardCode}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={copyCardCode}
+                    title="Sao chép mã thẻ"
+                    style={{
+                      background: 'rgba(255,255,255,0.16)',
+                      border: 'none',
+                      color: '#fff',
+                      borderRadius: 8,
+                      padding: '6px 9px',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 12,
+                    }}
+                  >
+                    {copied ? <Check size={14} /> : <Copy size={14} />}
+                    {copied ? 'Đã chép' : 'Copy'}
+                  </button>
+                </div>
               </div>
 
-              <div className="row" style={{ gap: 8, marginTop: 8 }}>
-                <div
-                  style={{
-                    fontFamily: 'monospace',
-                    fontSize: compact ? 16 : 19,
-                    letterSpacing: 2.5,
-                    fontWeight: 700,
-                    background: 'rgba(255,255,255,0.14)',
-                    padding: '4px 10px',
-                    borderRadius: 8,
-                  }}
-                >
-                  {cardCode}
-                </div>
-                <button
-                  type="button"
-                  onClick={copyCardCode}
-                  title="Sao chép mã thẻ"
-                  style={{
-                    background: 'rgba(255,255,255,0.16)',
-                    border: 'none',
-                    color: '#fff',
-                    borderRadius: 8,
-                    padding: '6px 9px',
-                    cursor: 'pointer',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 4,
-                    fontSize: 12,
-                  }}
-                >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                  {copied ? 'Đã chép' : 'Copy'}
-                </button>
-              </div>
-
-              <div className="row mt16 wrap" style={{ gap: 8 }}>
-                {displayCard.currentPlanName ? (
-                  <Badge color="pink">{displayCard.currentPlanName}</Badge>
-                ) : (
-                  <Badge color="gray">Chưa đăng ký gói</Badge>
-                )}
-                {displayCard.currentPlanName && <Badge color={mColor}>{mLabel}</Badge>}
-              </div>
-              {displayCard.planStartDate && displayCard.planEndDate && (
-                <div className="small mt8" style={{ opacity: 0.8 }}>
-                  Hiệu lực gói: {fmtDate(displayCard.planStartDate.slice(0, 10))} → {fmtDate(displayCard.planEndDate.slice(0, 10))}
-                </div>
+              {!compact && (
+                <BarcodeDisplay
+                  value={cardCode}
+                  width={196}
+                  status={cardStatus}
+                />
               )}
             </div>
 
             <QRCodeDisplay
               value={cardCode}
-              size={compact ? 112 : 128}
+              size={compact ? 112 : 136}
               status={cardStatus}
-              showCaption={!compact}
+              showCaption={false}
             />
           </div>
         </div>

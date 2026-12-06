@@ -19,7 +19,7 @@ public class WalletPaymentStrategy : IPaymentStrategy
         _httpClient = httpClient;
     }
 
-    public async Task<GatewayRespone> ChargeAsync(decimal amount, bool mockSuccess = true, PaymentContext? context = null, CancellationToken ct = default)
+    public async Task<GatewayRespone> ChargeAsync(decimal amount, bool mockSuccess = false, PaymentContext? context = null, CancellationToken ct = default)
     {
         if (context?.UseSandbox == true)
         {
@@ -48,10 +48,14 @@ public class WalletPaymentStrategy : IPaymentStrategy
         try
         {
             var zalo = _config.GetSection("PaymentSettings:ZaloPay");
-            var appId = int.Parse(zalo["AppId"] ?? "2554");
-            var key1 = zalo["Key1"] ?? "sdngKKJmqEMzvh5QQcdD2A9XBSKUNaYn";
+            if (!int.TryParse(zalo["AppId"], out var appId) || appId <= 0)
+                throw new InvalidOperationException("Chưa cấu hình PaymentSettings:ZaloPay:AppId.");
+            var key1 = zalo["Key1"];
+            if (string.IsNullOrWhiteSpace(key1))
+                throw new InvalidOperationException("Chưa cấu hình PaymentSettings:ZaloPay:Key1.");
             var createUrl = zalo["CreateUrl"] ?? "https://sb-openapi.zalopay.vn/v2/create";
             var returnUrl = context.ReturnUrl ?? zalo["ReturnUrl"] ?? "http://localhost:5173/payment-return";
+            var callbackUrl = zalo["CallbackUrl"];
             var now = DateTime.UtcNow.AddHours(7);
             var transId = $"{now:yyMMdd}_{context.OrderCode}_{Random.Shared.Next(100000, 999999)}";
             var appTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -74,6 +78,11 @@ public class WalletPaymentStrategy : IPaymentStrategy
                 { "bank_code", "" },
                 { "mac", mac }
             };
+
+            if (!string.IsNullOrWhiteSpace(callbackUrl))
+            {
+                payload["callback_url"] = callbackUrl;
+            }
 
             var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
             var res = await _httpClient.PostAsync(createUrl, content, ct);
@@ -113,13 +122,16 @@ public class WalletPaymentStrategy : IPaymentStrategy
         }
     }
 
-    public async Task<(int ReturnCode, int SubReturnCode, string ReturnMessage, string? ZpTransId)> QueryZaloPayOrderAsync(
+    public async Task<(int ReturnCode, int SubReturnCode, string ReturnMessage, string? ZpTransId, long? Amount)> QueryZaloPayOrderAsync(
         string appTransId,
         CancellationToken ct = default)
     {
         var zalo = _config.GetSection("PaymentSettings:ZaloPay");
-        var appId = int.Parse(zalo["AppId"] ?? "2554");
-        var key1 = zalo["Key1"] ?? "sdngKKJmqEMzvh5QQcdD2A9XBSKUNaYn";
+        if (!int.TryParse(zalo["AppId"], out var appId) || appId <= 0)
+            throw new InvalidOperationException("Chưa cấu hình PaymentSettings:ZaloPay:AppId.");
+        var key1 = zalo["Key1"];
+        if (string.IsNullOrWhiteSpace(key1))
+            throw new InvalidOperationException("Chưa cấu hình PaymentSettings:ZaloPay:Key1.");
         var queryUrl = zalo["QueryUrl"] ?? "https://sb-openapi.zalopay.vn/v2/query";
 
         var rawMac = $"{appId}|{appTransId}|{key1}";
@@ -150,14 +162,23 @@ public class WalletPaymentStrategy : IPaymentStrategy
                 : zpEl.GetString();
         }
 
+        long? amount = null;
+        if (doc.RootElement.TryGetProperty("amount", out var amtEl) && amtEl.TryGetInt64(out var parsedAmount))
+        {
+            amount = parsedAmount;
+        }
+
         var fullMessage = string.IsNullOrWhiteSpace(subMsg) ? retMsg : $"{retMsg} ({subMsg})";
-        return (returnCode, subCode, fullMessage, zpTransId);
+        return (returnCode, subCode, fullMessage, zpTransId, amount);
     }
 
     public bool VerifyZaloPayCallbackMac(string data, string reqMac)
     {
         var zalo = _config.GetSection("PaymentSettings:ZaloPay");
-        var key2 = zalo["Key2"] ?? "trMrHtvjo6myautxDUiAcYsVtaeQ8nhf";
+        var key2 = zalo["Key2"];
+        if (string.IsNullOrWhiteSpace(key2))
+            return false;
+
         var computed = ComputeHmacSha256(key2, data);
         return computed.Equals(reqMac, StringComparison.OrdinalIgnoreCase);
     }

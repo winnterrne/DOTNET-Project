@@ -431,13 +431,13 @@ npm run build
 ```
 
 ### 2. Khởi chạy Backend (.NET API)
-Yêu cầu: .NET 8 / .NET 9 / .NET 10 SDK, SQL Server hoặc LocalDB
+Yêu cầu: .NET 10 SDK, PostgreSQL 16 (mặc định host `localhost`, port `5433`, hoặc dùng `docker compose up` ở thư mục gốc)
 
 ```bash
 cd backend/src/DFGymCenter.API
 dotnet restore
 dotnet build
-dotnet run    # Swagger UI sẽ khả dụng tại https://localhost:xxxx/swagger
+dotnet run    # API lắng nghe tại http://localhost:5111 và Scalar OpenAPI tại http://localhost:5111/scalar/v1
 ```
 
 ---

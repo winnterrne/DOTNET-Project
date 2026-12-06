@@ -46,11 +46,11 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
 
   // Đọc response body dưới dạng text đúng 1 lần duy nhất để tránh lỗi stream already read
   const responseText = await response.text();
-  let data: any = null;
-  
+  let data: unknown = null;
+
   if (responseText) {
     try {
-      data = JSON.parse(responseText);
+      data = JSON.parse(responseText) as unknown;
     } catch {
       data = responseText;
     }
@@ -61,12 +61,13 @@ export async function request<T>(endpoint: string, options?: RequestInit): Promi
     let errorType: string | undefined;
 
     if (data) {
-      if (typeof data === 'object') {
-        errorType = data?.type;
-        if (data.message) {
-          errorMessage = data.message;
-        } else if (data.title) {
-          errorMessage = data.title;
+      if (typeof data === 'object' && data !== null) {
+        const obj = data as Record<string, unknown>;
+        errorType = typeof obj.type === 'string' ? obj.type : undefined;
+        if (typeof obj.message === 'string' && obj.message) {
+          errorMessage = obj.message;
+        } else if (typeof obj.title === 'string' && obj.title) {
+          errorMessage = obj.title;
         } else {
           errorMessage = JSON.stringify(data);
         }

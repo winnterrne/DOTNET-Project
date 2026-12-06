@@ -35,7 +35,7 @@ public class PurchaseMembershipRequest
     public Guid PlanId { get; set; }
     public Guid? BranchId { get; set; }
     public string PaymentMethod { get; set; } = "ZaloPay";
-    public bool SimulateSuccess { get; set; } = true;
+    public bool SimulateSuccess { get; set; } = false;
     public bool DeferPayment { get; set; } = false;
 }
 
@@ -44,7 +44,7 @@ public class RetryPaymentRequest
     public Guid? MembershipId { get; set; }
     public Guid? BranchId { get; set; }
     public string PaymentMethod { get; set; } = "ZaloPay";
-    public bool SimulateSuccess { get; set; } = true;
+    public bool SimulateSuccess { get; set; } = false;
 }
 
 public record BuyMembershipDto(

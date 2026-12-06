@@ -8,7 +8,6 @@ public class TrainerDto
     public string FullName { get; set; } = string.Empty;
     public string Email { get; set; } = string.Empty;
     public string? Phone { get; set; }
-    public string? AvatarUrl { get; set; }
     public string? BranchName { get; set; }
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
@@ -31,7 +30,6 @@ public class TrainerAvailabilityDto
 public class UpdateTrainerProfileRequest
 {
     public string? FullName { get; set; }
-    public string? AvatarUrl { get; set; }
     public string? Specialty { get; set; }
     public int ExperienceYears { get; set; }
     public string? Bio { get; set; }

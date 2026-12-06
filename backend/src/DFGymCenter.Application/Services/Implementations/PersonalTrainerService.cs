@@ -20,7 +20,6 @@ public class PersonalTrainerService : IPersonalTrainerService
     private readonly ICheckinRepository _checkinRepository;
     private readonly INotificationRepository _notificationRepository;
     private readonly ISystemSettingService _settingService;
-    private readonly IRealtimeNotifier _realtimeNotifier;
     private readonly BusinessRuleOptions _ruleOptions;
     private readonly IUnitOfWork _unitOfWork;
 
@@ -33,7 +32,6 @@ public class PersonalTrainerService : IPersonalTrainerService
         ICheckinRepository checkinRepository,
         INotificationRepository notificationRepository,
         ISystemSettingService settingService,
-        IRealtimeNotifier realtimeNotifier,
         BusinessRuleOptions ruleOptions,
         IUnitOfWork unitOfWork)
     {
@@ -45,7 +43,6 @@ public class PersonalTrainerService : IPersonalTrainerService
         _checkinRepository = checkinRepository;
         _notificationRepository = notificationRepository;
         _settingService = settingService;
-        _realtimeNotifier = realtimeNotifier;
         _ruleOptions = ruleOptions;
         _unitOfWork = unitOfWork;
     }
@@ -102,14 +99,13 @@ public class PersonalTrainerService : IPersonalTrainerService
             FreeSessions = freeSessions,
             PackageSessions = packageSessions,
             ActivePlanName = activePlanName ?? "Chưa có gói hiệu lực",
-            ExpiryDate = expiryDate
+            ExpiryDate = expiryDate.HasValue ? SchedulingHelpers.Utc(expiryDate.Value) : null
         };
     }
 
     public async Task<PtBookingDto> BookPtSessionAsync(Guid userId, BookPtRequest request, CancellationToken cancellationToken = default)
     {
-        var (dto, trainerUserId, notifyTitle, notifyContent) =
-            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
             {
                 var member = await _memberRepository.GetByUserIdWithUserAsync(userId, asNoTracking: true, ct)
                     ?? throw new NotFoundException("Không tìm thấy thông tin hội viên.");
@@ -119,6 +115,9 @@ public class PersonalTrainerService : IPersonalTrainerService
 
                 var availability = await _availabilityRepository.GetByIdWithTrainerDetailsAsync(request.AvailabilityId, ct)
                     ?? throw new NotFoundException("Khung giờ rảnh không tồn tại.");
+
+                if (availability.IsDeleted)
+                    throw new NotFoundException("Khung giờ rảnh không tồn tại.");
 
                 if (availability.IsBooked)
                     throw new ValidationException("Khung giờ này đã được học viên khác đặt.");
@@ -174,6 +173,11 @@ public class PersonalTrainerService : IPersonalTrainerService
                 if (membership == null)
                     throw new ValidationException("Bạn không còn buổi tập PT nào khả dụng cho ngày hẹn này. Vui lòng mua thêm gói PT hoặc gia hạn gói VIP.");
 
+                var trackedMembership = await _membershipRepository.GetByIdAndMemberIdWithDetailsAsync(membership.Id, member.Id, ct)
+                    ?? throw new ValidationException("Không tìm thấy gói hội viên hợp lệ.");
+                if (trackedMembership.RemainingSessions <= 0)
+                    throw new ValidationException("Bạn không còn buổi tập PT nào khả dụng cho ngày hẹn này. Vui lòng mua thêm gói PT hoặc gia hạn gói VIP.");
+
                 var hasConflict = await _bookingRepository.HasTimeConflictAsync(
                     member.Id,
                     startAtUtc,
@@ -184,14 +188,14 @@ public class PersonalTrainerService : IPersonalTrainerService
                 if (hasConflict)
                     throw new ValidationException("Bạn đã có một lịch tập (lớp nhóm hoặc PT) khác trùng vào khung giờ này.");
 
-                membership.RemainingSessions -= 1;
+                trackedMembership.RemainingSessions -= 1;
                 availability.IsBooked = true;
 
                 var cleanNote = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
                 var booking = new Booking
                 {
                     MemberId = member.Id,
-                    MembershipId = membership.Id,
+                    MembershipId = trackedMembership.Id,
                     Type = BookingType.PersonalTrainer,
                     AvailabilityId = availability.Id,
                     Status = BookingStatus.Pending,
@@ -214,7 +218,7 @@ public class PersonalTrainerService : IPersonalTrainerService
 
                 await _unitOfWork.SaveChangesAsync(ct);
 
-                var resultDto = new PtBookingDto
+                return new PtBookingDto
                 {
                     Id = booking.Id,
                     MemberId = member.Id,
@@ -230,19 +234,14 @@ public class PersonalTrainerService : IPersonalTrainerService
                     EndAt = endAtUtc,
                     Status = booking.Status.ToString().ToUpper(),
                     Note = booking.Note,
-                    SourceType = SchedulingHelpers.IsPtPlan(membership.Plan?.PlanType) ? "pt_package" : "membership_free",
+                    SourceType = SchedulingHelpers.IsPtPlan(trackedMembership.Plan?.PlanType) ? "pt_package" : "membership_free",
                     CheckedIn = false,
                     CanCancel = true,
                     CanReview = false,
                     IsReviewed = false,
-                    CreatedAt = booking.CreatedAt
+                    CreatedAt = SchedulingHelpers.Utc(booking.CreatedAt)
                 };
-
-                return (resultDto, availability.Trainer.UserId, reqTitle, reqContent);
             }, IsolationLevel.Serializable, cancellationToken);
-
-        await _realtimeNotifier.NotifyUsersAsync(new[] { trainerUserId }, notifyTitle, notifyContent, cancellationToken);
-        return dto;
     }
 
     public async Task<IEnumerable<PtBookingDto>> GetMyPtBookingsAsync(Guid userId, CancellationToken cancellationToken = default)
@@ -271,104 +270,110 @@ public class PersonalTrainerService : IPersonalTrainerService
                 BranchId = av.Trainer?.BranchId ?? Guid.Empty,
                 BranchName = av.Trainer?.Branch?.Name ?? "Chi nhánh DFGymCenter",
                 AvailabilityId = av.Id,
-                StartAt = av.StartAt,
-                EndAt = av.EndAt,
+                StartAt = SchedulingHelpers.Utc(av.StartAt),
+                EndAt = SchedulingHelpers.Utc(av.EndAt),
                 Status = b.Status.ToString().ToUpper(),
                 Note = b.Note,
                 SourceType = SchedulingHelpers.IsPtPlan(b.Membership?.Plan?.PlanType) ? "pt_package" : "membership_free",
                 CheckedIn = hasCheckedIn,
-                CanCancel = b.Status == BookingStatus.Pending || (b.Status == BookingStatus.Confirmed && av.StartAt > now),
+                CanCancel = b.Status == BookingStatus.Pending || (b.Status == BookingStatus.Confirmed && SchedulingHelpers.Utc(av.StartAt) > now),
                 CanReview = isAttended && b.Review == null,
                 IsReviewed = b.Review != null,
-                CreatedAt = b.CreatedAt
+                CreatedAt = SchedulingHelpers.Utc(b.CreatedAt)
             };
         });
     }
 
-    public async Task CancelPtBookingAsync(Guid userId, Guid bookingId, string? reason, CancellationToken cancellationToken = default)
+    public async Task<CancelBookingResultDto> CancelPtBookingAsync(Guid userId, Guid bookingId, string? reason, CancellationToken cancellationToken = default)
     {
-        var member = await _memberRepository.GetByUserIdWithUserAsync(userId, asNoTracking: true, cancellationToken);
-        if (member == null)
-            throw new NotFoundException("Không tìm thấy thông tin hội viên.");
-
-        var booking = await _bookingRepository.GetByIdAndMemberIdWithPtDetailsAsync(bookingId, member.Id, cancellationToken);
-        if (booking == null)
-            throw new NotFoundException("Không tìm thấy thông tin đặt lịch PT.");
-
-        if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed)
-            throw new ValidationException("Không thể hủy buổi tập này.");
-
-        var now = DateTime.UtcNow;
-        var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(booking.Availability?.Trainer?.BranchId, cancellationToken);
-        var isTimely = true;
-
-        if (booking.Availability != null)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var startUtc = SchedulingHelpers.Utc(booking.Availability.StartAt);
-            if (booking.Status == BookingStatus.Confirmed)
+            var member = await _memberRepository.GetByUserIdWithUserAsync(userId, asNoTracking: true, ct);
+            if (member == null)
+                throw new NotFoundException("Không tìm thấy thông tin hội viên.");
+
+            var booking = await _bookingRepository.GetByIdAndMemberIdWithPtDetailsAsync(bookingId, member.Id, ct);
+            if (booking == null)
+                throw new NotFoundException("Không tìm thấy thông tin đặt lịch PT.");
+
+            if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed)
+                throw new ValidationException("Không thể hủy buổi tập này.");
+
+            var now = DateTime.UtcNow;
+            var cancelDeadlineHours = await GetCancelDeadlineHoursAsync(booking.Availability?.Trainer?.BranchId, ct);
+            var isTimely = true;
+
+            if (booking.Availability != null)
             {
-                if (startUtc <= now)
+                var startUtc = SchedulingHelpers.Utc(booking.Availability.StartAt);
+                if (booking.Status == BookingStatus.Confirmed)
+                {
+                    if (startUtc <= now)
+                        throw new ValidationException("Buổi tập đã bắt đầu hoặc đã kết thúc, không thể hủy.");
+
+                    var hoursLeft = (startUtc - now).TotalHours;
+                    isTimely = hoursLeft >= cancelDeadlineHours;
+                }
+                else if (startUtc <= now)
+                {
                     throw new ValidationException("Buổi tập đã bắt đầu hoặc đã kết thúc, không thể hủy.");
+                }
 
-                var hoursLeft = (startUtc - now).TotalHours;
-                isTimely = hoursLeft >= cancelDeadlineHours;
+                booking.Availability.IsBooked = false;
             }
-            else if (startUtc <= now)
+
+            booking.Status = isTimely ? BookingStatus.Cancelled : BookingStatus.LateCancelled;
+            booking.CancelledAt = now;
+
+            // Chỉ hoàn buổi nếu đang Pending hoặc hủy đúng hạn (>= CancelDeadlineHours)
+            var refunded = isTimely && booking.Membership != null;
+            if (refunded)
             {
-                throw new ValidationException("Buổi tập đã bắt đầu hoặc đã kết thúc, không thể hủy.");
+                booking.Membership!.RemainingSessions += 1;
             }
 
-            booking.Availability.IsBooked = false;
-        }
+            var startLocalText = booking.Availability != null
+                ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
+                : string.Empty;
 
-        booking.Status = isTimely ? BookingStatus.Cancelled : BookingStatus.LateCancelled;
-        booking.CancelledAt = now;
+            const string memberTitle = "Đã hủy lịch hẹn PT";
+            var memberContent = isTimely
+                ? $"Bạn đã hủy lịch PT lúc {startLocalText} đúng hạn và được hoàn lại 1 buổi tập."
+                : $"Bạn đã hủy lịch PT lúc {startLocalText} sát giờ (dưới {cancelDeadlineHours}h), buổi tập không được hoàn lại.";
 
-        // Chỉ hoàn buổi nếu đang Pending hoặc hủy đúng hạn (>= CancelDeadlineHours)
-        if (isTimely && booking.Membership != null)
-        {
-            booking.Membership.RemainingSessions += 1;
-        }
-
-        var startLocalText = booking.Availability != null
-            ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
-            : string.Empty;
-
-        const string memberTitle = "Đã hủy lịch hẹn PT";
-        var memberContent = isTimely
-            ? $"Bạn đã hủy lịch PT lúc {startLocalText} đúng hạn và được hoàn lại 1 buổi tập."
-            : $"Bạn đã hủy lịch PT lúc {startLocalText} sát giờ (dưới {cancelDeadlineHours}h), buổi tập không được hoàn lại.";
-
-        await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-            member.UserId,
-            "PT_BOOKING_CANCELLED",
-            memberTitle,
-            memberContent,
-            "Booking",
-            booking.Id), cancellationToken);
-
-        string? trainerTitle = null;
-        string? trainerContent = null;
-        if (booking.Availability?.Trainer != null)
-        {
-            trainerTitle = "Hội viên đã hủy lịch hẹn PT";
-            trainerContent = $"Hội viên {member.User.FullName} đã hủy lịch hẹn PT lúc {startLocalText}.{(string.IsNullOrWhiteSpace(reason) ? "" : $" Lý do: {reason.Trim()}")}";
             await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-                booking.Availability.Trainer.UserId,
+                member.UserId,
                 "PT_BOOKING_CANCELLED",
-                trainerTitle,
-                trainerContent,
+                memberTitle,
+                memberContent,
                 "Booking",
-                booking.Id), cancellationToken);
-        }
+                booking.Id), ct);
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            if (booking.Availability?.Trainer != null)
+            {
+                const string trainerTitle = "Hội viên đã hủy lịch hẹn PT";
+                var trainerContent = $"Hội viên {member.User.FullName} đã hủy lịch hẹn PT lúc {startLocalText}.{(string.IsNullOrWhiteSpace(reason) ? "" : $" Lý do: {reason.Trim()}")}";
+                await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                    booking.Availability.Trainer.UserId,
+                    "PT_BOOKING_CANCELLED",
+                    trainerTitle,
+                    trainerContent,
+                    "Booking",
+                    booking.Id), ct);
+            }
 
-        await _realtimeNotifier.NotifyUsersAsync(new[] { member.UserId }, memberTitle, memberContent, cancellationToken);
-        if (booking.Availability?.Trainer != null && trainerTitle != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { booking.Availability.Trainer.UserId }, trainerTitle, trainerContent, cancellationToken);
-        }
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            return new CancelBookingResultDto
+            {
+                BookingId = booking.Id,
+                Status = booking.Status.ToString().ToUpperInvariant(),
+                IsRefunded = refunded,
+                Message = isTimely
+                    ? "Đã hủy lịch hẹn PT và hoàn lại 1 buổi tập."
+                    : $"Đã hủy lịch hẹn PT sát giờ (dưới {cancelDeadlineHours}h), buổi tập không được hoàn lại."
+            };
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task<IEnumerable<TrainerPtRequestItemDto>> GetTrainerPtRequestsAsync(Guid trainerUserId, CancellationToken cancellationToken = default)
@@ -420,203 +425,162 @@ public class PersonalTrainerService : IPersonalTrainerService
                 MemberPhone = b.Member?.User?.Phone,
                 BranchId = trainer.BranchId,
                 BranchName = trainer.Branch?.Name ?? "Chi nhánh DFGymCenter",
-                StartAt = av.StartAt,
-                EndAt = av.EndAt,
+                StartAt = SchedulingHelpers.Utc(av.StartAt),
+                EndAt = SchedulingHelpers.Utc(av.EndAt),
                 Status = b.Status.ToString().ToUpper(),
                 Note = b.Note,
                 SourceType = SchedulingHelpers.IsPtPlan(b.Membership?.Plan?.PlanType) ? "pt_package" : "membership_free",
                 CheckedIn = hasCheckedIn,
-                CreatedAt = b.CreatedAt
+                CreatedAt = SchedulingHelpers.Utc(b.CreatedAt)
             };
         });
     }
 
     public async Task RespondPtRequestAsync(Guid trainerUserId, Guid bookingId, bool accept, string? reason, CancellationToken cancellationToken = default)
     {
-        var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, cancellationToken);
-        if (trainer == null)
-            throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
-
-        var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, cancellationToken);
-        if (booking == null)
-            throw new NotFoundException("Không tìm thấy yêu cầu đặt lịch PT.");
-
-        if (booking.Status != BookingStatus.Pending)
-            throw new ValidationException("Yêu cầu này không ở trạng thái chờ duyệt.");
-
-        if (accept && booking.Availability != null && SchedulingHelpers.Utc(booking.Availability.StartAt) <= DateTime.UtcNow)
-            throw new ValidationException("Khung giờ của yêu cầu này đã qua, không thể xác nhận.");
-
-        var startLocalText = booking.Availability != null
-            ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
-            : string.Empty;
-
-        string notifyTitle;
-        string notifyContent;
-        if (accept)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            booking.Status = BookingStatus.Confirmed;
-            notifyTitle = "Lịch hẹn PT đã được xác nhận";
-            notifyContent = $"HLV {booking.Availability?.Trainer?.User?.FullName ?? "PT"} đã xác nhận lịch tập 1-kèm-1 vào lúc {startLocalText}.";
-            await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-                booking.Member.UserId,
-                "PT_CONFIRMED",
-                notifyTitle,
-                notifyContent,
-                "Booking",
-                booking.Id), cancellationToken);
-        }
-        else
-        {
-            booking.Status = BookingStatus.Rejected;
-            booking.CancelledAt = DateTime.UtcNow;
-            if (booking.Availability != null)
+            var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, ct);
+            if (trainer == null)
+                throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
+
+            var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, ct);
+            if (booking == null)
+                throw new NotFoundException("Không tìm thấy yêu cầu đặt lịch PT.");
+
+            if (booking.Status != BookingStatus.Pending)
+                throw new ValidationException("Yêu cầu này không ở trạng thái chờ duyệt.");
+
+            if (accept && booking.Availability != null && SchedulingHelpers.Utc(booking.Availability.StartAt) <= DateTime.UtcNow)
+                throw new ValidationException("Khung giờ của yêu cầu này đã qua, không thể xác nhận.");
+
+            var startLocalText = booking.Availability != null
+                ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
+                : string.Empty;
+
+            if (accept)
             {
-                booking.Availability.IsBooked = false;
+                booking.Status = BookingStatus.Confirmed;
+                const string notifyTitle = "Lịch hẹn PT đã được xác nhận";
+                var notifyContent = $"HLV {booking.Availability?.Trainer?.User?.FullName ?? "PT"} đã xác nhận lịch tập 1-kèm-1 vào lúc {startLocalText}.";
+                await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                    booking.Member.UserId,
+                    "PT_CONFIRMED",
+                    notifyTitle,
+                    notifyContent,
+                    "Booking",
+                    booking.Id), ct);
             }
-            if (booking.Membership != null)
+            else
             {
-                booking.Membership.RemainingSessions += 1;
+                booking.Status = BookingStatus.Rejected;
+                booking.CancelledAt = DateTime.UtcNow;
+                if (booking.Availability != null)
+                {
+                    booking.Availability.IsBooked = false;
+                }
+                if (booking.Membership != null)
+                {
+                    booking.Membership.RemainingSessions += 1;
+                }
+
+                var reasonText = string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Lý do: {reason.Trim()}";
+                const string notifyTitle = "Yêu cầu đặt lịch PT bị từ chối";
+                var notifyContent = $"HLV đã từ chối yêu cầu lịch tập PT lúc {startLocalText} và hoàn lại 1 buổi tập cho bạn.{reasonText}";
+                await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                    booking.Member.UserId,
+                    "PT_REJECTED",
+                    notifyTitle,
+                    notifyContent,
+                    "Booking",
+                    booking.Id), ct);
             }
 
-            var reasonText = string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Lý do: {reason.Trim()}";
-            notifyTitle = "Yêu cầu đặt lịch PT bị từ chối";
-            notifyContent = $"HLV đã từ chối yêu cầu lịch tập PT lúc {startLocalText} và hoàn lại 1 buổi tập cho bạn.{reasonText}";
-            await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-                booking.Member.UserId,
-                "PT_REJECTED",
-                notifyTitle,
-                notifyContent,
-                "Booking",
-                booking.Id), cancellationToken);
-        }
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { booking.Member.UserId }, notifyTitle, notifyContent, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task CompletePtSessionAsync(Guid trainerUserId, Guid bookingId, bool attended, CancellationToken cancellationToken = default)
     {
-        var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, cancellationToken);
-        if (trainer == null)
-            throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
-
-        var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, cancellationToken);
-        if (booking == null)
-            throw new NotFoundException("Không tìm thấy buổi tập PT.");
-
-        if (booking.Status != BookingStatus.Confirmed)
-            throw new ValidationException("Chỉ có thể xác nhận hoàn thành hoặc vắng mặt cho buổi tập PT đang ở trạng thái Đã xác nhận.");
-
-        if (booking.Availability != null && SchedulingHelpers.Utc(booking.Availability.StartAt) > DateTime.UtcNow)
-            throw new ValidationException("Buổi tập chưa bắt đầu, chưa thể xác nhận hoàn thành hoặc vắng mặt.");
-
-        if (attended)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var hasValidCheckin = booking.Checkin != null;
-            if (!hasValidCheckin && booking.Availability != null)
+            var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, ct);
+            if (trainer == null)
+                throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
+
+            var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, ct);
+            if (booking == null)
+                throw new NotFoundException("Không tìm thấy buổi tập PT.");
+
+            if (booking.Status != BookingStatus.Confirmed)
+                throw new ValidationException("Chỉ có thể xác nhận hoàn thành hoặc vắng mặt cho buổi tập PT đang ở trạng thái Đã xác nhận.");
+
+            if (booking.Availability != null && SchedulingHelpers.Utc(booking.Availability.StartAt) > DateTime.UtcNow)
+                throw new ValidationException("Buổi tập chưa bắt đầu, chưa thể xác nhận hoàn thành hoặc vắng mặt.");
+
+            if (attended)
             {
-                var sessionVnDate = SchedulingHelpers.ToVietnamDate(booking.Availability.StartAt);
-                var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
-                var dayToUtc = sessionVnDate.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
-                var checkedInTimes = await _checkinRepository.GetCheckedInMemberTimesOnDateAsync(
-                    trainer.BranchId,
-                    dayFromUtc,
-                    dayToUtc,
-                    new[] { booking.MemberId },
-                    cancellationToken);
-                hasValidCheckin = checkedInTimes.ContainsKey(booking.MemberId);
+                var hasValidCheckin = booking.Checkin != null;
+                if (!hasValidCheckin && booking.Availability != null)
+                {
+                    var sessionVnDate = SchedulingHelpers.ToVietnamDate(booking.Availability.StartAt);
+                    var dayFromUtc = sessionVnDate.Subtract(SchedulingHelpers.VietnamOffset);
+                    var dayToUtc = sessionVnDate.AddDays(1).Subtract(SchedulingHelpers.VietnamOffset);
+                    var checkedInTimes = await _checkinRepository.GetCheckedInMemberTimesOnDateAsync(
+                        trainer.BranchId,
+                        dayFromUtc,
+                        dayToUtc,
+                        new[] { booking.MemberId },
+                        ct);
+                    hasValidCheckin = checkedInTimes.ContainsKey(booking.MemberId);
+                }
+
+                if (!hasValidCheckin)
+                {
+                    throw new ValidationException("Hội viên chưa check-in tại chi nhánh trong ngày diễn ra buổi tập nên chưa thể xác nhận hoàn thành.");
+                }
             }
 
-            if (!hasValidCheckin)
-            {
-                throw new ValidationException("Hội viên chưa check-in tại chi nhánh trong ngày diễn ra buổi tập nên chưa thể xác nhận hoàn thành.");
-            }
-        }
+            booking.Status = attended ? BookingStatus.Attended : BookingStatus.NoShow;
 
-        booking.Status = attended ? BookingStatus.Attended : BookingStatus.NoShow;
+            var startLocalText = booking.Availability != null
+                ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
+                : string.Empty;
 
-        var startLocalText = booking.Availability != null
-            ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
-            : string.Empty;
+            var title = attended ? "Hoàn thành buổi tập PT" : "Ghi nhận vắng mặt buổi PT";
+            var content = attended
+                ? $"Buổi tập PT lúc {startLocalText} đã được xác nhận hoàn thành. Hãy gửi đánh giá cho HLV nhé!"
+                : $"Bạn được ghi nhận vắng mặt (No-show) ở buổi tập PT lúc {startLocalText}.";
 
-        var title = attended ? "Hoàn thành buổi tập PT" : "Ghi nhận vắng mặt buổi PT";
-        var content = attended
-            ? $"Buổi tập PT lúc {startLocalText} đã được xác nhận hoàn thành. Hãy gửi đánh giá cho HLV nhé!"
-            : $"Bạn được ghi nhận vắng mặt (No-show) ở buổi tập PT lúc {startLocalText}.";
+            await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                booking.Member.UserId,
+                attended ? "PT_COMPLETED" : "PT_NOSHOW",
+                title,
+                content,
+                "Booking",
+                booking.Id), ct);
 
-        await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-            booking.Member.UserId,
-            attended ? "PT_COMPLETED" : "PT_NOSHOW",
-            title,
-            content,
-            "Booking",
-            booking.Id), cancellationToken);
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { booking.Member.UserId }, title, content, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task CancelPtByTrainerAsync(Guid trainerUserId, Guid bookingId, string reason, CancellationToken cancellationToken = default)
     {
-        var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, cancellationToken);
-        if (trainer == null)
-            throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
-
-        var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, cancellationToken);
-        if (booking == null)
-            throw new NotFoundException("Không tìm thấy buổi tập PT.");
-
-        if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed)
-            throw new ValidationException("Chỉ có thể hủy lịch PT đang ở trạng thái Chờ duyệt hoặc Đã xác nhận.");
-
-        booking.Status = BookingStatus.Cancelled;
-        booking.CancelledAt = DateTime.UtcNow;
-
-        if (booking.Availability != null)
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            booking.Availability.IsBooked = false;
-        }
+            var trainer = await _trainerRepository.GetByUserIdAsync(trainerUserId, ct);
+            if (trainer == null)
+                throw new NotFoundException("Không tìm thấy hồ sơ HLV.");
 
-        if (booking.Membership != null)
-        {
-            booking.Membership.RemainingSessions += 1;
-        }
+            var booking = await _bookingRepository.GetByIdAndTrainerIdWithPtDetailsAsync(bookingId, trainer.Id, ct);
+            if (booking == null)
+                throw new NotFoundException("Không tìm thấy buổi tập PT.");
 
-        var startLocalText = booking.Availability != null
-            ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
-            : string.Empty;
-        var reasonText = string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Lý do: {reason.Trim()}";
-        const string cancelTitle = "HLV đã hủy lịch hẹn PT";
-        var cancelContent = $"HLV đã hủy buổi tập PT lúc {startLocalText} và hoàn lại 1 buổi tập cho bạn.{reasonText}";
+            if (booking.Status != BookingStatus.Pending && booking.Status != BookingStatus.Confirmed)
+                throw new ValidationException("Chỉ có thể hủy lịch PT đang ở trạng thái Chờ duyệt hoặc Đã xác nhận.");
 
-        await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-            booking.Member.UserId,
-            "PT_CANCELLED_BY_TRAINER",
-            cancelTitle,
-            cancelContent,
-            "Booking",
-            booking.Id), cancellationToken);
-
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { booking.Member.UserId }, cancelTitle, cancelContent, cancellationToken);
-    }
-
-    public async Task<int> ProcessPendingPtTimeoutsAsync(CancellationToken cancellationToken = default)
-    {
-        var timeoutHours = await GetPtConfirmTimeoutHoursAsync(null, cancellationToken);
-        var thresholdUtc = DateTime.UtcNow.AddHours(timeoutHours);
-        var overdueBookings = await _bookingRepository.GetPendingPtBookingsPastTimeoutAsync(thresholdUtc, cancellationToken);
-        if (overdueBookings.Count == 0)
-            return 0;
-
-        var nowUtc = DateTime.UtcNow;
-        var pushes = new List<(Guid UserId, string Title, string Content)>();
-
-        foreach (var booking in overdueBookings)
-        {
-            booking.Status = BookingStatus.AutoCancelled;
-            booking.CancelledAt = nowUtc;
+            booking.Status = BookingStatus.Cancelled;
+            booking.CancelledAt = DateTime.UtcNow;
 
             if (booking.Availability != null)
             {
@@ -631,43 +595,82 @@ public class PersonalTrainerService : IPersonalTrainerService
             var startLocalText = booking.Availability != null
                 ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
                 : string.Empty;
+            var reasonText = string.IsNullOrWhiteSpace(reason) ? string.Empty : $" Lý do: {reason.Trim()}";
+            const string cancelTitle = "HLV đã hủy lịch hẹn PT";
+            var cancelContent = $"HLV đã hủy buổi tập PT lúc {startLocalText} và hoàn lại 1 buổi tập cho bạn.{reasonText}";
 
-            if (booking.Member != null)
-            {
-                const string mTitle = "Yêu cầu đặt lịch PT tự động hủy do quá hạn";
-                var mContent = $"Yêu cầu tập PT lúc {startLocalText} đã tự hủy do quá thời hạn xác nhận trước {timeoutHours} giờ và hệ thống đã hoàn lại 1 buổi tập cho bạn.";
-                await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-                    booking.Member.UserId,
-                    "PT_AUTO_CANCELLED",
-                    mTitle,
-                    mContent,
-                    "Booking",
-                    booking.Id), cancellationToken);
-                pushes.Add((booking.Member.UserId, mTitle, mContent));
-            }
+            await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                booking.Member.UserId,
+                "PT_CANCELLED_BY_TRAINER",
+                cancelTitle,
+                cancelContent,
+                "Booking",
+                booking.Id), ct);
 
-            if (booking.Availability?.Trainer != null)
-            {
-                const string tTitle = "Yêu cầu PT tự hủy do quá hạn xác nhận";
-                var tContent = $"Yêu cầu tập PT của hội viên {booking.Member?.User?.FullName ?? "Hội viên"} lúc {startLocalText} đã tự động hủy do vượt mốc {timeoutHours} giờ trước giờ tập.";
-                await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
-                    booking.Availability.Trainer.UserId,
-                    "PT_AUTO_CANCELLED",
-                    tTitle,
-                    tContent,
-                    "Booking",
-                    booking.Id), cancellationToken);
-                pushes.Add((booking.Availability.Trainer.UserId, tTitle, tContent));
-            }
-        }
+            await _unitOfWork.SaveChangesAsync(ct);
+        }, IsolationLevel.Serializable, cancellationToken);
+    }
 
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-        foreach (var p in pushes)
+    public async Task<int> ProcessPendingPtTimeoutsAsync(CancellationToken cancellationToken = default)
+    {
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { p.UserId }, p.Title, p.Content, cancellationToken);
-        }
+            var timeoutHours = await GetPtConfirmTimeoutHoursAsync(null, ct);
+            var thresholdUtc = DateTime.UtcNow.AddHours(timeoutHours);
+            var overdueBookings = await _bookingRepository.GetPendingPtBookingsPastTimeoutAsync(thresholdUtc, ct);
+            if (overdueBookings.Count == 0)
+                return 0;
 
-        return overdueBookings.Count;
+            var nowUtc = DateTime.UtcNow;
+
+            foreach (var booking in overdueBookings)
+            {
+                booking.Status = BookingStatus.AutoCancelled;
+                booking.CancelledAt = nowUtc;
+
+                if (booking.Availability != null)
+                {
+                    booking.Availability.IsBooked = false;
+                }
+
+                if (booking.Membership != null)
+                {
+                    booking.Membership.RemainingSessions += 1;
+                }
+
+                var startLocalText = booking.Availability != null
+                    ? SchedulingHelpers.Utc(booking.Availability.StartAt).Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy")
+                    : string.Empty;
+
+                if (booking.Member != null)
+                {
+                    const string mTitle = "Yêu cầu đặt lịch PT tự động hủy do quá hạn";
+                    var mContent = $"Yêu cầu tập PT lúc {startLocalText} đã tự hủy do quá thời hạn xác nhận trước {timeoutHours} giờ và hệ thống đã hoàn lại 1 buổi tập cho bạn.";
+                    await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                        booking.Member.UserId,
+                        "PT_AUTO_CANCELLED",
+                        mTitle,
+                        mContent,
+                        "Booking",
+                        booking.Id), ct);
+                }
+
+                if (booking.Availability?.Trainer != null)
+                {
+                    const string tTitle = "Yêu cầu PT tự hủy do quá hạn xác nhận";
+                    var tContent = $"Yêu cầu tập PT của hội viên {booking.Member?.User?.FullName ?? "Hội viên"} lúc {startLocalText} đã tự động hủy do vượt mốc {timeoutHours} giờ trước giờ tập.";
+                    await _notificationRepository.AddAsync(SchedulingHelpers.BuildNotification(
+                        booking.Availability.Trainer.UserId,
+                        "PT_AUTO_CANCELLED",
+                        tTitle,
+                        tContent,
+                        "Booking",
+                        booking.Id), ct);
+                }
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+            return overdueBookings.Count;
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 }

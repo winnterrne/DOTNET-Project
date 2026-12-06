@@ -33,7 +33,6 @@ export const TrainerProfileForm: React.FC<TrainerProfileFormProps> = ({ trainer,
       experienceYears: Number(experienceYears),
       bio,
       phone,
-      branchId,
     });
   };
 
@@ -64,12 +63,11 @@ export const TrainerProfileForm: React.FC<TrainerProfileFormProps> = ({ trainer,
           />
         </div>
         <div className="field">
-          <label>Chi nhánh trực thuộc *</label>
+          <label>Chi nhánh trực thuộc (Do Admin phân công)</label>
           <select
             className="input"
             value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
-            required
+            disabled
           >
             {branches.map((b) => (
               <option key={b.id} value={b.id}>

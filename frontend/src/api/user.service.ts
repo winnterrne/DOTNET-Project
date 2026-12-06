@@ -11,7 +11,6 @@ export interface UpdateMemberProfilePayload {
   experienceYears?: number;
   bio?: string;
   certifications?: string;
-  avatarUrl?: string;
 }
 
 export interface CreateStaffPayload {
@@ -27,7 +26,6 @@ export interface CreateStaffPayload {
   experienceYears?: number;
   bio?: string;
   certifications?: string;
-  avatarUrl?: string;
 }
 
 export interface UpdateUserStatusPayload {

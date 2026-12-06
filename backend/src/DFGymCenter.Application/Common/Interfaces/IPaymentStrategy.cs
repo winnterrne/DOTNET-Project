@@ -7,7 +7,7 @@ public interface IPaymentStrategy
     string Method { get; }
     Task<GatewayRespone> ChargeAsync(
         decimal amount,
-        bool mockSuccess = true,
+        bool mockSuccess = false,
         PaymentContext? context = null,
         CancellationToken ct = default);
 }

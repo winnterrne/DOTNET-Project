@@ -17,7 +17,7 @@ public class LoginRequestValidator : AbstractValidator<LoginRequest>
 
 public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
 {
-    private static readonly string[] AllowedRoles = ["MEMBER", "TRAINER"];
+    private static readonly string[] AllowedRoles = ["MEMBER"];
 
     public RegisterRequestValidator()
     {
@@ -37,11 +37,7 @@ public class RegisterRequestValidator : AbstractValidator<RegisterRequest>
         RuleFor(x => x.Role)
             .NotEmpty().WithMessage("Vai trò đăng ký là bắt buộc.")
             .Must(r => AllowedRoles.Contains(r.Trim(), StringComparer.OrdinalIgnoreCase))
-            .WithMessage("Chỉ cho phép đăng ký vai trò MEMBER hoặc TRAINER.");
-
-        RuleFor(x => x.BranchId)
-            .NotEmpty().WithMessage("Huấn luyện viên bắt buộc phải chọn chi nhánh làm việc.")
-            .When(x => x.Role.Trim().Equals("TRAINER", StringComparison.OrdinalIgnoreCase));
+            .WithMessage("Chỉ cho phép tự đăng ký vai trò Hội viên (MEMBER).");
 
         RuleFor(x => x.ExperienceYears)
             .GreaterThanOrEqualTo(0).WithMessage("Số năm kinh nghiệm không được âm.");
@@ -93,10 +89,6 @@ public class UpdateMemberProfileRequestValidator : AbstractValidator<UpdateMembe
             .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
             .When(x => x.Phone != null);
 
-        RuleFor(x => x.AvatarUrl)
-            .MaximumLength(500).WithMessage("Đường dẫn ảnh đại diện tối đa 500 ký tự.")
-            .When(x => x.AvatarUrl != null);
-
         RuleFor(x => x.Address)
             .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
             .When(x => x.Address != null);
@@ -140,8 +132,8 @@ public class CreateStaffRequestValidator : AbstractValidator<CreateStaffRequest>
             .When(x => !x.Role.Trim().Equals("ADMIN", StringComparison.OrdinalIgnoreCase));
 
         RuleFor(x => x.Password)
-            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.")
-            .When(x => !string.IsNullOrWhiteSpace(x.Password));
+            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu khởi tạo.")
+            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.");
 
         RuleFor(x => x.ExperienceYears)
             .GreaterThanOrEqualTo(0).WithMessage("Số năm kinh nghiệm không được âm.");
@@ -235,12 +227,69 @@ public class CreateMemberByStaffRequestValidator : AbstractValidator<CreateMembe
             .When(x => x.Phone != null);
 
         RuleFor(x => x.Password)
-            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.")
-            .When(x => !string.IsNullOrWhiteSpace(x.Password));
+            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu khởi tạo.")
+            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.");
 
         RuleFor(x => x.Address)
             .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
             .When(x => x.Address != null);
+    }
+}
+
+public class CreateMemberRequestValidator : AbstractValidator<CreateMemberRequest>
+{
+    public CreateMemberRequestValidator()
+    {
+        RuleFor(x => x.Email)
+            .NotEmpty().WithMessage("Email không được để trống.")
+            .MaximumLength(150).WithMessage("Email tối đa 150 ký tự.")
+            .EmailAddress().WithMessage("Định dạng Email không hợp lệ.");
+
+        RuleFor(x => x.FullName)
+            .NotEmpty().WithMessage("Họ và tên không được để trống.")
+            .MaximumLength(150).WithMessage("Họ và tên tối đa 150 ký tự.");
+
+        RuleFor(x => x.Phone)
+            .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
+            .When(x => x.Phone != null);
+
+        RuleFor(x => x.Password)
+            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu khởi tạo cho hội viên.")
+            .MinimumLength(6).WithMessage("Mật khẩu phải có ít nhất 6 ký tự.");
+
+        RuleFor(x => x.Address)
+            .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
+            .When(x => x.Address != null);
+    }
+}
+
+public class UpdateMemberRequestValidator : AbstractValidator<UpdateMemberRequest>
+{
+    private static readonly string[] AllowedStatuses = ["ACTIVE", "LOCKED"];
+
+    public UpdateMemberRequestValidator()
+    {
+        RuleFor(x => x.FullName)
+            .NotEmpty().WithMessage("Họ và tên không được để trống.")
+            .MaximumLength(150).WithMessage("Họ và tên tối đa 150 ký tự.");
+
+        RuleFor(x => x.Email)
+            .MaximumLength(150).WithMessage("Email tối đa 150 ký tự.")
+            .EmailAddress().WithMessage("Định dạng Email không hợp lệ.")
+            .When(x => !string.IsNullOrWhiteSpace(x.Email));
+
+        RuleFor(x => x.Phone)
+            .MaximumLength(20).WithMessage("Số điện thoại tối đa 20 ký tự.")
+            .When(x => x.Phone != null);
+
+        RuleFor(x => x.Address)
+            .MaximumLength(255).WithMessage("Địa chỉ tối đa 255 ký tự.")
+            .When(x => x.Address != null);
+
+        RuleFor(x => x.UserStatus)
+            .Must(s => AllowedStatuses.Contains(s!.Trim(), StringComparer.OrdinalIgnoreCase))
+            .WithMessage("Trạng thái tài khoản chỉ chấp nhận ACTIVE hoặc LOCKED.")
+            .When(x => !string.IsNullOrWhiteSpace(x.UserStatus));
     }
 }
 
@@ -267,7 +316,7 @@ public class ResetUserPasswordRequestValidator : AbstractValidator<ResetUserPass
     public ResetUserPasswordRequestValidator()
     {
         RuleFor(x => x.NewPassword)
-            .MinimumLength(6).WithMessage("Mật khẩu mới phải có ít nhất 6 ký tự.")
-            .When(x => !string.IsNullOrWhiteSpace(x.NewPassword));
+            .NotEmpty().WithMessage("Vui lòng nhập mật khẩu mới.")
+            .MinimumLength(6).WithMessage("Mật khẩu mới phải có ít nhất 6 ký tự.");
     }
 }

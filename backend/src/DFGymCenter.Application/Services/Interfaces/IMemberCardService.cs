@@ -4,7 +4,7 @@ namespace DFGymCenter.Application.Services.Interfaces;
 
 public interface IMemberCardService
 {
-    Task<MemberCardDto> GetMyCardAsync(Guid currentUserId, CancellationToken cancellationToken = default);
+    Task<MemberCardDto> GetMyCardAsync(Guid currentUserId, string currentUserRole = "MEMBER", CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MemberCardDto>> GetCardsAsync(
         Guid? memberId = null,
         string? search = null,

@@ -56,6 +56,7 @@ public class CardCheckinRequest
 public class CardCheckoutRequest
 {
     public string CardCode { get; set; } = string.Empty;
+    public Guid? BranchId { get; set; }
 }
 
 public class ManualCheckoutRequest

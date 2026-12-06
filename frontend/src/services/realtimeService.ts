@@ -3,6 +3,8 @@ import { getAuthToken } from '../api/apiClient';
 import { emitNavCountsChanged, emitNotificationsChanged } from '../api/notificationsApi';
 
 let connection: signalR.HubConnection | null = null;
+let startPromise: Promise<void> | null = null;
+let stopping = false;
 let toastHandler: ((title: string, content?: string) => void) | null = null;
 
 function resolveHubUrl(): string {
@@ -27,10 +29,16 @@ export async function startRealtimeConnection(
   onNotificationToast?: (title: string, content?: string) => void,
 ): Promise<void> {
   toastHandler = onNotificationToast ?? null;
+  stopping = false;
   const token = getAuthToken();
   if (!token) return;
 
   if (connection && connection.state !== signalR.HubConnectionState.Disconnected) {
+    return;
+  }
+
+  if (startPromise) {
+    await startPromise;
     return;
   }
 
@@ -60,18 +68,48 @@ export async function startRealtimeConnection(
 
   connection = conn;
 
+  const currentStart = (async () => {
+    try {
+      await conn.start();
+    } catch {
+      // Nếu mất kết nối tạm thời hoặc bị abort khi unmount nhanh, bỏ qua lỗi negotiation
+    }
+  })();
+
+  startPromise = currentStart;
   try {
-    await conn.start();
-  } catch {
-    // Nếu mất kết nối tạm thời, automaticReconnect hoặc polling dự phòng vẫn hoạt động
+    await currentStart;
+  } finally {
+    if (startPromise === currentStart) {
+      startPromise = null;
+    }
+  }
+
+  if (stopping && connection === conn) {
+    connection = null;
+    if (conn.state !== signalR.HubConnectionState.Disconnected) {
+      try {
+        await conn.stop();
+      } catch {
+        // ignore stop errors
+      }
+    }
   }
 }
 
 export async function stopRealtimeConnection(): Promise<void> {
+  stopping = true;
   toastHandler = null;
-  if (!connection) return;
+  if (startPromise) {
+    try {
+      await startPromise;
+    } catch {
+      // ignore
+    }
+  }
   const current = connection;
   connection = null;
+  if (!current || current.state === signalR.HubConnectionState.Disconnected) return;
   try {
     await current.stop();
   } catch {

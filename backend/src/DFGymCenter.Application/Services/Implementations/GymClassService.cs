@@ -839,34 +839,45 @@ public class GymClassService : IGymClassService
         if (setting != null && int.TryParse(setting.SettingValue, out int parsedWeeks) && parsedWeeks > 0)
             weeksAhead = parsedWeeks;
 
-        var today = DateTime.Today;
-        var targetEndDate = today.AddDays(weeksAhead * 7);
+        var nowUtc = DateTime.UtcNow;
+        var todayVn = SchedulingHelpers.ToVietnamDate(nowUtc);
+        var targetEndDateVn = todayVn.AddDays(weeksAhead * 7);
         var lastSessionDate = await _sessionRepository.GetLastSessionDateAsync(classId, cancellationToken);
+        var lastSessionDateVn = lastSessionDate.HasValue
+            ? SchedulingHelpers.ToVietnamDate(lastSessionDate.Value)
+            : (DateTime?)null;
 
-        DateTime startDate = (lastSessionDate.HasValue && lastSessionDate.Value.Date >= today)
-            ? lastSessionDate.Value.Date.AddDays(1)
-            : today;
+        DateTime startDateVn = (lastSessionDateVn.HasValue && lastSessionDateVn.Value >= todayVn)
+            ? lastSessionDateVn.Value.AddDays(1)
+            : todayVn;
 
         var newSessions = new List<ClassSession>();
         var conflictsSkipped = new List<string>();
 
-        for (var currentDate = startDate; currentDate <= targetEndDate; currentDate = currentDate.AddDays(1))
+        for (var currentDateVn = startDateVn; currentDateVn <= targetEndDateVn; currentDateVn = currentDateVn.AddDays(1))
         {
-            if ((int)currentDate.DayOfWeek == gymClass.DayOfWeek)
+            if ((int)currentDateVn.DayOfWeek == gymClass.DayOfWeek)
             {
-                var sessionDate = currentDate.Date;
-                var startAt = sessionDate.Add(gymClass.StartTime);
-                var endAt = sessionDate.Add(gymClass.EndTime);
+                var sessionDateUtc = DateTime.SpecifyKind(currentDateVn.Date, DateTimeKind.Utc);
+                var startAtUtc = DateTime.SpecifyKind(
+                    currentDateVn.Date.Add(gymClass.StartTime).Subtract(SchedulingHelpers.VietnamOffset),
+                    DateTimeKind.Utc);
+                var endAtUtc = DateTime.SpecifyKind(
+                    currentDateVn.Date.Add(gymClass.EndTime).Subtract(SchedulingHelpers.VietnamOffset),
+                    DateTimeKind.Utc);
 
-                if (await _sessionRepository.HasRoomConflictAsync(gymClass.BranchId, gymClass.Room, startAt, endAt, null, cancellationToken))
+                if (startAtUtc <= nowUtc)
+                    continue;
+
+                if (await _sessionRepository.HasRoomConflictAsync(gymClass.BranchId, gymClass.Room, startAtUtc, endAtUtc, null, cancellationToken))
                 {
-                    conflictsSkipped.Add($"Ngày {sessionDate:dd/MM/yyyy}: Trùng lịch phòng '{gymClass.Room}' tại chi nhánh.");
+                    conflictsSkipped.Add($"Ngày {currentDateVn:dd/MM/yyyy}: Trùng lịch phòng '{gymClass.Room}' tại chi nhánh.");
                     continue;
                 }
 
-                if (await _sessionRepository.HasTrainerConflictAsync(gymClass.TrainerId, startAt, endAt, null, cancellationToken))
+                if (await _sessionRepository.HasTrainerConflictAsync(gymClass.TrainerId, startAtUtc, endAtUtc, null, cancellationToken))
                 {
-                    conflictsSkipped.Add($"Ngày {sessionDate:dd/MM/yyyy}: Huấn luyện viên bị trùng lịch lớp khác hoặc slot PT đã đặt.");
+                    conflictsSkipped.Add($"Ngày {currentDateVn:dd/MM/yyyy}: Huấn luyện viên bị trùng lịch lớp khác hoặc khung PT.");
                     continue;
                 }
 
@@ -874,9 +885,9 @@ public class GymClassService : IGymClassService
                 {
                     ClassId = gymClass.Id,
                     TrainerId = gymClass.TrainerId,
-                    SessionDate = sessionDate,
-                    StartAt = startAt,
-                    EndAt = endAt,
+                    SessionDate = sessionDateUtc,
+                    StartAt = startAtUtc,
+                    EndAt = endAtUtc,
                     Status = "SCHEDULED"
                 });
             }
@@ -898,9 +909,9 @@ public class GymClassService : IGymClassService
             Room = gymClass.Room,
             TrainerId = s.TrainerId,
             TrainerName = gymClass.Trainer?.User?.FullName ?? string.Empty,
-            SessionDate = s.SessionDate,
-            StartAt = s.StartAt,
-            EndAt = s.EndAt,
+            SessionDate = SchedulingHelpers.Utc(s.SessionDate),
+            StartAt = SchedulingHelpers.Utc(s.StartAt),
+            EndAt = SchedulingHelpers.Utc(s.EndAt),
             Status = s.Status,
             Capacity = gymClass.Capacity,
             BookedCount = 0,
@@ -910,7 +921,7 @@ public class GymClassService : IGymClassService
         return new GenerateSessionsResultDto
         {
             GeneratedCount = newSessions.Count,
-            GeneratedUpTo = targetEndDate,
+            GeneratedUpTo = DateTime.SpecifyKind(targetEndDateVn, DateTimeKind.Utc),
             GeneratedSessions = mappedSessions,
             ConflictsSkipped = conflictsSkipped
         };
@@ -938,7 +949,9 @@ public class GymClassService : IGymClassService
             if (session.Status == "CANCELLED") return MapToSessionDto(session);
 
             session.Status = "CANCELLED";
-            var activeBookings = session.Bookings.Where(b => b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.AutoCancelled).ToList();
+            var activeBookings = session.Bookings
+                .Where(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending)
+                .ToList();
             foreach (var booking in activeBookings)
             {
                 booking.Status = BookingStatus.AutoCancelled;
@@ -1287,7 +1300,7 @@ public class GymClassService : IGymClassService
     {
         var slots = await _trainerAvailabilityRepository.GetByTrainerIdAsync(trainerId, cancellationToken);
         return slots.Any(a =>
-            a.IsBooked &&
+            !a.IsDeleted &&
             SchedulingHelpers.Utc(a.StartAt) < endUtc &&
             startUtc < SchedulingHelpers.Utc(a.EndAt));
     }
@@ -1324,12 +1337,12 @@ public class GymClassService : IGymClassService
         Room = s.GymClass?.Room ?? string.Empty,
         TrainerId = s.TrainerId,
         TrainerName = s.Trainer?.User?.FullName ?? string.Empty,
-        SessionDate = s.SessionDate,
-        StartAt = s.StartAt,
-        EndAt = s.EndAt,
+        SessionDate = SchedulingHelpers.Utc(s.SessionDate),
+        StartAt = SchedulingHelpers.Utc(s.StartAt),
+        EndAt = SchedulingHelpers.Utc(s.EndAt),
         Status = s.Status,
         Capacity = s.GymClass?.Capacity ?? 0,
-        BookedCount = s.Bookings?.Count(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending) ?? 0,
+        BookedCount = s.Bookings?.Count(b => b.Status == BookingStatus.Confirmed || b.Status == BookingStatus.Pending || b.Status == BookingStatus.Attended) ?? 0,
         WaitlistCount = s.WaitlistEntries?.Count(w => w.Status == "WAITING") ?? 0
     };
 

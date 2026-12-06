@@ -89,4 +89,13 @@ public class BodyMeasurementRepository : GenericRepository<BodyMeasurement>, IBo
     {
         return await _context.BodyMeasurements.AnyAsync(m => m.MemberId == memberId, cancellationToken);
     }
+
+    public async Task<IReadOnlyList<BodyMeasurement>> GetInitialMeasurementsByMemberIdAsync(
+        Guid memberId,
+        CancellationToken cancellationToken = default)
+    {
+        return await _context.BodyMeasurements
+            .Where(m => m.MemberId == memberId && m.IsInitial)
+            .ToListAsync(cancellationToken);
+    }
 }

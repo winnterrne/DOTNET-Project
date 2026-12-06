@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
@@ -25,6 +26,8 @@ public class PaymentGatewayService : IPaymentGatewayService
         _realtimeNotifier = realtimeNotifier;
     }
 
+    private static readonly TimeSpan VietnamOffset = TimeSpan.FromHours(7);
+
     public async Task<ProcessPaymentRespone> ProcessPaymentAsync(
         ProcessPaymentRequest request,
         Guid currentUserId,
@@ -34,23 +37,12 @@ public class PaymentGatewayService : IPaymentGatewayService
         if (string.IsNullOrWhiteSpace(request.IdempotencyKey))
             throw new ValidationException("IdempotencyKey không được để trống.");
 
-        var existingPayment = await _context.Payments
-            .Include(p => p.Membership).ThenInclude(m => m.Member).ThenInclude(mem => mem.User)
-            .Include(p => p.Membership).ThenInclude(m => m.Plan)
-            .Include(p => p.Membership).ThenInclude(m => m.Branch)
-            .FirstOrDefaultAsync(p => p.IdempotencyKey == request.IdempotencyKey, ct);
+        var isPrivileged = currentUserRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase)
+            || currentUserRole.Equals("STAFF", StringComparison.OrdinalIgnoreCase)
+            || currentUserRole.Equals("RECEPTIONIST", StringComparison.OrdinalIgnoreCase);
 
-        if (existingPayment != null)
-        {
-            return new ProcessPaymentRespone
-            {
-                Success = existingPayment.Status == PaymentStatus.Completed,
-                IsIdempotent = true,
-                MembershipId = existingPayment.MembershipId,
-                MembershipStatus = existingPayment.Membership.Status.ToString(),
-                Payment = MapPaymentDto(existingPayment)
-            };
-        }
+        if (!isPrivileged && !request.UseSandbox)
+            throw new UnauthorizedAccessException("Hội viên bắt buộc phải thanh toán qua cổng thanh toán (UseSandbox = true).");
 
         var membership = await _context.Memberships
             .Include(m => m.Plan)
@@ -59,15 +51,44 @@ public class PaymentGatewayService : IPaymentGatewayService
             .FirstOrDefaultAsync(m => m.Id == request.MembershipId, ct)
             ?? throw new NotFoundException("Không tìm thấy thông tin gói đăng ký.");
 
-        var isPrivileged = currentUserRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase)
-            || currentUserRole.Equals("STAFF", StringComparison.OrdinalIgnoreCase)
-            || currentUserRole.Equals("RECEPTIONIST", StringComparison.OrdinalIgnoreCase);
-
         if (!isPrivileged && membership.Member?.UserId != currentUserId)
             throw new UnauthorizedAccessException("Bạn không có quyền thanh toán gói đăng ký của hội viên khác.");
 
+        var existingPayment = await _context.Payments
+            .Include(p => p.Membership).ThenInclude(m => m.Member).ThenInclude(mem => mem.User)
+            .Include(p => p.Membership).ThenInclude(m => m.Plan)
+            .Include(p => p.Membership).ThenInclude(m => m.Branch)
+            .FirstOrDefaultAsync(p => p.IdempotencyKey == request.IdempotencyKey, ct);
+
+        if (existingPayment != null)
+        {
+            if (existingPayment.MembershipId != request.MembershipId
+                || (!isPrivileged && existingPayment.Membership?.Member?.UserId != currentUserId))
+            {
+                throw new ValidationException("IdempotencyKey đã được sử dụng cho một giao dịch khác.");
+            }
+
+            return new ProcessPaymentRespone
+            {
+                Success = existingPayment.Status == PaymentStatus.Completed
+                    || (existingPayment.Status == PaymentStatus.Pending && !string.IsNullOrEmpty(existingPayment.PaymentUrl)),
+                IsIdempotent = true,
+                MembershipId = existingPayment.MembershipId,
+                MembershipStatus = existingPayment.Membership?.Status.ToString() ?? string.Empty,
+                PaymentUrl = existingPayment.PaymentUrl,
+                Payment = MapPaymentDto(existingPayment),
+                ErrorMessage = existingPayment.FailureReason
+            };
+        }
+
         if (membership.Status != MembershipStatus.Pending)
             throw new ValidationException("Gói đăng ký này đã được thanh toán hoặc không còn ở trạng thái chờ thanh toán.");
+
+        var hasCompleted = await _context.Payments.AnyAsync(
+            p => p.MembershipId == membership.Id && p.Status == PaymentStatus.Completed,
+            ct);
+        if (hasCompleted)
+            throw new ValidationException("Gói đăng ký này đã được thanh toán thành công trước đó.");
 
         var upperMethod = (request.Method ?? "ZALOPAY").Trim().ToUpperInvariant();
         string normStrategyMethod;
@@ -99,32 +120,85 @@ public class PaymentGatewayService : IPaymentGatewayService
         };
 
         var gatewayResult = await strategy.ChargeAsync(membership.Plan.Price, request.MockSuccess, context, ct);
-        var now = DateTime.UtcNow;
-        var payment = new Payment
-        {
-            MembershipId = membership.Id,
-            Amount = membership.Plan.Price,
-            Method = displayMethod,
-            IdempotencyKey = request.IdempotencyKey,
-            Status = gatewayResult.PaymentUrl != null
-                ? PaymentStatus.Pending
-                : (gatewayResult.Success ? PaymentStatus.Completed : PaymentStatus.Failed),
-            GatewayTxnCode = gatewayResult.TransactionRef,
-            FailureReason = gatewayResult.ErrorMessage,
-            CreatedAt = now,
-            PaidAt = gatewayResult.Success && gatewayResult.PaymentUrl == null ? now : null
-        };
 
-        payment.Membership = membership;
-        _context.Payments.Add(payment);
+        Guid? notifyUserId = null;
+        string? notifyTitle = null;
+        string? notifyContent = null;
+        Payment payment;
 
-        if (payment.Status == PaymentStatus.Completed)
+        await using (var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
         {
-            await CompletePaymentAndActivateMembershipAsync(payment, ct);
+            // Kiểm tra lại IdempotencyKey & trạng thái gói bên trong transaction Serializable để tránh race condition
+            var txExisting = await _context.Payments
+                .Include(p => p.Membership).ThenInclude(m => m.Member).ThenInclude(mem => mem.User)
+                .Include(p => p.Membership).ThenInclude(m => m.Plan)
+                .Include(p => p.Membership).ThenInclude(m => m.Branch)
+                .FirstOrDefaultAsync(p => p.IdempotencyKey == request.IdempotencyKey, ct);
+
+            if (txExisting != null)
+            {
+                await tx.RollbackAsync(ct);
+                if (txExisting.MembershipId != request.MembershipId
+                    || (!isPrivileged && txExisting.Membership?.Member?.UserId != currentUserId))
+                {
+                    throw new ValidationException("IdempotencyKey đã được sử dụng cho một giao dịch khác.");
+                }
+
+                return new ProcessPaymentRespone
+                {
+                    Success = txExisting.Status == PaymentStatus.Completed
+                        || (txExisting.Status == PaymentStatus.Pending && !string.IsNullOrEmpty(txExisting.PaymentUrl)),
+                    IsIdempotent = true,
+                    MembershipId = txExisting.MembershipId,
+                    MembershipStatus = txExisting.Membership?.Status.ToString() ?? string.Empty,
+                    PaymentUrl = txExisting.PaymentUrl,
+                    Payment = MapPaymentDto(txExisting),
+                    ErrorMessage = txExisting.FailureReason
+                };
+            }
+
+            await _context.Entry(membership).ReloadAsync(ct);
+            if (membership.Status != MembershipStatus.Pending)
+                throw new ValidationException("Gói đăng ký này đã được thanh toán hoặc không còn ở trạng thái chờ thanh toán.");
+
+            if (await _context.Payments.AnyAsync(p => p.MembershipId == membership.Id && p.Status == PaymentStatus.Completed, ct))
+                throw new ValidationException("Gói đăng ký này đã được thanh toán thành công trước đó.");
+
+            var now = DateTime.UtcNow;
+            payment = new Payment
+            {
+                MembershipId = membership.Id,
+                Amount = membership.Plan.Price,
+                Method = displayMethod,
+                IdempotencyKey = request.IdempotencyKey,
+                PaymentUrl = gatewayResult.PaymentUrl,
+                Status = gatewayResult.PaymentUrl != null
+                    ? PaymentStatus.Pending
+                    : (gatewayResult.Success ? PaymentStatus.Completed : PaymentStatus.Failed),
+                GatewayTxnCode = gatewayResult.TransactionRef,
+                FailureReason = gatewayResult.ErrorMessage,
+                CreatedAt = now,
+                PaidAt = gatewayResult.Success && gatewayResult.PaymentUrl == null ? now : null
+            };
+
+            payment.Membership = membership;
+            _context.Payments.Add(payment);
+
+            if (payment.Status == PaymentStatus.Completed)
+            {
+                (notifyUserId, notifyTitle, notifyContent) = await CompletePaymentAndActivateMembershipAsync(payment, ct);
+            }
+            else
+            {
+                await _context.SaveChangesAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
         }
-        else
+
+        if (_realtimeNotifier != null && notifyUserId.HasValue && notifyTitle != null)
         {
-            await _context.SaveChangesAsync(ct);
+            await _realtimeNotifier.NotifyUsersAsync(new[] { notifyUserId.Value }, notifyTitle, notifyContent, ct);
         }
 
         return new ProcessPaymentRespone
@@ -199,9 +273,9 @@ public class PaymentGatewayService : IPaymentGatewayService
             };
         }
 
-        if (queryParams.TryGetValue("vnp_Amount", out var vnpAmountStr)
-            && long.TryParse(vnpAmountStr, out var vnpAmount)
-            && vnpAmount != (long)(payment.Amount * 100))
+        if (!queryParams.TryGetValue("vnp_Amount", out var vnpAmountStr)
+            || !long.TryParse(vnpAmountStr, out var vnpAmount)
+            || vnpAmount != (long)(payment.Amount * 100))
         {
             return new PaymentVerificationResult
             {
@@ -213,19 +287,47 @@ public class PaymentGatewayService : IPaymentGatewayService
                 Amount = payment.Amount,
                 MembershipId = payment.MembershipId,
                 MembershipStatus = payment.Membership.Status.ToString(),
-                Message = "Số tiền xác thực từ VNPay không khớp với giá trị đơn hàng.",
-                ErrorMessage = "VNPay amount mismatch."
+                Message = "Số tiền xác thực từ VNPay không hợp lệ hoặc không khớp với giá trị đơn hàng.",
+                ErrorMessage = "VNPay amount missing or mismatch."
             };
         }
 
         var isOk = responseCode == "00" && (string.IsNullOrEmpty(txnStatus) || txnStatus == "00");
-        if (isOk)
+        Guid? notifyUserId = null;
+        string? notifyTitle = null;
+        string? notifyContent = null;
+
+        await using (var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
         {
-            if (payment.Status != PaymentStatus.Completed)
+            await _context.Entry(payment).ReloadAsync(ct);
+            await _context.Entry(payment.Membership).ReloadAsync(ct);
+
+            if (isOk)
             {
-                await CompletePaymentAndActivateMembershipAsync(payment, ct);
+                if (payment.Status != PaymentStatus.Completed)
+                {
+                    (notifyUserId, notifyTitle, notifyContent) = await CompletePaymentAndActivateMembershipAsync(payment, ct);
+                }
+            }
+            else if (payment.Status == PaymentStatus.Pending)
+            {
+                payment.Status = PaymentStatus.Failed;
+                payment.FailureReason = responseCode == "24"
+                    ? "Khách hàng đã hủy giao dịch trên cổng VNPay."
+                    : $"Thanh toán VNPay thất bại (Mã lỗi: {responseCode}).";
+                await _context.SaveChangesAsync(ct);
             }
 
+            await tx.CommitAsync(ct);
+        }
+
+        if (_realtimeNotifier != null && notifyUserId.HasValue && notifyTitle != null)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { notifyUserId.Value }, notifyTitle, notifyContent, ct);
+        }
+
+        if (isOk)
+        {
             return new PaymentVerificationResult
             {
                 Success = true,
@@ -239,18 +341,9 @@ public class PaymentGatewayService : IPaymentGatewayService
                 PlanName = payment.Membership.Plan.Name,
                 MembershipId = payment.MembershipId,
                 MembershipStatus = payment.Membership.Status.ToString(),
-                PaidAt = payment.PaidAt,
+                PaidAt = Utc(payment.PaidAt),
                 Message = "VNPay đã xác thực chữ ký HMAC-SHA512 và xác nhận thanh toán thành công."
             };
-        }
-
-        if (payment.Status == PaymentStatus.Pending)
-        {
-            payment.Status = PaymentStatus.Failed;
-            payment.FailureReason = responseCode == "24"
-                ? "Khách hàng đã hủy giao dịch trên cổng VNPay."
-                : $"Thanh toán VNPay thất bại (Mã lỗi: {responseCode}).";
-            await _context.SaveChangesAsync(ct);
         }
 
         return new PaymentVerificationResult
@@ -311,19 +404,14 @@ public class PaymentGatewayService : IPaymentGatewayService
             };
         }
 
-        var (returnCode, subCode, retMsg, zpTransId) = await walletStrategy.QueryZaloPayOrderAsync(appTransId, ct);
+        var (returnCode, subCode, retMsg, zpTransId, paidAmount) = await walletStrategy.QueryZaloPayOrderAsync(appTransId, ct);
 
-        if (returnCode == 1)
+        if (returnCode == 1 && paidAmount.HasValue && paidAmount.Value > 0 && paidAmount.Value != (long)payment.Amount)
         {
-            if (payment.Status != PaymentStatus.Completed)
-            {
-                await CompletePaymentAndActivateMembershipAsync(payment, ct);
-            }
-
             return new PaymentVerificationResult
             {
-                Success = true,
-                Status = "Completed",
+                Success = false,
+                Status = "InvalidAmount",
                 Provider = "ZaloPay",
                 VerifiedBy = "ZaloPay Sandbox API /v2/query (HMAC-SHA256)",
                 TransactionCode = payment.GatewayTxnCode,
@@ -332,8 +420,8 @@ public class PaymentGatewayService : IPaymentGatewayService
                 PlanName = payment.Membership.Plan.Name,
                 MembershipId = payment.MembershipId,
                 MembershipStatus = payment.Membership.Status.ToString(),
-                PaidAt = payment.PaidAt,
-                Message = "Máy chủ ZaloPay Sandbox đã đối soát và xác nhận thanh toán thành công."
+                Message = "Số tiền xác thực từ ZaloPay không khớp với giá trị đơn hàng.",
+                ErrorMessage = "ZaloPay amount mismatch."
             };
         }
 
@@ -355,11 +443,54 @@ public class PaymentGatewayService : IPaymentGatewayService
             };
         }
 
-        if (payment.Status == PaymentStatus.Pending)
+        Guid? notifyUserId = null;
+        string? notifyTitle = null;
+        string? notifyContent = null;
+
+        await using (var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
         {
-            payment.Status = PaymentStatus.Failed;
-            payment.FailureReason = $"ZaloPay xác nhận giao dịch thất bại hoặc đã hủy (code: {returnCode}, sub: {subCode} - {retMsg}).";
-            await _context.SaveChangesAsync(ct);
+            await _context.Entry(payment).ReloadAsync(ct);
+            await _context.Entry(payment.Membership).ReloadAsync(ct);
+
+            if (returnCode == 1)
+            {
+                if (payment.Status != PaymentStatus.Completed)
+                {
+                    (notifyUserId, notifyTitle, notifyContent) = await CompletePaymentAndActivateMembershipAsync(payment, ct);
+                }
+            }
+            else if (payment.Status == PaymentStatus.Pending)
+            {
+                payment.Status = PaymentStatus.Failed;
+                payment.FailureReason = $"ZaloPay xác nhận giao dịch thất bại hoặc đã hủy (code: {returnCode}, sub: {subCode} - {retMsg}).";
+                await _context.SaveChangesAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+
+        if (_realtimeNotifier != null && notifyUserId.HasValue && notifyTitle != null)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { notifyUserId.Value }, notifyTitle, notifyContent, ct);
+        }
+
+        if (returnCode == 1)
+        {
+            return new PaymentVerificationResult
+            {
+                Success = true,
+                Status = "Completed",
+                Provider = "ZaloPay",
+                VerifiedBy = "ZaloPay Sandbox API /v2/query (HMAC-SHA256)",
+                TransactionCode = payment.GatewayTxnCode,
+                GatewayTransactionNo = zpTransId,
+                Amount = payment.Amount,
+                PlanName = payment.Membership.Plan.Name,
+                MembershipId = payment.MembershipId,
+                MembershipStatus = payment.Membership.Status.ToString(),
+                PaidAt = Utc(payment.PaidAt),
+                Message = "Máy chủ ZaloPay Sandbox đã đối soát và xác nhận thanh toán thành công."
+            };
         }
 
         return new PaymentVerificationResult
@@ -396,86 +527,95 @@ public class PaymentGatewayService : IPaymentGatewayService
         if (string.IsNullOrWhiteSpace(appTransId))
             return false;
 
-        var payment = await _context.Payments
-            .Include(p => p.Membership).ThenInclude(m => m.Plan)
-            .Include(p => p.Membership).ThenInclude(m => m.Branch)
-            .Include(p => p.Membership).ThenInclude(m => m.Member).ThenInclude(mem => mem.User)
-            .FirstOrDefaultAsync(p => p.GatewayTxnCode == appTransId, ct);
-
-        if (payment == null)
-            return false;
-
-        if (payment.Status != PaymentStatus.Completed)
+        long? cbAmount = null;
+        if (doc.RootElement.TryGetProperty("amount", out var amtEl) && amtEl.TryGetInt64(out var parsedAmt))
         {
-            await CompletePaymentAndActivateMembershipAsync(payment, ct);
+            cbAmount = parsedAmt;
+        }
+
+        Guid? notifyUserId = null;
+        string? notifyTitle = null;
+        string? notifyContent = null;
+
+        await using (var tx = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct))
+        {
+            var payment = await _context.Payments
+                .Include(p => p.Membership).ThenInclude(m => m.Plan)
+                .Include(p => p.Membership).ThenInclude(m => m.Branch)
+                .Include(p => p.Membership).ThenInclude(m => m.Member).ThenInclude(mem => mem.User)
+                .FirstOrDefaultAsync(p => p.GatewayTxnCode == appTransId, ct);
+
+            if (payment == null)
+                return false;
+
+            if (cbAmount.HasValue && cbAmount.Value != (long)payment.Amount)
+                return false;
+
+            if (payment.Status != PaymentStatus.Completed)
+            {
+                (notifyUserId, notifyTitle, notifyContent) = await CompletePaymentAndActivateMembershipAsync(payment, ct);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+
+        if (_realtimeNotifier != null && notifyUserId.HasValue && notifyTitle != null)
+        {
+            await _realtimeNotifier.NotifyUsersAsync(new[] { notifyUserId.Value }, notifyTitle, notifyContent, ct);
         }
 
         return true;
     }
 
-    private async Task CompletePaymentAndActivateMembershipAsync(Payment payment, CancellationToken ct)
+    private async Task<(Guid? UserId, string? Title, string? Content)> CompletePaymentAndActivateMembershipAsync(Payment payment, CancellationToken ct)
     {
-        var now = DateTime.UtcNow;
-        var todayVn = now.AddHours(7).Date;
-
-        // Chặn race condition khi VerifyReturn hoặc Callback gọi song song (ví dụ React StrictMode)
-        if (payment.Id != Guid.Empty && _context.Entry(payment).State != EntityState.Added)
+        if (payment.Status == PaymentStatus.Completed && payment.Membership?.Status == MembershipStatus.Active)
         {
-            var claimed = await _context.Payments
-                .Where(p => p.Id == payment.Id && p.Status != PaymentStatus.Completed)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(p => p.Status, PaymentStatus.Completed)
-                    .SetProperty(p => p.PaidAt, now)
-                    .SetProperty(p => p.FailureReason, (string?)null), ct);
-
-            if (claimed == 0)
-            {
-                await _context.Entry(payment).ReloadAsync(ct);
-                await _context.Entry(payment.Membership).ReloadAsync(ct);
-                return;
-            }
+            return (null, null, null);
         }
+
+        var now = DateTime.UtcNow;
+        var todayVn = now.Add(VietnamOffset).Date;
 
         payment.Status = PaymentStatus.Completed;
         payment.PaidAt = now;
         payment.FailureReason = null;
 
-        var membership = payment.Membership;
-        var targetPlanType = membership.Plan?.PlanType ?? "MEMBERSHIP";
-        var isPtTarget = targetPlanType.Equals("PT", StringComparison.OrdinalIgnoreCase)
-            || targetPlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase);
+        var membership = payment.Membership!;
+        var isPtTarget = IsPtPlan(membership.Plan?.PlanType);
+
+        var otherMemberships = await _context.Memberships
+            .Include(m => m.Plan)
+            .Where(m => m.MemberId == membership.MemberId && m.Id != membership.Id)
+            .ToListAsync(ct);
 
         if (membership.Status == MembershipStatus.Pending && membership.Plan != null)
         {
             var durationDays = Math.Max(1, membership.Plan.DurationDays);
             if (!isPtTarget)
             {
-                var latestValidGym = await _context.Memberships
-                    .Include(m => m.Plan)
-                    .Where(m => m.MemberId == membership.MemberId
-                                && m.Id != membership.Id
-                                && (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen)
-                                && m.EndDate.Date >= todayVn
+                var latestValidGym = otherMemberships
+                    .Where(m => (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen)
+                                && ToVietnamDateOrDate(m.EndDate) >= todayVn
                                 && m.Plan != null
-                                && !m.Plan.PlanType.Equals("PT", StringComparison.OrdinalIgnoreCase)
-                                && !m.Plan.PlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase))
+                                && !IsPtPlan(m.Plan.PlanType))
                     .OrderByDescending(m => m.EndDate)
-                    .FirstOrDefaultAsync(ct);
+                    .FirstOrDefault();
 
                 if (latestValidGym != null)
                 {
                     membership.RenewedFromId = latestValidGym.Id;
-                    var start = latestValidGym.EndDate.Date.AddDays(1);
+                    var start = ToVietnamDateOrDate(latestValidGym.EndDate).AddDays(1);
                     membership.StartDate = DateTime.SpecifyKind(start, DateTimeKind.Utc);
                     membership.EndDate = DateTime.SpecifyKind(start.AddDays(durationDays), DateTimeKind.Utc);
                 }
-                else if (membership.StartDate.Date < todayVn)
+                else if (ToVietnamDateOrDate(membership.StartDate) < todayVn)
                 {
                     membership.StartDate = DateTime.SpecifyKind(todayVn, DateTimeKind.Utc);
                     membership.EndDate = DateTime.SpecifyKind(todayVn.AddDays(durationDays), DateTimeKind.Utc);
                 }
             }
-            else if (membership.StartDate.Date < todayVn)
+            else if (ToVietnamDateOrDate(membership.StartDate) < todayVn)
             {
                 membership.StartDate = DateTime.SpecifyKind(todayVn, DateTimeKind.Utc);
                 membership.EndDate = DateTime.SpecifyKind(todayVn.AddDays(durationDays), DateTimeKind.Utc);
@@ -488,21 +628,17 @@ public class PaymentGatewayService : IPaymentGatewayService
             membership.RemainingSessions = membership.Plan.PtSessions;
         }
 
-        var stalePendings = await _context.Memberships
-            .Include(m => m.Plan)
-            .Where(m => m.MemberId == membership.MemberId
-                     && m.Id != membership.Id
-                     && m.Status == MembershipStatus.Pending
-                     && (isPtTarget
-                         ? (m.Plan.PlanType == "PT" || m.Plan.PlanType == "PT_PACKAGE")
-                         : m.Plan.PlanType == targetPlanType))
-            .ToListAsync(ct);
+        var stalePendings = otherMemberships
+            .Where(m => m.Status == MembershipStatus.Pending
+                        && (isPtTarget ? IsPtPlan(m.Plan?.PlanType) : !IsPtPlan(m.Plan?.PlanType)))
+            .ToList();
 
         foreach (var stale in stalePendings)
         {
             stale.Status = MembershipStatus.Cancelled;
         }
 
+        Guid? notifyUserId = null;
         string? notifyTitle = null;
         string? notifyContent = null;
         if (membership.Member?.UserId != null)
@@ -513,6 +649,7 @@ public class PaymentGatewayService : IPaymentGatewayService
                     ? "Gia hạn gói hội viên"
                     : "Đăng ký gói hội viên";
 
+            notifyUserId = membership.Member.UserId;
             notifyTitle = $"{actionText} thành công";
             notifyContent = $"Giao dịch {payment.Method} ({payment.GatewayTxnCode}) đã được xác thực. Gói {membership.Plan?.Name} đã kích hoạt đến {membership.EndDate:dd/MM/yyyy}.";
 
@@ -530,19 +667,30 @@ public class PaymentGatewayService : IPaymentGatewayService
         }
 
         await _context.SaveChangesAsync(ct);
-
-        if (_realtimeNotifier != null && membership.Member?.UserId != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { membership.Member.UserId }, notifyTitle, notifyContent, ct);
-        }
+        return (notifyUserId, notifyTitle, notifyContent);
     }
+
+    private static bool IsPtPlan(string? planType) =>
+        !string.IsNullOrWhiteSpace(planType)
+        && (planType.Equals("PT", StringComparison.OrdinalIgnoreCase)
+            || planType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase));
+
+    private static DateTime ToVietnamDateOrDate(DateTime dt) =>
+        dt.TimeOfDay == TimeSpan.Zero ? dt.Date : Utc(dt).Add(VietnamOffset).Date;
+
+    private static DateTime Utc(DateTime dt) =>
+        dt.Kind == DateTimeKind.Utc
+            ? dt
+            : dt.Kind == DateTimeKind.Local
+                ? dt.ToUniversalTime()
+                : DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+
+    private static DateTime? Utc(DateTime? dt) => dt.HasValue ? Utc(dt.Value) : null;
 
     private static PaymentDto MapPaymentDto(Payment p)
     {
         var plan = p.Membership?.Plan;
-        var isPt = plan?.PlanType != null &&
-            (plan.PlanType.Equals("PT", StringComparison.OrdinalIgnoreCase) ||
-             plan.PlanType.Equals("PT_PACKAGE", StringComparison.OrdinalIgnoreCase));
+        var isPt = IsPtPlan(plan?.PlanType);
         var isRenewal = p.Membership?.RenewedFromId.HasValue ?? false;
         var descPrefix = isPt ? "Mua gói PT" : isRenewal ? "Gia hạn gói" : "Mua gói";
 
@@ -562,8 +710,8 @@ public class PaymentGatewayService : IPaymentGatewayService
             Method = p.Method,
             Status = p.Status.ToString(),
             GatewayTxnCode = p.GatewayTxnCode,
-            CreatedAt = p.CreatedAt.Kind == DateTimeKind.Utc ? p.CreatedAt : DateTime.SpecifyKind(p.CreatedAt, DateTimeKind.Utc),
-            PaidAt = p.PaidAt.HasValue ? (p.PaidAt.Value.Kind == DateTimeKind.Utc ? p.PaidAt.Value : DateTime.SpecifyKind(p.PaidAt.Value, DateTimeKind.Utc)) : null
+            CreatedAt = Utc(p.CreatedAt),
+            PaidAt = Utc(p.PaidAt)
         };
     }
 }

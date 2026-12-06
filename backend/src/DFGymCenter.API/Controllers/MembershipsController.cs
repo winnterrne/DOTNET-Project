@@ -3,6 +3,7 @@ using System.Security.Claims;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
+using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -42,13 +43,15 @@ public class MembershipsController : ApiControllerBase
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập để mua gói tập." });
 
-        var (membership, payment) = await _membershipService.PurchaseAsync(userId.Value, request, cancellationToken);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var (membership, payment) = await _membershipService.PurchaseAsync(userId.Value, request, role, cancellationToken);
+        var activated = membership.Status.Equals(nameof(MembershipStatus.Active), StringComparison.OrdinalIgnoreCase);
         return Ok(new
         {
             membership,
             payment,
-            success = request.SimulateSuccess,
-            message = request.SimulateSuccess
+            success = activated,
+            message = activated
                 ? "Thanh toán thành công – gói đã được kích hoạt!"
                 : request.DeferPayment
                     ? "Đã tạo đơn gói tập ở trạng thái chờ thanh toán."
@@ -65,13 +68,15 @@ public class MembershipsController : ApiControllerBase
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
 
-        var (membership, payment) = await _membershipService.RetryPaymentAsync(userId.Value, id, request, cancellationToken);
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var (membership, payment) = await _membershipService.RetryPaymentAsync(userId.Value, id, request, role, cancellationToken);
+        var activated = membership.Status.Equals(nameof(MembershipStatus.Active), StringComparison.OrdinalIgnoreCase);
         return Ok(new
         {
             membership,
             payment,
-            success = request.SimulateSuccess,
-            message = request.SimulateSuccess
+            success = activated,
+            message = activated
                 ? "Thanh toán thành công – gói đã được kích hoạt!"
                 : "Thanh toán thất bại – bạn có thể thử thanh toán lại."
         });

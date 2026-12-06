@@ -12,7 +12,7 @@ export function AdminPaymentsScreen() {
   const [payments, setPayments] = useState<ApiPaymentDto[]>([]);
   const [branches, setBranches] = useState<BranchApiDto[]>([]);
   const [branchId, setBranchId] = useState('all');
-  const [statusTab, setStatusTab] = useState<'all' | 'Completed' | 'Pending' | 'Failed'>('all');
+  const [statusTab, setStatusTab] = useState<'all' | 'Completed' | 'Pending' | 'Failed' | 'Refunded'>('all');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [invoiceTarget, setInvoiceTarget] = useState<ApiPaymentDto | null>(null);
@@ -146,6 +146,7 @@ export function AdminPaymentsScreen() {
             { id: 'Completed', label: 'Thành công' },
             { id: 'Pending', label: 'Chờ xác nhận' },
             { id: 'Failed', label: 'Thất bại' },
+            { id: 'Refunded', label: 'Đã hoàn tiền' },
           ]}
         />
         <div className="input-icon" style={{ minWidth: 280, maxWidth: 400, flex: 1 }}>
@@ -178,8 +179,8 @@ export function AdminPaymentsScreen() {
           <tbody>
             {filtered.map((p) => {
               const st = p.status.toLowerCase();
-              const color = st === 'completed' ? 'green' : st === 'pending' ? 'amber' : 'red';
-              const label = st === 'completed' ? 'Thành công' : st === 'pending' ? 'Chờ xác nhận' : 'Thất bại';
+              const color = st === 'completed' ? 'green' : st === 'pending' ? 'amber' : st === 'refunded' ? 'purple' : 'red';
+              const label = st === 'completed' ? 'Thành công' : st === 'pending' ? 'Chờ xác nhận' : st === 'refunded' ? 'Đã hoàn tiền' : 'Thất bại';
               return (
                 <tr key={p.id}>
                   <td className="small dim" style={{ fontFamily: 'monospace' }}>

@@ -134,7 +134,7 @@ public class ClassBookingService : IClassBookingService
                 if (eligibleMembership.Plan.MaxBookingsPerMonth > 0)
                 {
                     var usedInMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
-                        member.Id, sessionVnDateTime.Year, sessionVnDateTime.Month, ct);
+                        member.Id, sessionVnDateTime.Year, sessionVnDateTime.Month, eligibleMembership.Id, ct);
 
                     var myWaitlists = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, ct);
                     var activeWaitlistInMonth = myWaitlists.Count(w =>
@@ -391,57 +391,56 @@ public class ClassBookingService : IClassBookingService
 
     public async Task<int> ProcessWaitlistCutoffAsync(CancellationToken cancellationToken = default)
     {
-        var globalCutoff = await GetWaitlistCutoffHoursAsync(null, cancellationToken);
-        var searchLimitUtc = DateTime.UtcNow.AddHours(Math.Max(globalCutoff, 24));
-
-        var candidateSessions = await _classSessionRepository
-            .GetSessionsPastWaitlistCutoffWithWaitingEntriesAsync(searchLimitUtc, cancellationToken);
-
-        if (candidateSessions.Count == 0)
-            return 0;
-
-        var nowUtc = DateTime.UtcNow;
-        var expiredCount = 0;
-        var notifs = new List<(Guid UserId, string Title, string Content)>();
-
-        foreach (var session in candidateSessions)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            var cutoffHours = await GetWaitlistCutoffHoursAsync(session.GymClass.BranchId, cancellationToken);
-            var startUtc = SchedulingHelpers.Utc(session.StartAt);
-            if ((startUtc - nowUtc).TotalHours > cutoffHours)
-                continue;
+            var globalCutoff = await GetWaitlistCutoffHoursAsync(null, ct);
+            var searchLimitUtc = DateTime.UtcNow.AddHours(Math.Max(globalCutoff, 24));
 
-            var startLocalText = startUtc.Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy");
+            var candidateSessions = await _classSessionRepository
+                .GetSessionsPastWaitlistCutoffWithWaitingEntriesAsync(searchLimitUtc, ct);
 
-            foreach (var entry in session.WaitlistEntries.Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
+            if (candidateSessions.Count == 0)
+                return 0;
+
+            var nowUtc = DateTime.UtcNow;
+            var expiredCount = 0;
+
+            foreach (var session in candidateSessions)
             {
-                entry.Status = "EXPIRED";
-                _waitlistEntryRepository.Update(entry);
-                expiredCount++;
+                var cutoffHours = await GetWaitlistCutoffHoursAsync(session.GymClass.BranchId, ct);
+                var startUtc = SchedulingHelpers.Utc(session.StartAt);
+                if ((startUtc - nowUtc).TotalHours > cutoffHours)
+                    continue;
 
-                const string title = "Lớp đã đầy — Đóng danh sách chờ";
-                var content = $"Rất tiếc, lớp {session.GymClass.Name} lúc {startLocalText} vẫn đủ sĩ số trước mốc {cutoffHours} giờ nên hàng chờ tự động đã đóng. Nếu bạn có mặt trực tiếp tại quầy trước giờ học, HLV vẫn có thể hỗ trợ đôn dự bị nếu có học viên vắng.";
-                await _notificationRepository.AddAsync(
-                    SchedulingHelpers.BuildNotification(
-                        entry.Member.UserId,
-                        "WAITLIST_EXPIRED",
-                        title,
-                        content,
-                        "ClassSession",
-                        session.Id),
-                    cancellationToken);
+                var startLocalText = startUtc.Add(SchedulingHelpers.VietnamOffset).ToString("HH:mm dd/MM/yyyy");
 
-                notifs.Add((entry.Member.UserId, title, content));
+                foreach (var entry in session.WaitlistEntries.Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase)))
+                {
+                    entry.Status = "EXPIRED";
+                    _waitlistEntryRepository.Update(entry);
+                    expiredCount++;
+
+                    const string title = "Lớp đã đầy — Đóng danh sách chờ";
+                    var content = $"Rất tiếc, lớp {session.GymClass.Name} lúc {startLocalText} vẫn đủ sĩ số trước mốc {cutoffHours} giờ nên hàng chờ tự động đã đóng. Nếu bạn có mặt trực tiếp tại quầy trước giờ học, HLV vẫn có thể hỗ trợ đôn dự bị nếu có học viên vắng.";
+                    await _notificationRepository.AddAsync(
+                        SchedulingHelpers.BuildNotification(
+                            entry.Member.UserId,
+                            "WAITLIST_EXPIRED",
+                            title,
+                            content,
+                            "ClassSession",
+                            session.Id),
+                        ct);
+                }
             }
-        }
 
-        if (expiredCount > 0)
-        {
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-    
-        }
+            if (expiredCount > 0)
+            {
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
 
-        return expiredCount;
+            return expiredCount;
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     public async Task<MyScheduleSummaryDto> GetMyScheduleAsync(
@@ -492,7 +491,7 @@ public class ClassBookingService : IClassBookingService
         var waitlistEntries = await _waitlistEntryRepository.GetByMemberIdWithDetailsAsync(member.Id, cancellationToken);
 
         var usedThisMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
-            member.Id, todayVn.Year, todayVn.Month, cancellationToken);
+            member.Id, todayVn.Year, todayVn.Month, currentMembership?.Id, cancellationToken);
         var waitingThisMonth = waitlistEntries.Count(w =>
         {
             if (!w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) || w.ClassSession == null) return false;
@@ -601,13 +600,24 @@ public class ClassBookingService : IClassBookingService
     public async Task<BookingResultDto> BookClassAsync(
         ClassBookingRequest request,
         Guid currentUserId,
+        string callerRole = "MEMBER",
         CancellationToken cancellationToken = default)
     {
         var targetUserId = currentUserId;
+        var isPrivileged = callerRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase)
+            || callerRole.Equals("STAFF", StringComparison.OrdinalIgnoreCase)
+            || callerRole.Equals("RECEPTIONIST", StringComparison.OrdinalIgnoreCase);
+
         if (request.MemberId.HasValue && request.MemberId.Value != Guid.Empty)
         {
-            var m = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId.Value, cancellationToken);
-            if (m != null) targetUserId = m.UserId;
+            var callerMember = await _memberRepository.GetByUserIdAsync(currentUserId, cancellationToken);
+            var targetMember = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId.Value, cancellationToken)
+                ?? throw new NotFoundException("Không tìm thấy thông tin hội viên.");
+
+            if (!isPrivileged && callerMember?.Id != targetMember.Id && targetMember.UserId != currentUserId)
+                throw new UnauthorizedAccessException("Bạn không có quyền đặt lớp thay cho hội viên khác.");
+
+            targetUserId = targetMember.UserId;
         }
 
         var res = await RegisterClassSessionAsync(request.ClassSessionId, targetUserId, cancellationToken);
@@ -634,15 +644,7 @@ public class ClassBookingService : IClassBookingService
 
         if (booking.Type == BookingType.PersonalTrainer)
         {
-            await _ptBookingService.CancelPTBookingAsync(bookingId, currentUserId, reason, cancellationToken);
-            return new CancelBookingResultDto
-            {
-                BookingId = bookingId,
-                Status = BookingStatus.Cancelled.ToString(),
-                IsRefunded = true,
-                Message = "Buổi tập PT đã được hủy thành công và hoàn lại lượt.",
-                PromotedWaitlist = false
-            };
+            return await _ptBookingService.CancelPTBookingAsync(bookingId, currentUserId, reason, cancellationToken);
         }
 
         return await CancelClassBookingAsync(bookingId, currentUserId, cancellationToken);
@@ -749,7 +751,7 @@ public class ClassBookingService : IClassBookingService
             if (eligibleMembership.Plan.MaxBookingsPerMonth > 0)
             {
                 var usedInMonth = await _bookingRepository.CountMonthlyClassBookingsUsedAsync(
-                    candidate.MemberId, sessionVnDateTime.Year, sessionVnDateTime.Month, ct);
+                    candidate.MemberId, sessionVnDateTime.Year, sessionVnDateTime.Month, eligibleMembership.Id, ct);
                 if (usedInMonth >= eligibleMembership.Plan.MaxBookingsPerMonth)
                     continue;
             }

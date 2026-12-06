@@ -19,6 +19,7 @@ import {
   StaffIssueCardModal,
 } from '../../../components/member-card';
 import { memberCardService, type MemberCardDto } from '../../../api/memberCard.service';
+import { subscribeRealtimeRefresh } from '../../../api/notificationsApi';
 import { userService } from '../../../api/user.service';
 import type { CardStatus } from '../../../types';
 
@@ -72,7 +73,10 @@ export function StaffMemberCardsScreen() {
   }, [toast]);
 
   useEffect(() => {
-    loadCards();
+    void loadCards();
+    return subscribeRealtimeRefresh(() => {
+      void loadCards();
+    });
   }, [loadCards]);
 
   // Mỗi hội viên lấy thẻ mới nhất (đã được sắp xếp từ backend) làm thẻ chính để hiển thị 1 dòng/hội viên
@@ -85,7 +89,7 @@ export function StaffMemberCardsScreen() {
 
   const term = q.trim().toLowerCase();
   const filteredRows = primaryCardsByMember.filter((c) => {
-    if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
+    if (statusFilter !== 'ALL' && (!c.cardCode || c.status !== statusFilter)) return false;
     if (!term) return true;
     return (
       c.memberName.toLowerCase().includes(term) ||
@@ -96,8 +100,9 @@ export function StaffMemberCardsScreen() {
     );
   });
 
+  const issuedCardsByMember = primaryCardsByMember.filter((c) => !!c.cardCode);
   const countByStatus = (st: CardStatus) =>
-    primaryCardsByMember.filter((c) => c.status === st).length;
+    issuedCardsByMember.filter((c) => c.status === st).length;
 
   const handleChangeStatus = async (
     card: MemberCardDto,
@@ -132,7 +137,7 @@ export function StaffMemberCardsScreen() {
         <StatCard
           icon={<CreditCard size={22} />}
           label="Tổng hội viên có thẻ"
-          value={primaryCardsByMember.length}
+          value={issuedCardsByMember.length}
           color="#7c5cff"
         />
         <StatCard
@@ -196,9 +201,9 @@ export function StaffMemberCardsScreen() {
           </thead>
           <tbody>
             {filteredRows.map((c) => {
-              const totalCardsCount = c.allCards?.length || 1;
+              const totalCardsCount = c.allCards ? c.allCards.length : (c.cardCode ? 1 : 0);
               return (
-                <tr key={c.id}>
+                <tr key={c.id || c.memberId}>
                   <td>
                     <div className="row" style={{ gap: 10 }}>
                       <Avatar user={{ fullName: c.memberName, avatarColor: '#7c5cff' }} size="sm" />
@@ -226,16 +231,20 @@ export function StaffMemberCardsScreen() {
                         background: 'var(--surface-2)',
                       }}
                     >
-                      {c.cardCode}
+                      {c.cardCode || 'Chưa cấp thẻ'}
                     </span>
                   </td>
 
                   <td>
-                    <Badge color={cardStatusMeta[c.status].color}>
-                      {c.status === 'ACTIVE' && 'ACTIVE · Hoạt động'}
-                      {c.status === 'LOCKED' && 'LOCKED · Tạm khóa'}
-                      {c.status === 'LOST' && 'LOST · Đã báo mất'}
-                    </Badge>
+                    {c.cardCode ? (
+                      <Badge color={cardStatusMeta[c.status].color}>
+                        {c.status === 'ACTIVE' && 'ACTIVE · Hoạt động'}
+                        {c.status === 'LOCKED' && 'LOCKED · Tạm khóa'}
+                        {c.status === 'LOST' && 'LOST · Đã báo mất'}
+                      </Badge>
+                    ) : (
+                      <Badge color="gray">CHƯA CÓ THẺ</Badge>
+                    )}
                   </td>
 
                   <td>
@@ -255,14 +264,16 @@ export function StaffMemberCardsScreen() {
 
                   <td style={{ textAlign: 'right' }}>
                     <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                      <button
-                        type="button"
-                        className="btn sm ghost"
-                        onClick={() => setViewingCard(c)}
-                        title="Xem mã QR & lịch sử thẻ"
-                      >
-                        <QrCode size={15} /> QR & Lịch sử
-                      </button>
+                      {c.cardCode && (
+                        <button
+                          type="button"
+                          className="btn sm ghost"
+                          onClick={() => setViewingCard(c)}
+                          title="Xem mã QR & lịch sử thẻ"
+                        >
+                          <QrCode size={15} /> QR & Lịch sử
+                        </button>
+                      )}
 
                       {c.cardCode && c.status === 'ACTIVE' && (
                         <button

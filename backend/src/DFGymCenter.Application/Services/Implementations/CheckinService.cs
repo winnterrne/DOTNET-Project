@@ -1,3 +1,4 @@
+using System.Data;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
@@ -108,7 +109,7 @@ public class CheckinService : ICheckinService
                 CardStatus = normalizedStatus,
                 PlanName = latestMs?.Plan?.Name,
                 MembershipStatus = latestMs?.Status.ToString().ToUpperInvariant(),
-                PlanEndDate = latestMs?.EndDate,
+                PlanEndDate = SchedulingHelpers.Utc(latestMs?.EndDate),
                 Message = isLost
                     ? $"Thẻ {card.CardCode} đã được báo MẤT (LOST) và vô hiệu hóa. Vui lòng liên hệ lễ tân để check-in thủ công hoặc cấp lại thẻ mới."
                     : $"Thẻ {card.CardCode} đang bị KHÓA ({normalizedStatus}) nên không thể quét cổng. Vui lòng liên hệ lễ tân để hỗ trợ."
@@ -202,6 +203,29 @@ public class CheckinService : ICheckinService
             };
         }
 
+        if (!card.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            var latestMs = card.Member.Memberships.OrderByDescending(m => m.EndDate).FirstOrDefault();
+            var normalizedStatus = card.Status.ToUpperInvariant();
+            var isLost = normalizedStatus == "LOST";
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = isLost ? "CARD_LOST" : "CARD_LOCKED",
+                MemberId = card.Member.Id,
+                MemberName = card.Member.User.FullName,
+                CardCode = card.CardCode,
+                CardStatus = normalizedStatus,
+                PlanName = latestMs?.Plan?.Name,
+                MembershipStatus = latestMs?.Status.ToString().ToUpperInvariant(),
+                PlanEndDate = SchedulingHelpers.Utc(latestMs?.EndDate),
+                Message = isLost
+                    ? $"Thẻ {card.CardCode} đã được báo MẤT (LOST) và vô hiệu hóa. Vui lòng liên hệ lễ tân."
+                    : $"Thẻ {card.CardCode} đang bị KHÓA ({normalizedStatus}) nên không thể check-out qua Kiosk."
+            };
+        }
+
         var openCheckin = await _checkinRepository.GetOpenCheckinByMemberIdAsync(card.MemberId, cancellationToken);
         if (openCheckin == null)
         {
@@ -217,6 +241,22 @@ public class CheckinService : ICheckinService
                 Message = "Hội viên chưa check-in hoặc đã check-out trước đó."
             };
         }
+
+        if (request.BranchId.HasValue && request.BranchId.Value != Guid.Empty && openCheckin.BranchId != request.BranchId.Value)
+        {
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = "WRONG_BRANCH",
+                MemberId = card.MemberId,
+                MemberName = card.Member.User.FullName,
+                CardCode = card.CardCode,
+                CardStatus = card.Status.ToUpperInvariant(),
+                Message = $"Hội viên đang có mặt tại {openCheckin.Branch?.Name ?? "chi nhánh khác"}. Vui lòng check-out đúng chi nhánh hoặc liên hệ lễ tân."
+            };
+        }
+
         var elapsedSeconds = (DateTime.UtcNow - SchedulingHelpers.Utc(openCheckin.CheckInAt)).TotalSeconds;
         if (elapsedSeconds < 30)
         {
@@ -418,15 +458,14 @@ public class CheckinService : ICheckinService
         Guid? overrideBranchId = null,
         CancellationToken cancellationToken = default)
     {
-        var staff = await _staffRepository.GetByUserIdWithBranchAsync(staffUserId, cancellationToken);
-        Branch? branch = null;
+        var (_, branch) = await ValidateOperatorAndBranchAsync(
+            staffUserId,
+            overrideBranchId,
+            requireBranch: false,
+            requireActiveBranch: false,
+            cancellationToken);
 
-        if (overrideBranchId.HasValue && overrideBranchId.Value != Guid.Empty)
-            branch = await _branchRepository.GetByIdAsync(overrideBranchId.Value, cancellationToken);
-        else if (staff != null)
-            branch = staff.Branch ?? await _branchRepository.GetByIdAsync(staff.BranchId, cancellationToken);
-        else
-            branch = (await _branchRepository.GetAllAsync(cancellationToken)).FirstOrDefault();
+        branch ??= (await _branchRepository.GetAllAsync(cancellationToken)).FirstOrDefault();
 
         if (branch == null)
             throw new NotFoundException("Không tìm thấy chi nhánh làm việc cho lễ tân.");
@@ -494,7 +533,16 @@ public class CheckinService : ICheckinService
 
             if (isFromPreviousDay || isPastCloseTimeToday)
             {
-                checkin.CheckOutAt = nowUtc;
+                var expectedCloseUtc = DateTime.SpecifyKind(
+                    checkInLocal.Date.Add(closeTime).Subtract(VietnamOffset),
+                    DateTimeKind.Utc);
+                var checkInUtc = SchedulingHelpers.Utc(checkin.CheckInAt);
+                if (expectedCloseUtc < checkInUtc)
+                {
+                    expectedCloseUtc = checkInUtc.AddMinutes(1);
+                }
+
+                checkin.CheckOutAt = isFromPreviousDay && expectedCloseUtc < nowUtc ? expectedCloseUtc : nowUtc;
                 checkin.IsAutoCheckout = true;
                 checkin.Note = string.IsNullOrWhiteSpace(checkin.Note)
                     ? $"Tự động check-out lúc {closeTime:hh\\:mm}"
@@ -611,119 +659,129 @@ public class CheckinService : ICheckinService
         string? note,
         CancellationToken cancellationToken)
     {
-        var nowUtc = DateTime.UtcNow;
-        var todayVn = nowUtc.Add(VietnamOffset).Date;
-        var primaryCard = card ?? member.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-            ?? member.MemberCards.FirstOrDefault();
-
-        if (member.User.Status == UserStatus.Locked)
+        return await _unitOfWork.ExecuteInTransactionAsync(async ct =>
         {
-            return BuildDenied(member, primaryCard, null, "USER_LOCKED",
-                "Tài khoản hội viên đang bị khóa (LOCKED). Không thể check-in.");
-        }
+            var nowUtc = DateTime.UtcNow;
+            var todayVn = nowUtc.Add(VietnamOffset).Date;
+            var primaryCard = card ?? member.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+                ?? member.MemberCards.FirstOrDefault();
 
-        var existingOpen = await _checkinRepository.GetOpenCheckinByMemberIdAsync(member.Id, cancellationToken);
-        if (existingOpen != null)
-        {
-            return BuildDenied(member, primaryCard, null, "ALREADY_CHECKED_IN",
-                $"Hội viên đang có mặt tại {existingOpen.Branch.Name} (vào lúc {SchedulingHelpers.Utc(existingOpen.CheckInAt).Add(VietnamOffset):HH:mm}). Vui lòng check-out trước.");
-        }
+            if (member.User.Status == UserStatus.Locked)
+            {
+                return BuildDenied(member, primaryCard, null, "USER_LOCKED",
+                    "Tài khoản hội viên đang bị khóa (LOCKED). Không thể check-in.");
+            }
 
-        var allMemberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(member.Id, cancellationToken);
-        var gymMemberships = allMemberships
-            .Where(m => m.Plan != null && !SchedulingHelpers.IsPtPlan(m.Plan.PlanType))
-            .ToList();
+            var existingOpen = await _checkinRepository.GetOpenCheckinByMemberIdAsync(member.Id, ct);
+            if (existingOpen != null)
+            {
+                return BuildDenied(member, primaryCard, null, "ALREADY_CHECKED_IN",
+                    $"Hội viên đang có mặt tại {existingOpen.Branch.Name} (vào lúc {SchedulingHelpers.Utc(existingOpen.CheckInAt).Add(VietnamOffset):HH:mm}). Vui lòng check-out trước.");
+            }
 
-        if (gymMemberships.Count == 0)
-        {
-            return BuildDenied(member, primaryCard, null, "NO_MEMBERSHIP",
-                "Hội viên chưa đăng ký gói tập nào. Vui lòng đăng ký gói tại quầy hoặc trên ứng dụng.");
-        }
+            var allMemberships = await _membershipRepository.GetByMemberIdWithPlanAndFreezeAsync(member.Id, ct);
+            var gymMemberships = allMemberships
+                .Where(m => m.Plan != null && !SchedulingHelpers.IsPtPlan(m.Plan.PlanType))
+                .ToList();
 
-        var currentMembership = gymMemberships.FirstOrDefault(m =>
-                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
-                m.StartDate.Date <= todayVn && m.EndDate.Date >= todayVn)
-            ?? gymMemberships.First();
+            if (gymMemberships.Count == 0)
+            {
+                return BuildDenied(member, primaryCard, null, "NO_MEMBERSHIP",
+                    "Hội viên chưa đăng ký gói tập nào. Vui lòng đăng ký gói tại quầy hoặc trên ứng dụng.");
+            }
 
-        var isFrozenToday = currentMembership.Status == MembershipStatus.Frozen
-            || currentMembership.FreezeRequests.Any(fr =>
-                fr.Status == FreezeRequestStatus.Approved &&
-                fr.FromDate.Date <= todayVn &&
-                fr.ToDate.Date >= todayVn);
+            var currentMembership = gymMemberships
+                .Where(m =>
+                    (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+                    ToVietnamDateOrDate(m.StartDate) <= todayVn &&
+                    ToVietnamDateOrDate(m.EndDate) >= todayVn)
+                .OrderByDescending(m => m.Status == MembershipStatus.Active)
+                .ThenByDescending(m => m.EndDate)
+                .FirstOrDefault()
+                ?? gymMemberships.First();
 
-        if (isFrozenToday)
-        {
-            return BuildDenied(member, primaryCard, currentMembership, "FROZEN",
-                $"Gói tập '{currentMembership.Plan.Name}' đang trong thời gian bảo lưu (Freeze). Không thể check-in.");
-        }
+            var isFrozenToday = currentMembership.Status == MembershipStatus.Frozen
+                || currentMembership.FreezeRequests.Any(fr =>
+                    fr.Status == FreezeRequestStatus.Approved &&
+                    ToVietnamDateOrDate(fr.FromDate) <= todayVn &&
+                    ToVietnamDateOrDate(fr.ToDate) >= todayVn);
 
-        if (currentMembership.Status != MembershipStatus.Active
-            || currentMembership.EndDate.Date < todayVn
-            || currentMembership.StartDate.Date > todayVn)
-        {
-            return BuildDenied(member, primaryCard, currentMembership, "EXPIRED",
-                $"Gói tập '{currentMembership.Plan.Name}' đã hết hạn hoặc chưa đến ngày kích hoạt (HSD: {currentMembership.EndDate:dd/MM/yyyy}).");
-        }
+            if (isFrozenToday)
+            {
+                return BuildDenied(member, primaryCard, currentMembership, "FROZEN",
+                    $"Gói tập '{currentMembership.Plan.Name}' đang trong thời gian bảo lưu (Freeze). Không thể check-in.");
+            }
 
-        var allowedBranch = currentMembership.Plan.IsAllBranches
-            || currentMembership.BranchId == branch.Id
-            || currentMembership.Plan.PlanBranches.Any(pb => pb.BranchId == branch.Id);
+            var startDateVn = ToVietnamDateOrDate(currentMembership.StartDate);
+            var endDateVn = ToVietnamDateOrDate(currentMembership.EndDate);
+            if (currentMembership.Status != MembershipStatus.Active
+                || endDateVn < todayVn
+                || startDateVn > todayVn)
+            {
+                return BuildDenied(member, primaryCard, currentMembership, "EXPIRED",
+                    $"Gói tập '{currentMembership.Plan.Name}' đã hết hạn hoặc chưa đến ngày kích hoạt (HSD: {endDateVn:dd/MM/yyyy}).");
+            }
 
-        if (!allowedBranch)
-        {
-            return BuildDenied(member, primaryCard, currentMembership, "WRONG_BRANCH",
-                $"Gói tập '{currentMembership.Plan.Name}' không hỗ trợ tập chéo tại {branch.Name}.");
-        }
+            var allowedBranch = currentMembership.Plan.IsAllBranches
+                || currentMembership.BranchId == branch.Id
+                || currentMembership.Plan.PlanBranches.Any(pb => pb.BranchId == branch.Id);
 
-        var eligibleBooking = await _bookingRepository.FindEligibleBookingForCheckinAsync(
-            member.Id, branch.Id, nowUtc, cancellationToken);
+            if (!allowedBranch)
+            {
+                return BuildDenied(member, primaryCard, currentMembership, "WRONG_BRANCH",
+                    $"Gói tập '{currentMembership.Plan.Name}' không hỗ trợ tập chéo tại {branch.Name}.");
+            }
 
-        string? attendedSummary = null;
-        if (eligibleBooking != null)
-        {
-            attendedSummary = eligibleBooking.Type == BookingType.Class && eligibleBooking.ClassSession != null
-                ? $"Lớp {eligibleBooking.ClassSession.GymClass.Name} ({SchedulingHelpers.Utc(eligibleBooking.ClassSession.StartAt).Add(VietnamOffset):HH:mm})"
-                : "Buổi tập PT 1-kèm-1";
-        }
+            var eligibleBooking = await _bookingRepository.FindEligibleBookingForCheckinAsync(
+                member.Id, branch.Id, nowUtc, ct);
 
-        // Bước E: Tạo bản ghi Checkin & lưu DB
-        var checkin = new Checkin
-        {
-            MemberId = member.Id,
-            BranchId = branch.Id,
-            CardId = card?.Id,
-            BookingId = eligibleBooking?.Id,
-            RecordedBy = recordedByStaffId,
-            Method = method,
-            Note = note,
-            CheckInAt = nowUtc,
-            IsAutoCheckout = false
-        };
+            string? attendedSummary = null;
+            if (eligibleBooking != null)
+            {
+                attendedSummary = eligibleBooking.Type == BookingType.Class && eligibleBooking.ClassSession != null
+                    ? $"Lớp {eligibleBooking.ClassSession.GymClass.Name} ({SchedulingHelpers.Utc(eligibleBooking.ClassSession.StartAt).Add(VietnamOffset):HH:mm})"
+                    : "Buổi tập PT 1-kèm-1";
+            }
 
-        await _checkinRepository.AddAsync(checkin, cancellationToken);
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+            // Bước E: Tạo bản ghi Checkin & lưu DB
+            var checkin = new Checkin
+            {
+                MemberId = member.Id,
+                BranchId = branch.Id,
+                CardId = card?.Id,
+                BookingId = eligibleBooking?.Id,
+                RecordedBy = recordedByStaffId,
+                Method = method,
+                Note = note,
+                CheckInAt = nowUtc,
+                IsAutoCheckout = false
+            };
 
-        var saved = await _checkinRepository.GetByIdWithDetailsAsync(checkin.Id, cancellationToken) ?? checkin;
-        var successMsg = attendedSummary != null
-            ? $"Check-in thành công! Đã ghi nhận vào cổng cho: {attendedSummary} (chờ HLV xác nhận điểm danh)."
-            : $"Check-in thành công tại {branch.Name}. Chúc bạn tập luyện hiệu quả!";
+            await _checkinRepository.AddAsync(checkin, ct);
+            await _unitOfWork.SaveChangesAsync(ct);
 
-        return new CheckinOperationResultDto
-        {
-            Allowed = true,
-            Action = "CHECK_IN",
-            Message = successMsg,
-            Checkin = MapToDto(saved),
-            MemberId = member.Id,
-            MemberName = member.User.FullName,
-            CardCode = primaryCard?.CardCode,
-            CardStatus = primaryCard?.Status.ToUpperInvariant(),
-            PlanName = currentMembership.Plan.Name,
-            MembershipStatus = currentMembership.Status.ToString().ToUpperInvariant(),
-            PlanEndDate = currentMembership.EndDate,
-            AutoAttendedBooking = eligibleBooking != null,
-            AttendedBookingSummary = attendedSummary
-        };
+            var saved = await _checkinRepository.GetByIdWithDetailsAsync(checkin.Id, ct) ?? checkin;
+            var successMsg = attendedSummary != null
+                ? $"Check-in thành công! Đã ghi nhận vào cổng cho: {attendedSummary} (chờ HLV xác nhận điểm danh)."
+                : $"Check-in thành công tại {branch.Name}. Chúc bạn tập luyện hiệu quả!";
+
+            return new CheckinOperationResultDto
+            {
+                Allowed = true,
+                Action = "CHECK_IN",
+                Message = successMsg,
+                Checkin = MapToDto(saved),
+                MemberId = member.Id,
+                MemberName = member.User.FullName,
+                CardCode = primaryCard?.CardCode,
+                CardStatus = primaryCard?.Status.ToUpperInvariant(),
+                PlanName = currentMembership.Plan.Name,
+                MembershipStatus = currentMembership.Status.ToString().ToUpperInvariant(),
+                PlanEndDate = SchedulingHelpers.Utc(currentMembership.EndDate),
+                AutoAttendedBooking = eligibleBooking != null,
+                AttendedBookingSummary = attendedSummary
+            };
+        }, IsolationLevel.Serializable, cancellationToken);
     }
 
     private async Task<CheckinOperationResultDto> CompleteCheckoutAsync(
@@ -767,7 +825,7 @@ public class CheckinService : ICheckinService
         CardStatus = card?.Status.ToUpperInvariant(),
         PlanName = membership?.Plan?.Name,
         MembershipStatus = membership?.Status.ToString().ToUpperInvariant(),
-        PlanEndDate = membership?.EndDate
+        PlanEndDate = SchedulingHelpers.Utc(membership?.EndDate)
     };
 
     private async Task<(User OperatorUser, Branch? Branch)> ValidateOperatorAndBranchAsync(
@@ -820,34 +878,39 @@ public class CheckinService : ICheckinService
     return (operatorUser, branch);
 }
 
+    private static DateTime ToVietnamDateOrDate(DateTime dt) =>
+        dt.TimeOfDay == TimeSpan.Zero ? dt.Date : SchedulingHelpers.ToVietnamDate(dt);
+
     private static CheckinDto MapToDto(Checkin c) => MapToDto(c, includeSensitive: true);
 
     private static CheckinDto MapToDto(Checkin c, bool includeSensitive)
     {
         int? durationMins = c.CheckOutAt.HasValue
-            ? (int)Math.Max(1, Math.Round((c.CheckOutAt.Value - c.CheckInAt).TotalMinutes))
+            ? (int)Math.Max(1, Math.Round((SchedulingHelpers.Utc(c.CheckOutAt.Value) - SchedulingHelpers.Utc(c.CheckInAt)).TotalMinutes))
             : null;
 
-        var activeCardCode = c.Card?.CardCode
-            ?? c.Member?.MemberCards?.FirstOrDefault(mc => mc.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))?.CardCode
-            ?? c.Member?.MemberCards?.FirstOrDefault()?.CardCode;
+        var activeCardCode = includeSensitive
+            ? c.Card?.CardCode
+                ?? c.Member?.MemberCards?.FirstOrDefault(mc => mc.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))?.CardCode
+                ?? c.Member?.MemberCards?.FirstOrDefault()?.CardCode
+            : null;
 
         return new CheckinDto
         {
             Id = c.Id,
-            MemberId = c.MemberId,
-            UserId = c.Member?.UserId ?? Guid.Empty,
-            MemberName = c.Member?.User?.FullName ?? string.Empty,
+            MemberId = includeSensitive ? c.MemberId : Guid.Empty,
+            UserId = includeSensitive ? (c.Member?.UserId ?? Guid.Empty) : Guid.Empty,
+            MemberName = includeSensitive ? (c.Member?.User?.FullName ?? string.Empty) : "Hội viên",
             MemberEmail = includeSensitive ? (c.Member?.User?.Email ?? string.Empty) : string.Empty,
             MemberPhone = includeSensitive ? c.Member?.User?.Phone : null,
             CardCode = activeCardCode,
             BranchId = c.BranchId,
             BranchName = c.Branch?.Name ?? string.Empty,
-            CardId = c.CardId,
+            CardId = includeSensitive ? c.CardId : null,
             BookingId = c.BookingId,
             AttendedClassName = c.Booking?.ClassSession?.GymClass?.Name,
-            RecordedBy = c.RecordedBy,
-            RecordedByName = c.Recorder?.User?.FullName,
+            RecordedBy = includeSensitive ? c.RecordedBy : null,
+            RecordedByName = includeSensitive ? c.Recorder?.User?.FullName : null,
             Method = c.Method.ToString(),
             Note = includeSensitive ? c.Note : null,
             CheckInAt = SchedulingHelpers.Utc(c.CheckInAt),

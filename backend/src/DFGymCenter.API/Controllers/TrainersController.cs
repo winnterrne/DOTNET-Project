@@ -25,7 +25,7 @@ public class TrainersController : ApiControllerBase
     [AllowAnonymous]
     public async Task<ActionResult<IEnumerable<TrainerDto>>> GetAll([FromQuery] Guid? branchId, CancellationToken cancellationToken)
     {
-        var trainers = await _trainerService.GetAllTrainersAsync(branchId, cancellationToken);
+        var trainers = await _trainerService.GetAllTrainersAsync(branchId, CanViewTrainerContact(), cancellationToken);
         return Ok(trainers);
     }
 
@@ -37,7 +37,7 @@ public class TrainersController : ApiControllerBase
     [AllowAnonymous]
     public async Task<ActionResult<TrainerDto>> GetById(Guid id, CancellationToken cancellationToken)
     {
-        var trainer = await _trainerService.GetTrainerByIdAsync(id, cancellationToken);
+        var trainer = await _trainerService.GetTrainerByIdAsync(id, CanViewTrainerContact(), cancellationToken);
         if (trainer == null) return NotFound(new { message = "Không tìm thấy Huấn luyện viên." });
         return Ok(trainer);
     }
@@ -195,8 +195,13 @@ public class TrainersController : ApiControllerBase
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized();
 
-        await _ptService.CancelPtBookingAsync(userId.Value, id, reason, cancellationToken);
-        return Ok(new { message = "Đã hủy lịch hẹn PT thành công và hoàn lại buổi tập vào gói của bạn." });
+        var result = await _ptService.CancelPtBookingAsync(userId.Value, id, reason, cancellationToken);
+        return Ok(new
+        {
+            refunded = result.IsRefunded,
+            status = result.Status,
+            message = result.Message
+        });
     }
 
     /// <summary>
@@ -258,6 +263,11 @@ public class TrainersController : ApiControllerBase
         await _ptService.CancelPtByTrainerAsync(userId.Value, id, request.Reason ?? "Huấn luyện viên bận đột xuất", cancellationToken);
         return Ok(new { message = "Đã hủy lịch hẹn PT và hoàn trả buổi tập cho hội viên." });
     }
+
+    private bool CanViewTrainerContact() =>
+        User.Identity?.IsAuthenticated == true
+        && (User.IsInRole("ADMIN") || User.IsInRole("Admin")
+            || User.IsInRole("STAFF") || User.IsInRole("Staff"));
 
     private Guid? GetCurrentUserId()
     {

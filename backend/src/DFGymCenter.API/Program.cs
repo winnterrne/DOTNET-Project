@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using DFGymCenter.API.BackgroundJobs;
 using DFGymCenter.API.Extensions;
 using DFGymCenter.API.Filters;
@@ -24,6 +27,10 @@ var geminiOptions = new GeminiOptions();
 builder.Configuration.GetSection(GeminiOptions.SectionName).Bind(geminiOptions);
 builder.Services.AddSingleton(geminiOptions);
 
+var paymentSecurityOptions = new PaymentSecurityOptions();
+builder.Configuration.GetSection(PaymentSecurityOptions.SectionName).Bind(paymentSecurityOptions);
+builder.Services.AddSingleton(paymentSecurityOptions);
+
 builder.Services.AddHttpClient();
 builder.Services.AddTransient(sp => sp.GetRequiredService<IHttpClientFactory>().CreateClient());
 builder.Services.AddApplicationServices();
@@ -44,7 +51,12 @@ builder.Services.AddAuthorization();
 
 // 3. Cấu hình Controllers, FluentValidation Filter, SignalR & OpenAPI
 builder.Services.AddScoped<ValidationActionFilter>();
-builder.Services.AddControllers(options => options.Filters.AddService<ValidationActionFilter>());
+builder.Services.AddControllers(options => options.Filters.AddService<ValidationActionFilter>())
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(new UtcDateTimeJsonConverter());
+        options.JsonSerializerOptions.Converters.Add(new NullableUtcDateTimeJsonConverter());
+    });
 builder.Services.AddSignalR();
 builder.Services.AddScoped<IRealtimeNotifier, SignalRRealtimeNotifier>();
 builder.Services.AddOpenApi();
@@ -98,7 +110,16 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference();
 }
 
-if (!app.Environment.IsDevelopment())
+var runningInContainer = string.Equals(
+    Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER"),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+var aspnetUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS") ?? string.Empty;
+var hasHttpsBinding = aspnetUrls
+    .Split(';', StringSplitOptions.RemoveEmptyEntries)
+    .Any(u => u.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+
+if (!app.Environment.IsDevelopment() && !runningInContainer && hasHttpsBinding)
 {
     app.UseHttpsRedirection();
 }
@@ -116,3 +137,64 @@ app.MapControllers();
 app.MapHub<NotificationHub>("/hubs/notifications");
 
 app.Run();
+
+internal sealed class UtcDateTimeJsonConverter : JsonConverter<DateTime>
+{
+    public override DateTime Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var raw = reader.GetString();
+        if (string.IsNullOrWhiteSpace(raw))
+            return default;
+
+        if (DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dto)
+            && (raw.EndsWith('Z') || raw.Contains('+') || (raw.Contains('T') && raw.IndexOf('-', raw.IndexOf('T')) > 0)))
+        {
+            return dto.UtcDateTime;
+        }
+
+        if (DateTime.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var dt))
+        {
+            return dt.Kind switch
+            {
+                DateTimeKind.Utc => dt,
+                DateTimeKind.Local => dt.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(dt, DateTimeKind.Utc)
+            };
+        }
+
+        return reader.GetDateTime();
+    }
+
+    public override void Write(Utf8JsonWriter writer, DateTime value, JsonSerializerOptions options)
+    {
+        var utc = value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
+        writer.WriteStringValue(utc.ToString("O", CultureInfo.InvariantCulture));
+    }
+}
+
+internal sealed class NullableUtcDateTimeJsonConverter : JsonConverter<DateTime?>
+{
+    private static readonly UtcDateTimeJsonConverter Inner = new();
+
+    public override DateTime? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.Null)
+            return null;
+        return Inner.Read(ref reader, typeof(DateTime), options);
+    }
+
+    public override void Write(Utf8JsonWriter writer, DateTime? value, JsonSerializerOptions options)
+    {
+        if (!value.HasValue)
+        {
+            writer.WriteNullValue();
+            return;
+        }
+        Inner.Write(writer, value.Value, options);
+    }
+}

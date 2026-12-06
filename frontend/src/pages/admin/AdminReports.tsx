@@ -80,7 +80,10 @@ export function AdminHome() {
   const churn = data?.churn ?? [];
   const curChurn = churn.at(-1) ?? { newMembers: 0, lost: 0, active: 0, rate: 0, label: '' };
   const lastChurn = churn.at(-2) ?? curChurn;
-  const totalPresent = (data?.branchPresences ?? []).reduce((a, b) => a + b.presentCount, 0);
+  const scopedPresences = (data?.branchPresences ?? []).filter(
+    (b) => branch === 'all' || b.branchId === branch,
+  );
+  const totalPresent = scopedPresences.reduce((a, b) => a + b.presentCount, 0);
   const daily14Total = (data?.dailyRevenue ?? []).reduce((a, d) => a + d.total, 0);
   const eqStatus = data?.equipmentStatus;
 
@@ -187,16 +190,20 @@ export function AdminHome() {
                 <span className="live-dot" />
               </div>
               <div className="col">
-                {data.branchPresences.map((b) => (
-                  <div key={b.branchId} className="list-item">
-                    <Building2 size={20} color="#a78bfa" />
-                    <div className="grow">
-                      <b>{b.branchName}</b>
-                      <div className="small dim">{b.operatingHours}</div>
+                {scopedPresences.length === 0 ? (
+                  <div className="small dim">Không có dữ liệu chi nhánh.</div>
+                ) : (
+                  scopedPresences.map((b) => (
+                    <div key={b.branchId} className="list-item">
+                      <Building2 size={20} color="#a78bfa" />
+                      <div className="grow">
+                        <b>{b.branchName}</b>
+                        <div className="small dim">{b.operatingHours}</div>
+                      </div>
+                      <div style={{ fontSize: 22, fontWeight: 800 }}>{b.presentCount}</div>
                     </div>
-                    <div style={{ fontSize: 22, fontWeight: 800 }}>{b.presentCount}</div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
               <div className="divider" />
               <h3 className="mb16">Cơ cấu gói đang hoạt động</h3>
@@ -281,32 +288,40 @@ export function AdminHome() {
             <div className="card">
               <div className="card-head"><h2><CalendarDays size={18} /> Top lớp học (tỷ lệ lấp đầy)</h2></div>
               <div className="col">
-                {[...data.classes].sort((a, b) => b.fillRate - a.fillRate).slice(0, 5).map((x, idx) => (
-                  <div key={x.classId}>
-                    <div className="row between small">
-                      <span><b>{x.className}</b> <span className="dim">· {x.branchName}</span></span>
-                      <span className="bold">{x.fillRate}%</span>
+                {data.classes.length === 0 ? (
+                  <div className="small dim">Chưa có dữ liệu lớp học trong khoảng thời gian này.</div>
+                ) : (
+                  [...data.classes].sort((a, b) => b.fillRate - a.fillRate).slice(0, 5).map((x, idx) => (
+                    <div key={x.classId}>
+                      <div className="row between small">
+                        <span><b>{x.className}</b> <span className="dim">· {x.branchName}</span></span>
+                        <span className="bold">{x.fillRate}%</span>
+                      </div>
+                      <div className="mt8" style={{ marginTop: 4 }}>
+                        <Progress value={x.fillRate} color={PALETTE[idx % PALETTE.length]} />
+                      </div>
                     </div>
-                    <div className="mt8" style={{ marginTop: 4 }}>
-                      <Progress value={x.fillRate} color={PALETTE[idx % PALETTE.length]} />
-                    </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
 
             <div className="card">
               <div className="card-head"><h2><DollarSign size={18} /> Giao dịch gần đây</h2></div>
               <div className="col">
-                {data.recentPayments.map((p) => (
-                  <div className="list-item" key={p.id}>
-                    <div className="grow" style={{ minWidth: 0 }}>
-                      <b>{p.memberName}</b>
-                      <div className="small dim">{p.description} · {fmtDateTime(p.createdAt)}</div>
+                {data.recentPayments.length === 0 ? (
+                  <div className="small dim">Chưa có giao dịch nào gần đây.</div>
+                ) : (
+                  data.recentPayments.map((p) => (
+                    <div className="list-item" key={p.id}>
+                      <div className="grow" style={{ minWidth: 0 }}>
+                        <b>{p.memberName}</b>
+                        <div className="small dim">{p.description} · {fmtDateTime(p.createdAt)}</div>
+                      </div>
+                      <b style={{ color: '#5ef0a0' }}>+{fmtMoneyShort(p.amount)}</b>
                     </div>
-                    <b style={{ color: '#5ef0a0' }}>+{fmtMoneyShort(p.amount)}</b>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>
@@ -624,7 +639,14 @@ export function AdminReports() {
                 <div className="grid g4 mb16">
                   <StatCard icon={<Activity size={22} />} label="Check-in hôm nay" value={data.todayCheckinCount} color="#7c5cff" />
                   <StatCard icon={<CalendarDays size={22} />} label="Check-in tháng này" value={data.visits.at(-1)?.count ?? 0} color="#ffb020" />
-                  <StatCard icon={<Building2 size={22} />} label="Đang tập hiện tại" value={data.branchPresences.reduce((a, b) => a + b.presentCount, 0)} color="#00d1b2" />
+                  <StatCard
+                    icon={<Building2 size={22} />}
+                    label="Đang tập hiện tại"
+                    value={data.branchPresences
+                      .filter((b) => branch === 'all' || b.branchId === branch)
+                      .reduce((a, b) => a + b.presentCount, 0)}
+                    color="#00d1b2"
+                  />
                   <StatCard
                     icon={<Wrench size={22} />}
                     label="Thiết bị sẵn sàng"
@@ -742,23 +764,27 @@ export function AdminReports() {
                 <table>
                   <thead><tr><th>Lớp</th><th>Chi nhánh</th><th>HLV</th><th>Buổi đã dạy</th><th>Lấp đầy</th><th>Tham gia</th><th>Lượt chờ</th><th>Đánh giá</th></tr></thead>
                   <tbody>
-                    {data.classes.map((x, idx) => (
-                      <tr key={x.classId}>
-                        <td><b>{x.className}</b></td>
-                        <td className="small">{x.branchName}</td>
-                        <td className="small">{x.trainerName}</td>
-                        <td>{x.sessions}</td>
-                        <td style={{ minWidth: 120 }}>
-                          <div className="row small">
-                            <div className="grow"><Progress value={x.fillRate} color={PALETTE[idx % PALETTE.length]} /></div>
-                            {x.fillRate}%
-                          </div>
-                        </td>
-                        <td>{x.attendanceRate}%</td>
-                        <td>{x.waitlisted}</td>
-                        <td><div className="row small"><Stars value={x.rating} size={12} />{x.rating ? x.rating.toFixed(1) : '—'} ({x.reviewCount})</div></td>
-                      </tr>
-                    ))}
+                    {data.classes.length === 0 ? (
+                      <tr><td colSpan={8} className="small dim" style={{ textAlign: 'center', padding: 18 }}>Chưa có dữ liệu lớp học trong phạm vi lọc.</td></tr>
+                    ) : (
+                      data.classes.map((x, idx) => (
+                        <tr key={x.classId}>
+                          <td><b>{x.className}</b></td>
+                          <td className="small">{x.branchName}</td>
+                          <td className="small">{x.trainerName}</td>
+                          <td>{x.sessions}</td>
+                          <td style={{ minWidth: 120 }}>
+                            <div className="row small">
+                              <div className="grow"><Progress value={x.fillRate} color={PALETTE[idx % PALETTE.length]} /></div>
+                              {x.fillRate}%
+                            </div>
+                          </td>
+                          <td>{x.attendanceRate}%</td>
+                          <td>{x.waitlisted}</td>
+                          <td><div className="row small"><Stars value={x.rating} size={12} />{x.rating ? x.rating.toFixed(1) : '—'} ({x.reviewCount})</div></td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -787,16 +813,20 @@ export function AdminReports() {
                 <table>
                   <thead><tr><th>Huấn luyện viên</th><th>PT hoàn thành</th><th>PT vắng</th><th>Từ chối/Hủy</th><th>Buổi lớp nhóm</th><th>Đánh giá</th></tr></thead>
                   <tbody>
-                    {[...data.trainers].sort((a, b) => b.rating - a.rating).map((x) => (
-                      <tr key={x.trainerId}>
-                        <td><b>{x.fullName}</b></td>
-                        <td>{x.ptCompleted}</td>
-                        <td>{x.ptNoShow}</td>
-                        <td>{x.ptRejected}</td>
-                        <td>{x.classSessions}</td>
-                        <td><div className="row small"><Stars value={x.rating} size={12} /><b>{x.rating ? x.rating.toFixed(2) : '—'}</b> ({x.reviewCount})</div></td>
-                      </tr>
-                    ))}
+                    {data.trainers.length === 0 ? (
+                      <tr><td colSpan={6} className="small dim" style={{ textAlign: 'center', padding: 18 }}>Chưa có dữ liệu HLV trong phạm vi lọc.</td></tr>
+                    ) : (
+                      [...data.trainers].sort((a, b) => b.rating - a.rating).map((x) => (
+                        <tr key={x.trainerId}>
+                          <td><b>{x.fullName}</b></td>
+                          <td>{x.ptCompleted}</td>
+                          <td>{x.ptNoShow}</td>
+                          <td>{x.ptRejected}</td>
+                          <td>{x.classSessions}</td>
+                          <td><div className="row small"><Stars value={x.rating} size={12} /><b>{x.rating ? x.rating.toFixed(2) : '—'}</b> ({x.reviewCount})</div></td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>

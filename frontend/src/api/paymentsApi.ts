@@ -1,7 +1,7 @@
 import { request } from './apiClient';
 import type { BackendMembershipStatus } from './membershipsApi';
 
-export type BackendPaymentStatus = 1 | 2 | 3 | 4; // 1: Pending, 2: Completed, 3: Failed, 4: Refunded
+export type BackendPaymentStatus = 'Pending' | 'Completed' | 'Failed' | 'Refunded' | string;
 
 export interface BackendPayment {
   id: string;

@@ -25,12 +25,12 @@ public class GymRulesController : ApiControllerBase
         [FromQuery] bool includeInactive = false,
         CancellationToken ct = default)
     {
-        var canSeeInactive = includeInactive && User.IsInRole("Admin");
+        var canSeeInactive = includeInactive && (User.IsInRole("ADMIN") || User.IsInRole("Admin"));
         return Ok(await _ruleService.GetRulesAsync(branchId, canSeeInactive, ct));
     }
 
     [HttpPost]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymRuleDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<GymRuleDto>> CreateRule([FromBody] CreateGymRuleDto dto, CancellationToken ct)
     {
@@ -43,7 +43,7 @@ public class GymRulesController : ApiControllerBase
     }
 
     [HttpPut("{id:guid}")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymRuleDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<GymRuleDto>> UpdateRule(Guid id, [FromBody] UpdateGymRuleDto dto, CancellationToken ct)
     {
@@ -51,7 +51,7 @@ public class GymRulesController : ApiControllerBase
     }
 
     [HttpDelete("{id:guid}")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<IActionResult> DeleteRule(Guid id, CancellationToken ct)
     {

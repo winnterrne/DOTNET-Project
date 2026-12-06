@@ -134,10 +134,13 @@ public class ClassesController : ApiControllerBase
     {
         var userId = GetCurrentUserId();
         var detail = await _gymClassService.GetSessionDetailAsync(sessionId, userId, cancellationToken);
-        var canViewRoster = User.IsInRole("ADMIN") || User.IsInRole("Admin")
-            || User.IsInRole("STAFF") || User.IsInRole("Staff")
-            || User.IsInRole("TRAINER") || User.IsInRole("Trainer");
-        if (!canViewRoster)
+        var isAdminOrStaff = User.IsInRole("ADMIN") || User.IsInRole("Admin")
+            || User.IsInRole("STAFF") || User.IsInRole("Staff");
+        var isAssignedTrainer = (User.IsInRole("TRAINER") || User.IsInRole("Trainer"))
+            && userId.HasValue
+            && detail.TrainerUserId == userId.Value;
+
+        if (!isAdminOrStaff && !isAssignedTrainer)
         {
             detail.Roster.Clear();
             detail.Waitlist.Clear();

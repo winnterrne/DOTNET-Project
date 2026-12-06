@@ -312,22 +312,30 @@ function Scanner({
     [scanMode, apiMode, activeCheckins, db],
   );
 
-  const run = async (mode: 'in' | 'out', c = code) => {
+  const run = async (mode: 'in' | 'out', c = code, allowAutoFallback = false) => {
     const trimmed = c.trim();
     if (!trimmed || busy) return;
 
     if (apiMode) {
       setBusy(true);
       try {
-        const apiRes = mode === 'in'
+        let apiRes = mode === 'in'
           ? await checkinsApi.checkInByCard(trimmed, branchId, 'QR')
-          : await checkinsApi.checkOutByCard(trimmed);
+          : await checkinsApi.checkOutByCard(trimmed, branchId);
+
+        if (mode === 'in' && allowAutoFallback && !apiRes.allowed && apiRes.denyCode === 'ALREADY_CHECKED_IN') {
+          apiRes = await checkinsApi.checkOutByCard(trimmed, branchId);
+        }
 
         setRes({
           ok: apiRes.allowed,
           title: apiRes.allowed
             ? (apiRes.action === 'CHECK_OUT' ? 'Check-out thành công' : 'Check-in thành công')
-            : (mode === 'out' ? 'Từ chối check-out' : 'Từ chối check-in'),
+            : (apiRes.action === 'DENIED' && apiRes.denyCode === 'NO_OPEN_CHECKIN'
+                ? 'Từ chối check-out'
+                : mode === 'out'
+                  ? 'Từ chối check-out'
+                  : 'Từ chối check-in'),
           msg: apiRes.message,
           apiResult: apiRes,
         });
@@ -365,7 +373,7 @@ function Scanner({
     const trimmed = decodedText.trim();
     if (!trimmed) return;
     setCameraErr(null);
-    void run(resolveModeForCode(trimmed), trimmed);
+    void run(resolveModeForCode(trimmed), trimmed, scanMode === 'auto');
   };
 
   const handleUploadQrFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -377,7 +385,7 @@ function Scanner({
       const trimmed = decoded.trim();
       if (!trimmed) throw new Error('Empty QR');
       setCameraErr(null);
-      await run(resolveModeForCode(trimmed), trimmed);
+      await run(resolveModeForCode(trimmed), trimmed, scanMode === 'auto');
     } catch {
       toast('Không tìm thấy mã QR hợp lệ trong ảnh.', 'error');
     }
@@ -461,7 +469,7 @@ function Scanner({
           </div>
         )}
         <div className="scanner-input-row mt16">
-          <input ref={inputRef} className="input grow" placeholder="Mã thẻ hoặc quét USB QR (VD: DF-1001)" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run(resolveModeForCode(code))} id="scan-code" />
+          <input ref={inputRef} className="input grow" placeholder="Mã thẻ hoặc quét USB QR (VD: DF-1001)" value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run(resolveModeForCode(code), code, scanMode === 'auto')} id="scan-code" />
           <div className="scanner-input-actions">
             <button className="btn success" disabled={busy} onClick={() => run('in')} id="scan-in"><LogIn size={16} /> Vào</button>
             <button className="btn" disabled={busy} onClick={() => run('out')} id="scan-out"><LogOut size={16} /> Ra</button>
@@ -479,7 +487,7 @@ function Scanner({
                   <button
                     key={item.code}
                     className="chip"
-                    onClick={() => run(isOpen ? 'out' : 'in', item.code)}
+                    onClick={() => run(resolveModeForCode(item.code), item.code, scanMode === 'auto')}
                     title={item.name}
                   >
                     {item.code} · {item.name.split(' ').at(-1)} {isOpen ? '(Ra)' : ''}
@@ -672,18 +680,11 @@ export function Kiosk() {
   const [br, setBr] = useState(db.branches[0]?.id ?? '');
   const [activeList, setActiveList] = useState<ApiCheckinDto[]>([]);
 
-  const loadKiosk = useCallback(async (selectedBranchId?: string) => {
+  const loadKiosk = useCallback(async () => {
     try {
       const brList = await branchesApi.getAll();
       setBranches(brList);
-      const targetId = selectedBranchId && brList.some((b) => b.id === selectedBranchId)
-        ? selectedBranchId
-        : brList[0]?.id ?? '';
-      if (targetId) {
-        setBr(targetId);
-        const active = await checkinsApi.getActive(targetId);
-        setActiveList(active);
-      }
+      setBr((prev) => (prev && brList.some((b) => b.id === prev) ? prev : brList[0]?.id ?? ''));
       setApiMode(true);
     } catch (err) {
       if (isApiNetworkError(err)) setApiMode(false);
@@ -691,12 +692,18 @@ export function Kiosk() {
   }, []);
 
   useEffect(() => {
-    loadKiosk();
+    void loadKiosk();
   }, [loadKiosk]);
 
   useEffect(() => {
     if (!apiMode || !br) return;
-    checkinsApi.getActive(br).then(setActiveList).catch(() => {});
+    let active = true;
+    checkinsApi.getActive(br).then((list) => {
+      if (active) setActiveList(list);
+    }).catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [apiMode, br]);
 
   const curApiBr = branches.find((b) => b.id === br);
@@ -2012,7 +2019,14 @@ export function StaffMembers() {
   }, [toast]);
 
   useEffect(() => {
-    loadMembers(q);
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) void loadMembers(q);
+    }, 250);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [loadMembers, q]);
 
   const term = q.trim().toLowerCase();
@@ -2272,6 +2286,8 @@ function MemberFormModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { user } = useApp();
+  const isAdmin = user?.role === 'admin';
   const [f, setF] = useState({
     fullName: member?.fullName ?? '',
     email: member?.email ?? '',
@@ -2285,6 +2301,15 @@ function MemberFormModal({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
+  const generateTempPassword = () => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+    let pwd = '';
+    for (let i = 0; i < 8; i++) {
+      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    setF((prev) => ({ ...prev, password: pwd }));
+  };
+
   const save = async () => {
     setErr('');
     if (!f.fullName.trim()) {
@@ -2295,8 +2320,8 @@ function MemberFormModal({
       setErr('Vui lòng nhập email hội viên.');
       return;
     }
-    if (mode === 'create' && f.password.trim() && f.password.trim().length < 6) {
-      setErr('Mật khẩu phải có ít nhất 6 ký tự.');
+    if (mode === 'create' && f.password.trim().length < 6) {
+      setErr('Vui lòng nhập mật khẩu khởi tạo (tối thiểu 6 ký tự).');
       return;
     }
 
@@ -2307,7 +2332,7 @@ function MemberFormModal({
           fullName: f.fullName.trim(),
           email: f.email.trim(),
           phone: f.phone.trim() || undefined,
-          password: f.password.trim() || undefined,
+          password: f.password.trim(),
           gender: f.gender || undefined,
           dateOfBirth: f.dateOfBirth || undefined,
           address: f.address.trim() || undefined,
@@ -2321,7 +2346,7 @@ function MemberFormModal({
           gender: f.gender || undefined,
           dateOfBirth: f.dateOfBirth || null,
           address: f.address.trim() || undefined,
-          userStatus: f.userStatus,
+          ...(isAdmin ? { userStatus: f.userStatus } : {}),
         };
         await userService.updateMember(member.id, payload);
       }
@@ -2362,10 +2387,13 @@ function MemberFormModal({
         </div>
         {mode === 'create' ? (
           <div className="field full">
-            <label>Mật khẩu khởi tạo</label>
-            <input className="input" type="password" placeholder="Để trống sẽ dùng mặc định 123456" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} id="member-form-password" />
+            <label>Mật khẩu khởi tạo *</label>
+            <div className="row" style={{ gap: 8 }}>
+              <input className="input grow" type="text" placeholder="Nhập mật khẩu (tối thiểu 6 ký tự)" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} id="member-form-password" />
+              <button type="button" className="btn sm" onClick={generateTempPassword}>Tạo ngẫu nhiên</button>
+            </div>
           </div>
-        ) : (
+        ) : isAdmin ? (
           <div className="field full">
             <label>Trạng thái tài khoản</label>
             <select className="input" value={f.userStatus} onChange={(e) => setF({ ...f, userStatus: e.target.value as 'ACTIVE' | 'LOCKED' })} id="member-form-status">
@@ -2373,7 +2401,7 @@ function MemberFormModal({
               <option value="LOCKED">LOCKED (Tạm khóa)</option>
             </select>
           </div>
-        )}
+        ) : null}
         <div className="field">
           <label>Giới tính</label>
           <select className="input" value={f.gender} onChange={(e) => setF({ ...f, gender: e.target.value })} id="member-form-gender">

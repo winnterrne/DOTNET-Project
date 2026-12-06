@@ -9,7 +9,6 @@ export function AccountPage() {
   const { user, updateCurrentUser, toast } = useApp();
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [phone, setPhone] = useState(user?.phone || '');
-  const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
   const [pw, setPw] = useState({ old: '', n1: '', n2: '' });
   const [saving, setSaving] = useState(false);
 
@@ -20,13 +19,11 @@ export function AccountPage() {
     }
     setSaving(true);
     try {
-      const trimmedAvatar = avatarUrl.trim();
       await userService.updateMe({
         fullName: fullName.trim(),
         phone: phone.trim(),
-        avatarUrl: trimmedAvatar,
       });
-      updateCurrentUser({ fullName: fullName.trim(), phone: phone.trim(), avatarUrl: trimmedAvatar || undefined });
+      updateCurrentUser({ fullName: fullName.trim(), phone: phone.trim() });
       toast('Đã lưu thông tin tài khoản', 'success');
     } catch (e) {
       toast((e as Error).message, 'error');
@@ -123,15 +120,6 @@ export function AccountPage() {
             <div className="field">
               <label>Vai trò hệ thống</label>
               <input className="input" value={roleLabel[user.role][0]} disabled />
-            </div>
-            <div className="field full">
-              <label>Ảnh đại diện (Avatar URL)</label>
-              <input
-                className="input"
-                placeholder="https://example.com/avatar.jpg"
-                value={avatarUrl}
-                onChange={(e) => setAvatarUrl(e.target.value)}
-              />
             </div>
             {user.branchName && (
               <div className="field full">

@@ -47,6 +47,10 @@ public class CheckinConfiguration : IEntityTypeConfiguration<Checkin>
             .HasColumnName("Is_Auto_Checkout")
             .HasDefaultValue(false);
 
+        builder.HasIndex(c => c.MemberId)
+            .IsUnique()
+            .HasFilter("\"Check_Out_At\" IS NULL");
+
         builder.HasOne(c => c.Member)
             .WithMany(m => m.Checkins)
             .HasForeignKey(c => c.MemberId)

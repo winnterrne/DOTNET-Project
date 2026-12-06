@@ -38,7 +38,7 @@ public interface IClassBookingService
         CancellationToken cancellationToken = default);
 
     // DOTNET legacy compatibility endpoints
-    Task<BookingResultDto> BookClassAsync(ClassBookingRequest request, Guid currentUserId, CancellationToken cancellationToken = default);
+    Task<BookingResultDto> BookClassAsync(ClassBookingRequest request, Guid currentUserId, string callerRole = "MEMBER", CancellationToken cancellationToken = default);
     Task<CancelBookingResultDto> CancelBookingAsync(Guid bookingId, Guid currentUserId, string? reason = null, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MyScheduleItemDto>> GetMySchedulesAsync(Guid currentUserId, DateTime? fromDate = null, DateTime? toDate = null, CancellationToken cancellationToken = default);
 }

@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useNavigate, Navigate } from 'react-router-dom';
 import { Mail, Lock, User as UserIcon, Phone, Zap, ArrowRight, ScanLine, Dumbbell, CalendarCheck, TrendingUp } from 'lucide-react';
 import { useApp, mapApiUserToAppUser } from '../store/AppContext';
 import { homeOf } from '../components/Layout';
 import { Badge } from '../components/ui';
 import { authService } from '../api/auth.service';
-import { branchesApi } from '../api/branchesApi';
 import { isApiNetworkError } from '../api/apiClient';
 import hero from '../assets/gym-hero.jpg';
 
@@ -182,13 +181,8 @@ export function StaffAdminLogin() {
 export function Register() {
   const { user, login, toast } = useApp();
   const nav = useNavigate();
-  const [branchOptions, setBranchOptions] = useState<{ id: string; name: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [f, setF] = useState({
-    role: 'member' as 'member' | 'trainer',
-    branchId: '',
-    specialty: 'Gym, HIIT, Cardio',
-    experienceYears: 2,
     fullName: '',
     email: '',
     phone: '',
@@ -198,31 +192,13 @@ export function Register() {
     dob: '2000-01-01',
   });
 
-  useEffect(() => {
-    branchesApi
-      .getAll()
-      .then((list) => {
-        if (list.length > 0) {
-          setBranchOptions(list.map((b) => ({ id: b.id, name: b.name })));
-          setF((prev) => ({
-            ...prev,
-            branchId: list.some((b) => b.id === prev.branchId) ? prev.branchId : list[0].id,
-          }));
-        }
-      })
-      .catch(() => {
-        toast('Không tải được danh sách chi nhánh từ máy chủ Backend API.', 'error');
-      });
-  }, [toast]);
-
   if (user) return <Navigate to={homeOf(user.role)} replace />;
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
-    setF({ ...f, [k]: k === 'experienceYears' ? +e.target.value : e.target.value });
+    setF({ ...f, [k]: e.target.value });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (f.password !== f.confirm) return toast('Mật khẩu xác nhận không khớp', 'error');
-    if (f.role === 'trainer' && !f.branchId) return toast('Huấn luyện viên bắt buộc phải chọn Chi nhánh!', 'error');
     setSubmitting(true);
     try {
       const res = await authService.register({
@@ -230,17 +206,14 @@ export function Register() {
         fullName: f.fullName.trim(),
         password: f.password,
         phone: f.phone.trim(),
-        role: f.role === 'trainer' ? 'TRAINER' : 'MEMBER',
-        branchId: f.role === 'trainer' ? f.branchId : undefined,
+        role: 'MEMBER',
         gender: f.gender,
         dateOfBirth: f.dob,
-        specialty: f.role === 'trainer' ? f.specialty : undefined,
-        experienceYears: f.role === 'trainer' ? f.experienceYears : undefined,
       });
       const mapped = mapApiUserToAppUser(res.user);
       login(mapped);
       toast('Đăng ký thành công!');
-      nav(mapped.role === 'trainer' ? '/trainer/profile' : '/member/profile');
+      nav('/member/profile');
     } catch (err) {
       toast(
         isApiNetworkError(err)
@@ -258,54 +231,14 @@ export function Register() {
       <Hero />
       <div className="auth-form">
         <form className="auth-box" onSubmit={submit}>
-          <h1>{f.role === 'trainer' ? 'Đăng ký Huấn luyện viên (PT)' : 'Tạo tài khoản Hội viên mới'}</h1>
+          <h1>Tạo tài khoản Hội viên mới</h1>
           <p className="muted mt8">
-            {f.role === 'trainer'
-              ? 'Gia nhập đội ngũ Huấn luyện viên chuyên môn cao tại chuỗi phòng gym DFGymCenter.'
-              : 'Đăng ký tài khoản để bắt đầu trải nghiệm tập luyện và các tiện ích tại phòng gym.'}
+            Đăng ký tài khoản để bắt đầu trải nghiệm tập luyện và các tiện ích tại phòng gym.
           </p>
+          <div className="small muted mt8">
+            Bạn là Huấn luyện viên (PT) hoặc Lễ tân? Vui lòng liên hệ Quản trị viên để được cấp tài khoản.
+          </div>
           <div className="form-grid mt24">
-            <div className="field full">
-              <label>Loại tài khoản đăng ký</label>
-              <div className="chips">
-                <button
-                  type="button"
-                  className={`chip ${f.role === 'member' ? 'on' : ''}`}
-                  onClick={() => setF({ ...f, role: 'member' })}
-                  id="reg-role-member"
-                >
-                  Hội viên (MEMBER)
-                </button>
-                <button
-                  type="button"
-                  className={`chip ${f.role === 'trainer' ? 'on' : ''}`}
-                  onClick={() => setF({ ...f, role: 'trainer', branchId: f.branchId || branchOptions[0]?.id || '' })}
-                  id="reg-role-trainer"
-                >
-                  Huấn luyện viên (TRAINER)
-                </button>
-              </div>
-            </div>
-            {f.role === 'trainer' && (
-              <>
-                <div className="field full">
-                  <label>Chi nhánh làm việc chính (Bắt buộc) *</label>
-                  <select className="input" value={f.branchId} onChange={set('branchId')} required id="reg-branch">
-                    {branchOptions.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="field">
-                  <label>Chuyên môn đào tạo</label>
-                  <input className="input" value={f.specialty} onChange={set('specialty')} placeholder="Gym, Yoga, HIIT, Boxing..." />
-                </div>
-                <div className="field">
-                  <label>Số năm kinh nghiệm</label>
-                  <input type="number" min={0} className="input" value={f.experienceYears} onChange={set('experienceYears')} />
-                </div>
-              </>
-            )}
             <div className="field full"><label>Họ và tên</label><div className="input-icon"><UserIcon size={17} /><input id="reg-name" className="input" value={f.fullName} onChange={set('fullName')} required placeholder="Nguyễn Văn A" /></div></div>
             <div className="field"><label>Email đăng nhập</label><div className="input-icon"><Mail size={17} /><input id="reg-email" type="email" className="input" value={f.email} onChange={set('email')} required placeholder="example@email.com" /></div></div>
             <div className="field"><label>Số điện thoại</label><div className="input-icon"><Phone size={17} /><input id="reg-phone" className="input" value={f.phone} onChange={set('phone')} required pattern="0[0-9]{9}" title="10 chữ số, bắt đầu bằng 0" placeholder="0901234567" /></div></div>
@@ -315,7 +248,7 @@ export function Register() {
             <div className="field"><label>Xác nhận mật khẩu</label><input id="reg-confirm" type="password" className="input" value={f.confirm} onChange={set('confirm')} required placeholder="Nhập lại mật khẩu" /></div>
           </div>
           <button className="btn primary lg block mt24" id="reg-submit" disabled={submitting}>
-            {submitting ? 'Đang đăng ký...' : <>{f.role === 'trainer' ? 'Đăng ký Huấn luyện viên' : 'Đăng ký Hội viên'} <ArrowRight size={18} /></>}
+            {submitting ? 'Đang đăng ký...' : <>Đăng ký Hội viên <ArrowRight size={18} /></>}
           </button>
           <p className="muted mt16" style={{ textAlign: 'center' }}>Đã có tài khoản? <Link to="/login" className="grad-text bold">Đăng nhập</Link></p>
         </form>
