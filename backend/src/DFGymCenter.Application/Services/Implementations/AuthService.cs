@@ -104,14 +104,7 @@ public class AuthService : IAuthService
             throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
         }
 
-        var userName = !string.IsNullOrWhiteSpace(request.UserName)
-            ? request.UserName.Trim()
-            : email.Split('@')[0];
-
-        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
-        {
-            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
-        }
+        var userName = await GenerateUniqueUserNameAsync(request.UserName, email, cancellationToken);
 
         var user = new User
         {
@@ -313,14 +306,7 @@ public class AuthService : IAuthService
             }
         }
 
-        var userName = !string.IsNullOrWhiteSpace(request.UserName)
-            ? request.UserName.Trim()
-            : email.Split('@')[0];
-
-        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
-        {
-            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
-        }
+        var userName = await GenerateUniqueUserNameAsync(request.UserName, email, cancellationToken);
 
         var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password;
 
@@ -715,6 +701,140 @@ public class AuthService : IAuthService
         return MapToMemberDto(member);
     }
 
+    public async Task<MemberDto> GetMemberByIdAsync(Guid idOrUserId, CancellationToken cancellationToken = default)
+    {
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(idOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {idOrUserId}");
+
+        return MapToMemberDto(member);
+    }
+
+    public async Task<MemberDto> CreateMemberAsync(CreateMemberRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Họ và tên hội viên không được để trống.");
+
+        if (string.IsNullOrWhiteSpace(request.Email))
+            throw new ValidationException("Email hội viên không được để trống.");
+
+        var email = request.Email.Trim().ToLowerInvariant();
+        if (await _userRepository.EmailExistsAsync(email, cancellationToken))
+            throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
+
+        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password.Trim();
+        if (rawPassword.Length < 6)
+            throw new ValidationException("Mật khẩu phải có ít nhất 6 ký tự.");
+
+        var userName = await GenerateUniqueUserNameAsync(null, email, cancellationToken);
+
+        var user = new User
+        {
+            Email = email,
+            UserName = userName,
+            FullName = request.FullName.Trim(),
+            PasswordHash = _tokenService.HashPassword(rawPassword),
+            Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+            Role = UserRole.Member,
+            Status = UserStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
+        var dobUtc = request.DateOfBirth.HasValue
+            ? DateTime.SpecifyKind(request.DateOfBirth.Value.Date, DateTimeKind.Utc)
+            : (DateTime?)null;
+
+        var member = new Member
+        {
+            UserId = user.Id,
+            User = user,
+            Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
+            DateOfBirth = dobUtc,
+            Gender = string.IsNullOrWhiteSpace(request.Gender) ? "male" : request.Gender.Trim()
+        };
+
+        var memberCard = new MemberCard
+        {
+            MemberId = member.Id,
+            CardCode = cardCode,
+            Status = "ACTIVE",
+            CreatedAt = DateTime.UtcNow
+        };
+
+        member.MemberCards.Add(memberCard);
+        user.Member = member;
+
+        await _userRepository.AddAsync(user, cancellationToken);
+        await _memberRepository.AddAsync(member, cancellationToken);
+        await _context.MemberCards.AddAsync(memberCard, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return MapToMemberDto(member);
+    }
+
+    public async Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Họ và tên hội viên không được để trống.");
+
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(idOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {idOrUserId}");
+
+        if (member.User.Role != UserRole.Member)
+            throw new ValidationException("Chỉ được chỉnh sửa tài khoản có vai trò Hội viên.");
+
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var newEmail = request.Email.Trim().ToLowerInvariant();
+            if (!newEmail.Equals(member.User.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                if (await _userRepository.EmailExistsAsync(newEmail, cancellationToken))
+                    throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
+
+                member.User.Email = newEmail;
+            }
+        }
+
+        member.User.FullName = request.FullName.Trim();
+        member.User.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+        member.Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim();
+        member.DateOfBirth = request.DateOfBirth.HasValue
+            ? DateTime.SpecifyKind(request.DateOfBirth.Value.Date, DateTimeKind.Utc)
+            : null;
+
+        if (!string.IsNullOrWhiteSpace(request.Gender))
+            member.Gender = request.Gender.Trim();
+
+        if (!string.IsNullOrWhiteSpace(request.UserStatus))
+        {
+            var normalized = request.UserStatus.Trim().ToUpperInvariant();
+            member.User.Status = normalized switch
+            {
+                "ACTIVE" => UserStatus.Active,
+                "LOCKED" => UserStatus.Locked,
+                _ => throw new ValidationException("Trạng thái tài khoản chỉ chấp nhận ACTIVE hoặc LOCKED.")
+            };
+        }
+
+        _userRepository.Update(member.User);
+        _memberRepository.Update(member);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return MapToMemberDto(member);
+    }
+
+    private async Task<string> GenerateUniqueUserNameAsync(string? preferredUserName, string email, CancellationToken cancellationToken)
+    {
+        var userName = !string.IsNullOrWhiteSpace(preferredUserName)
+            ? preferredUserName.Trim()
+            : email.Split('@')[0];
+
+        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
+            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
+
+        return userName;
+    }
+
     private static MemberDto MapToMemberDto(Member m)
     {
         var gymMemberships = m.Memberships
@@ -740,7 +860,6 @@ public class AuthService : IAuthService
             .OrderByDescending(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(c => c.CreatedAt)
             .FirstOrDefault();
-
         return new MemberDto
         {
             Id = m.Id,

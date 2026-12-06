@@ -22,7 +22,8 @@ public class EquipmentsController : ApiControllerBase
         [FromQuery] Guid? branchId,
         CancellationToken ct)
     {
-        var result = await _equipmentService.GetAllAsync(branchId, ct);
+        var (userId, role) = GetCallerIdentity();
+        var result = await _equipmentService.GetAllAsync(branchId, userId, role, ct);
         return Ok(result);
     }
 
@@ -30,7 +31,8 @@ public class EquipmentsController : ApiControllerBase
     [Authorize]
     public async Task<ActionResult<EquipmentDto>> GetById(Guid id, CancellationToken ct)
     {
-        var result = await _equipmentService.GetByIdAsync(id, ct);
+        var (userId, role) = GetCallerIdentity();
+        var result = await _equipmentService.GetByIdAsync(id, userId, role, ct);
         return result == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(result);
     }
 
@@ -51,7 +53,11 @@ public class EquipmentsController : ApiControllerBase
         [FromBody] UpdateEquipmentDto dto,
         CancellationToken ct)
     {
-        var updated = await _equipmentService.UpdateAsync(id, dto, ct);
+        var (userId, role) = GetCallerIdentity();
+        if (userId == null)
+            return Unauthorized(new { message = "Token không hợp lệ." });
+
+        var updated = await _equipmentService.UpdateAsync(id, dto, userId.Value, role, ct);
         return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
     }
 
@@ -59,9 +65,12 @@ public class EquipmentsController : ApiControllerBase
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
     {
-        var found = await _equipmentService.DeleteAsync(id, ct);
-        if (!found) return NotFound(new { message = "Không tìm thấy thiết bị." });
-        return Ok(new { message = "Đã xóa hoặc thanh lý thiết bị thành công." });
+        var (userId, role) = GetCallerIdentity();
+        if (userId == null)
+            return Unauthorized(new { message = "Token không hợp lệ." });
+
+        var deleted = await _equipmentService.DeleteAsync(id, userId.Value, role, ct);
+        return deleted ? NoContent() : NotFound(new { message = "Không tìm thấy thiết bị." });
     }
 
     [HttpPatch("{id:guid}/status")]
@@ -71,10 +80,11 @@ public class EquipmentsController : ApiControllerBase
         [FromBody] UpdateEquipmentStatusDto dto,
         CancellationToken ct)
     {
-        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        Guid? userId = Guid.TryParse(userIdStr, out var uid) ? uid : null;
-        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-        var updated = await _equipmentService.UpdateStatusAsync(id, dto.Status, userId, role, ct);
+        var (userId, role) = GetCallerIdentity();
+        if (userId == null)
+            return Unauthorized(new { message = "Token không hợp lệ." });
+
+        var updated = await _equipmentService.UpdateStatusAsync(id, dto.Status, userId.Value, role, ct);
         return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
     }
 
@@ -85,7 +95,8 @@ public class EquipmentsController : ApiControllerBase
         [FromQuery] Guid? branchId,
         CancellationToken ct)
     {
-        var result = await _equipmentService.GetReportsAsync(equipmentId, branchId, ct);
+        var (userId, role) = GetCallerIdentity();
+        var result = await _equipmentService.GetReportsAsync(equipmentId, branchId, userId, role, ct);
         return Ok(result);
     }
 
@@ -95,12 +106,11 @@ public class EquipmentsController : ApiControllerBase
         [FromBody] CreateEquipmentReportDto dto,
         CancellationToken ct)
     {
-        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-        if (!Guid.TryParse(userIdStr, out var userId))
+        var (userId, role) = GetCallerIdentity();
+        if (userId == null)
             return Unauthorized(new { message = "Token không hợp lệ." });
 
-        var created = await _equipmentService.CreateReportAsync(userId, role, dto, ct);
+        var created = await _equipmentService.CreateReportAsync(userId.Value, role, dto, ct);
         return StatusCode(StatusCodes.Status201Created, created);
     }
 
@@ -111,13 +121,18 @@ public class EquipmentsController : ApiControllerBase
         [FromBody] UpdateReportStatusDto dto,
         CancellationToken ct)
     {
-        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
-        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-
-        if (!Guid.TryParse(userIdStr, out var userId))
+        var (userId, role) = GetCallerIdentity();
+        if (userId == null)
             return Unauthorized(new { message = "Token không hợp lệ." });
 
-        var updated = await _equipmentService.UpdateReportStatusAsync(id, userId, role, dto, ct);
+        var updated = await _equipmentService.UpdateReportStatusAsync(id, userId.Value, role, dto, ct);
         return updated == null ? NotFound(new { message = "Không tìm thấy phiếu báo hỏng." }) : Ok(updated);
+    }
+
+    private (Guid? UserId, string Role) GetCallerIdentity()
+    {
+        var userIdStr = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? string.Empty;
+        return (Guid.TryParse(userIdStr, out var userId) ? userId : null, role);
     }
 }

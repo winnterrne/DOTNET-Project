@@ -169,7 +169,7 @@ public class GymClassService : IGymClassService
             cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { trainer.UserId }, assignTitle, assignContent, cancellationToken);
+       
 
         var saved = await _classRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
         return MapClassDetailDto(saved);
@@ -279,10 +279,7 @@ public class GymClassService : IGymClassService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (notifyTitle != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { newTrainer.UserId }, notifyTitle, notifyContent, cancellationToken);
-        }
+   
 
         var updated = await _classRepository.GetByIdWithDetailsAsync(gymClass.Id, cancellationToken) ?? gymClass;
         return MapClassDetailDto(updated);
@@ -328,10 +325,7 @@ public class GymClassService : IGymClassService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        foreach (var n in notifs)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-        }
+    
     }
 
     public async Task<IReadOnlyList<ClassSessionDto>> GenerateSessionsAsync(
@@ -702,10 +696,6 @@ public class GymClassService : IGymClassService
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        foreach (var n in notifs)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-        }
 
         var updated = await _classSessionRepository.GetByIdWithDetailsAsync(session.Id, cancellationToken) ?? session;
         var cutoff = await GetWaitlistCutoffHoursAsync(updated.GymClass.BranchId, cancellationToken);
@@ -733,10 +723,7 @@ public class GymClassService : IGymClassService
         var notifs = await CancelSessionInternalAsync(session, reason, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        foreach (var n in notifs)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-        }
+   
 
         var updated = await _classSessionRepository.GetByIdWithDetailsAsync(session.Id, cancellationToken) ?? session;
         var cutoff = await GetWaitlistCutoffHoursAsync(updated.GymClass.BranchId, cancellationToken);

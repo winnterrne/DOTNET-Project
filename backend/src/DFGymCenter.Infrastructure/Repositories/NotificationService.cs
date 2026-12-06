@@ -1,5 +1,6 @@
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Domain.Entities;
+using DFGymCenter.Domain.Interfaces;
 using DFGymCenter.Infrastructure.Persistence.Context;
 
 namespace DFGymCenter.Infrastructure.Repositories;
@@ -7,12 +8,11 @@ namespace DFGymCenter.Infrastructure.Repositories;
 public class NotificationService : INotificationService
 {
     private readonly AppDbContext _context;
-    private readonly IRealtimeNotifier? _realtimeNotifier;
-
-    public NotificationService(AppDbContext context, IRealtimeNotifier? realtimeNotifier = null)
+    private readonly IUnitOfWork _unitOfWork;
+    public NotificationService(AppDbContext context, IUnitOfWork unitOfWork)
     {
         _context = context;
-        _realtimeNotifier = realtimeNotifier;
+        _unitOfWork = unitOfWork;
     }
 
     public async Task SendNotificationAsync(Guid userId, string title, string content, string type = "INFO", string? refType = null, Guid? refId = null, CancellationToken cancellationToken = default)
@@ -30,12 +30,7 @@ public class NotificationService : INotificationService
         };
 
         await _context.Notifications.AddAsync(notification, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
-
-        if (_realtimeNotifier != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { userId }, title, content, cancellationToken);
-        }
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     public async Task SendBulkNotificationAsync(IEnumerable<Guid> userIds, string title, string content, string type = "INFO", string? refType = null, Guid? refId = null, CancellationToken cancellationToken = default)
@@ -59,12 +54,7 @@ public class NotificationService : INotificationService
         }).ToList();
 
         await _context.Notifications.AddRangeAsync(notifications, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
-
-        if (_realtimeNotifier != null)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(distinctUserIds, title, content, cancellationToken);
-        }
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 }
 

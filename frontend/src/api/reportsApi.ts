@@ -73,7 +73,7 @@ export interface RecentPaymentDto {
 }
 
 export interface DailyRevenueDto {
-  date: string;
+  key: string;
   label: string;
   membership: number;
   pt: number;
@@ -81,7 +81,8 @@ export interface DailyRevenueDto {
 }
 
 export interface YearlyRevenueDto {
-  year: string;
+  year: number;
+  label: string;
   membership: number;
   pt: number;
   total: number;
@@ -90,15 +91,31 @@ export interface YearlyRevenueDto {
 export interface PlanRevenueDto {
   planName: string;
   planType: string;
-  salesCount: number;
-  amount: number;
+  transactions: number;
+  revenue: number;
+  color: string;
+}
+
+export interface EquipmentStatusSummaryDto {
+  total: number;
+  operational: number;
+  underMaintenance: number;
+  broken: number;
+  decommissioned: number;
+  openIssues: number;
+  readyRate: number;
 }
 
 export interface ReportOverviewDto {
   activeMembersNow: number;
   totalMembers: number;
+  todayCheckinCount: number;
+  renewalRate: number;
   branchPresences: BranchPresenceDto[];
   revenue: MonthlyRevenueDto[];
+  dailyRevenue: DailyRevenueDto[];
+  yearlyRevenue: YearlyRevenueDto[];
+  planRevenue: PlanRevenueDto[];
   churn: MonthlyChurnDto[];
   planUsage: PlanUsageDto[];
   visits: MonthlyVisitDto[];
@@ -106,12 +123,7 @@ export interface ReportOverviewDto {
   classes: ClassReportDto[];
   trainers: TrainerReportDto[];
   recentPayments: RecentPaymentDto[];
-  todayCheckinCount?: number;
-  renewalRate?: number;
-  dailyRevenue?: DailyRevenueDto[];
-  yearlyRevenue?: YearlyRevenueDto[];
-  planRevenue?: PlanRevenueDto[];
-  equipmentStatus?: PlanUsageDto[];
+  equipmentStatus: EquipmentStatusSummaryDto;
 }
 
 export const reportsApi = {

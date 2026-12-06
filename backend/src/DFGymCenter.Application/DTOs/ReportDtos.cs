@@ -3,8 +3,13 @@ namespace DFGymCenter.Application.DTOs.Report;
 public record ReportOverviewDto(
     int ActiveMembersNow,
     int TotalMembers,
+    int TodayCheckinCount,
+    double RenewalRate,
     List<BranchPresenceDto> BranchPresences,
     List<MonthlyRevenueDto> Revenue,
+    List<DailyRevenueDto> DailyRevenue,
+    List<YearlyRevenueDto> YearlyRevenue,
+    List<PlanRevenueDto> PlanRevenue,
     List<MonthlyChurnDto> Churn,
     List<PlanUsageDto> PlanUsage,
     List<MonthlyVisitDto> Visits,
@@ -12,16 +17,11 @@ public record ReportOverviewDto(
     List<ClassReportDto> Classes,
     List<TrainerReportDto> Trainers,
     List<RecentPaymentDto> RecentPayments,
-    int TodayCheckinCount = 0,
-    double RenewalRate = 0,
-    List<DailyRevenueDto>? DailyRevenue = null,
-    List<YearlyRevenueDto>? YearlyRevenue = null,
-    List<PlanRevenueDto>? PlanRevenue = null,
-    List<PlanUsageDto>? EquipmentStatus = null
+    EquipmentStatusSummaryDto EquipmentStatus
 );
 
 public record DailyRevenueDto(
-    string Date,
+    string Key,
     string Label,
     decimal Membership,
     decimal Pt,
@@ -29,7 +29,8 @@ public record DailyRevenueDto(
 );
 
 public record YearlyRevenueDto(
-    string Year,
+    int Year,
+    string Label,
     decimal Membership,
     decimal Pt,
     decimal Total
@@ -38,8 +39,19 @@ public record YearlyRevenueDto(
 public record PlanRevenueDto(
     string PlanName,
     string PlanType,
-    int SalesCount,
-    decimal Amount
+    int Transactions,
+    decimal Revenue,
+    string Color
+);
+
+public record EquipmentStatusSummaryDto(
+    int Total,
+    int Operational,
+    int UnderMaintenance,
+    int Broken,
+    int Decommissioned,
+    int OpenIssues,
+    double ReadyRate
 );
 
 public record BranchPresenceDto(

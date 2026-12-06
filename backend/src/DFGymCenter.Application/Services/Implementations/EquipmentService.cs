@@ -42,91 +42,19 @@ public class EquipmentService : IEquipmentService
         _unitOfWork = unitOfWork;
     }
 
-    public async Task<IEnumerable<EquipmentDto>> GetAllAsync(Guid? branchId, CancellationToken ct = default)
+    public async Task<IEnumerable<EquipmentDto>> GetAllAsync(
+        Guid? branchId,
+        Guid? userId = null,
+        string? userRole = null,
+        CancellationToken ct = default)
     {
-        var list = await _equipmentRepository.GetAllByBranchAsync(branchId, ct);
+        var effectiveBranchId = await ResolveBranchForOperatorAsync(userId, userRole, branchId, ct);
+        var list = await _equipmentRepository.GetAllByBranchAsync(effectiveBranchId, ct);
         return list.Select(MapEquipment);
     }
 
-    public async Task<EquipmentDto?> GetByIdAsync(Guid id, CancellationToken ct = default)
-    {
-        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
-        return eq == null ? null : MapEquipment(eq);
-    }
-
-    public async Task<EquipmentDto> CreateAsync(CreateEquipmentDto dto, CancellationToken ct = default)
-    {
-        var branchExists = await _branchRepository.ExistsAsync(dto.BranchId, ct);
-        if (!branchExists)
-            throw new NotFoundException("Chi nhánh không tồn tại.");
-
-        var eq = new Equipment
-        {
-            BranchId = dto.BranchId,
-            Code = $"EQ-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
-            Name = dto.Name.Trim(),
-            Type = dto.Category.Trim(),
-            Status = EquipmentStatus.Operational,
-            CreatedAt = DateTime.UtcNow
-        };
-
-        await _equipmentRepository.AddAsync(eq, ct);
-        await _unitOfWork.SaveChangesAsync(ct);
-
-        return MapEquipment(eq);
-    }
-
-    public async Task<EquipmentDto?> UpdateAsync(Guid id, UpdateEquipmentDto dto, CancellationToken ct = default)
-    {
-        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
-        if (eq == null) return null;
-
-        if (string.IsNullOrWhiteSpace(dto.Name))
-            throw new ValidationException("Tên thiết bị không được để trống.");
-        if (string.IsNullOrWhiteSpace(dto.Category))
-            throw new ValidationException("Loại thiết bị không được để trống.");
-
-        if (dto.BranchId.HasValue && dto.BranchId.Value != Guid.Empty && dto.BranchId.Value != eq.BranchId)
-        {
-            var branchExists = await _branchRepository.ExistsAsync(dto.BranchId.Value, ct);
-            if (!branchExists)
-                throw new NotFoundException("Chi nhánh không tồn tại.");
-            eq.BranchId = dto.BranchId.Value;
-        }
-
-        eq.Name = dto.Name.Trim();
-        eq.Type = dto.Category.Trim();
-        _equipmentRepository.Update(eq);
-        await _unitOfWork.SaveChangesAsync(ct);
-
-        return MapEquipment(eq);
-    }
-
-    public async Task<bool> DeleteAsync(Guid id, CancellationToken ct = default)
-    {
-        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
-        if (eq == null) return false;
-
-        if (await _equipmentIssueRepository.HasActiveIssuesAsync(id, null, ct))
-            throw new ValidationException("Thiết bị đang có phản ánh sự cố chưa xử lý xong. Vui lòng đóng sự cố trước khi xóa hoặc thanh lý.");
-
-        if (await _equipmentIssueRepository.AnyByEquipmentIdAsync(id, ct))
-        {
-            eq.Status = EquipmentStatus.Decommissioned;
-            _equipmentRepository.Update(eq);
-        }
-        else
-        {
-            _equipmentRepository.Delete(eq);
-        }
-
-        await _unitOfWork.SaveChangesAsync(ct);
-        return true;
-    }
-
-    public async Task<EquipmentDto?> UpdateStatusAsync(
+    public async Task<EquipmentDto?> GetByIdAsync(
         Guid id,
-        string status,
         Guid? userId = null,
         string? userRole = null,
         CancellationToken ct = default)
@@ -134,57 +62,140 @@ public class EquipmentService : IEquipmentService
         var eq = await _equipmentRepository.GetByIdAsync(id, ct);
         if (eq == null) return null;
 
-        if (userId.HasValue && (string.Equals(userRole, "Staff", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(userRole, "Receptionist", StringComparison.OrdinalIgnoreCase)))
+        if (userId.HasValue)
+            await EnsureStaffMatchesEquipmentBranchAsync(userId.Value, userRole, eq.BranchId, ct);
+
+        return MapEquipment(eq);
+    }
+
+    public async Task<EquipmentDto> CreateAsync(CreateEquipmentDto dto, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            throw new ValidationException("Tên thiết bị không được để trống.");
+
+        if (string.IsNullOrWhiteSpace(dto.Category))
+            throw new ValidationException("Loại thiết bị không được để trống.");
+
+        var branchExists = await _branchRepository.ExistsAsync(dto.BranchId, ct);
+        if (!branchExists)
+            throw new NotFoundException("Chi nhánh không tồn tại.");
+
+        var eq = new Equipment
         {
-            var staff = await _staffRepository.GetByUserIdWithUserAsync(userId.Value, ct);
-            if (staff == null || staff.BranchId != eq.BranchId)
-                throw new UnauthorizedAccessException("Bạn chỉ được cập nhật thiết bị thuộc chi nhánh mình phụ trách.");
+            BranchId = dto.BranchId,
+            Name = dto.Name.Trim(),
+            Type = dto.Category.Trim(),
+            Status = EquipmentStatus.Operational,
+            CreatedAt = DateTime.UtcNow
+        };
+        eq.Code = !string.IsNullOrWhiteSpace(dto.Code)
+            ? dto.Code.Trim().ToUpperInvariant()
+            : $"EQ-{eq.Id.ToString()[..6].ToUpper()}";
+
+        await _equipmentRepository.AddAsync(eq, ct);
+        await _unitOfWork.SaveChangesAsync(ct);
+
+        return MapEquipment(eq);
+    }
+
+    public async Task<EquipmentDto?> UpdateAsync(
+        Guid id,
+        UpdateEquipmentDto dto,
+        Guid userId,
+        string userRole,
+        CancellationToken ct = default)
+    {
+        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
+        if (eq == null) return null;
+
+        await EnsureStaffMatchesEquipmentBranchAsync(userId, userRole, eq.BranchId, ct);
+        if (IsStaffRole(userRole) && dto.BranchId != eq.BranchId)
+            throw new UnauthorizedAccessException("Lễ tân không được chuyển thiết bị sang chi nhánh khác.");
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            throw new ValidationException("Tên thiết bị không được để trống.");
+
+        if (string.IsNullOrWhiteSpace(dto.Category))
+            throw new ValidationException("Loại thiết bị không được để trống.");
+
+        var branchExists = await _branchRepository.ExistsAsync(dto.BranchId, ct);
+        if (!branchExists)
+            throw new NotFoundException("Chi nhánh không tồn tại.");
+
+        if (!string.IsNullOrWhiteSpace(dto.Status))
+        {
+            var nextStatus = ParseEquipmentStatus(dto.Status);
+            if (eq.Status == EquipmentStatus.Decommissioned && nextStatus != EquipmentStatus.Decommissioned)
+                throw new ValidationException("Thiết bị đã thanh lý, không thể thay đổi trạng thái khác.");
+
+            eq.Status = nextStatus;
         }
 
-        var nextStatus = ParseEquipmentStatus(status);
-        if (nextStatus == eq.Status)
-            throw new ValidationException("Thiết bị đang ở trạng thái này.");
+        eq.BranchId = dto.BranchId;
+        eq.Name = dto.Name.Trim();
+        eq.Type = dto.Category.Trim();
+        if (!string.IsNullOrWhiteSpace(dto.Code))
+            eq.Code = dto.Code.Trim().ToUpperInvariant();
+        else if (string.IsNullOrWhiteSpace(eq.Code))
+            eq.Code = $"EQ-{eq.Id.ToString()[..6].ToUpper()}";
 
-        if (eq.Status == EquipmentStatus.Decommissioned)
-            throw new ValidationException("Thiết bị đã thanh lý, không thể thay đổi trạng thái.");
-
-        if (eq.Status == EquipmentStatus.Operational && nextStatus == EquipmentStatus.Decommissioned)
-            throw new ValidationException("Không thể thanh lý trực tiếp thiết bị đang hoạt động tốt; vui lòng chuyển sang Đang sửa hoặc Hỏng trước.");
-
-        if (eq.Status == EquipmentStatus.Broken && nextStatus == EquipmentStatus.Operational)
-            throw new ValidationException("Thiết bị đang hỏng không thể chuyển thẳng sang Hoạt động tốt; vui lòng chuyển sang Đang sửa hoặc hoàn tất phiếu sự cố.");
-
-        if (eq.Status == EquipmentStatus.UnderMaintenance && nextStatus == EquipmentStatus.Broken)
-            throw new ValidationException("Thiết bị đang sửa không thể chuyển ngược về trạng thái Hỏng; vui lòng hoàn tất về Hoạt động tốt hoặc chuyển Thanh lý.");
-
-        if (nextStatus == EquipmentStatus.Operational)
-        {
-            var hasActiveIssues = await _equipmentIssueRepository.HasActiveIssuesAsync(eq.Id, null, ct);
-            if (hasActiveIssues)
-                throw new ValidationException("Thiết bị đang có phản ánh sự cố chưa xử lý xong. Vui lòng cập nhật hoàn tất hoặc đóng phiếu sự cố trước khi đưa vào hoạt động.");
-        }
-
-        if (nextStatus == EquipmentStatus.Decommissioned)
-        {
-            var activeIssues = await _equipmentIssueRepository.GetActiveByEquipmentIdAsync(eq.Id, ct);
-            foreach (var activeIssue in activeIssues)
-            {
-                activeIssue.Status = IssueStatus.Closed;
-                _equipmentIssueRepository.Update(activeIssue);
-            }
-        }
-
-        eq.Status = nextStatus;
         _equipmentRepository.Update(eq);
         await _unitOfWork.SaveChangesAsync(ct);
 
         return MapEquipment(eq);
     }
 
-    public async Task<IEnumerable<EquipmentReportDto>> GetReportsAsync(Guid? equipmentId, Guid? branchId, CancellationToken ct = default)
+    public async Task<bool> DeleteAsync(
+        Guid id,
+        Guid userId,
+        string userRole,
+        CancellationToken ct = default)
     {
-        var issues = await _equipmentIssueRepository.GetReportsWithDetailsAsync(equipmentId, branchId, ct);
+        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
+        if (eq == null) return false;
+
+        await EnsureStaffMatchesEquipmentBranchAsync(userId, userRole, eq.BranchId, ct);
+
+        var reports = await _equipmentIssueRepository.GetReportsWithDetailsAsync(eq.Id, null, ct);
+        if (reports.Any(r => r.Status == IssueStatus.Open || r.Status == IssueStatus.Investigating))
+            throw new ValidationException("Không thể xóa thiết bị đang có phản ánh/sự cố chưa xử lý xong.");
+
+        _equipmentRepository.Delete(eq);
+        await _unitOfWork.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public async Task<EquipmentDto?> UpdateStatusAsync(
+        Guid id,
+        string status,
+        Guid userId,
+        string userRole,
+        CancellationToken ct = default)
+    {
+        var eq = await _equipmentRepository.GetByIdAsync(id, ct);
+        if (eq == null) return null;
+
+        await EnsureStaffMatchesEquipmentBranchAsync(userId, userRole, eq.BranchId, ct);
+
+        if (eq.Status == EquipmentStatus.Decommissioned)
+            throw new ValidationException("Thiết bị đã thanh lý, không thể thay đổi trạng thái khác.");
+
+        eq.Status = ParseEquipmentStatus(status);
+        _equipmentRepository.Update(eq);
+        await _unitOfWork.SaveChangesAsync(ct);
+
+        return MapEquipment(eq);
+    }
+
+    public async Task<IEnumerable<EquipmentReportDto>> GetReportsAsync(
+        Guid? equipmentId,
+        Guid? branchId,
+        Guid? userId = null,
+        string? userRole = null,
+        CancellationToken ct = default)
+    {
+        var effectiveBranchId = await ResolveBranchForOperatorAsync(userId, userRole, branchId, ct);
+        var issues = await _equipmentIssueRepository.GetReportsWithDetailsAsync(equipmentId, effectiveBranchId, ct);
         return issues.Select(MapReport);
     }
 
@@ -203,18 +214,6 @@ public class EquipmentService : IEquipmentService
         if (staff != null && staff.BranchId != eq.BranchId)
             throw new UnauthorizedAccessException("Bạn chỉ có thể ghi nhận sự cố thiết bị tại chi nhánh của mình.");
 
-        if (string.IsNullOrWhiteSpace(dto.Description))
-            throw new ValidationException("Vui lòng nhập mô tả sự cố.");
-
-        if (eq.Status == EquipmentStatus.Decommissioned)
-            throw new ValidationException("Thiết bị đã thanh lý, không thể gửi phản ánh sự cố.");
-
-        if (eq.Status == EquipmentStatus.UnderMaintenance)
-            throw new ValidationException("Thiết bị đang trong quá trình bảo trì/sửa chữa.");
-
-        if (eq.Status == EquipmentStatus.Broken || await _equipmentIssueRepository.HasActiveIssuesAsync(eq.Id, null, ct))
-            throw new ValidationException("Thiết bị đã được ghi nhận sự cố và đang chờ xử lý.");
-
         var issue = new EquipmentIssue
         {
             EquipmentId = eq.Id,
@@ -228,6 +227,25 @@ public class EquipmentService : IEquipmentService
         eq.Status = EquipmentStatus.Broken;
         _equipmentRepository.Update(eq);
         await _equipmentIssueRepository.AddAsync(issue, ct);
+
+        if (member == null && staff == null && isAdmin)
+        {
+            var adminUser = await _userRepository.GetByIdAsync(userId, ct);
+            var adminName = !string.IsNullOrWhiteSpace(adminUser?.FullName)
+                ? $"{adminUser.FullName} (Admin)"
+                : "Quản trị viên (Admin)";
+            var initialLog = new EquipmentIssueLog
+            {
+                IssueId = issue.Id,
+                StaffId = null,
+                ByName = adminName,
+                Note = issue.Description,
+                StatusAfter = IssueStatus.Open,
+                CreatedAt = issue.CreatedAt
+            };
+            await _equipmentIssueRepository.AddLogAsync(initialLog, ct);
+            issue.Logs.Add(initialLog);
+        }
 
         var branchStaffUserIds = (await _staffRepository.GetStaffUserIdsByBranchIdAsync(eq.BranchId, ct))
             .Where(id => id != userId)
@@ -254,14 +272,9 @@ public class EquipmentService : IEquipmentService
 
         await _unitOfWork.SaveChangesAsync(ct);
 
-        if (branchStaffUserIds.Count > 0)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(branchStaffUserIds, notifTitle, notifContent, ct);
-        }
-
         issue.Equipment = eq;
         issue.Reporter = member;
-        issue.Handler = staff;
+        issue.Handler = member == null ? staff : null;
         return MapReport(issue);
     }
 
@@ -284,61 +297,49 @@ public class EquipmentService : IEquipmentService
                 throw new UnauthorizedAccessException("Bạn chỉ có thể xử lý sự cố thiết bị tại chi nhánh của mình.");
         }
 
-        var nextStatus = ParseIssueStatus(dto.Status);
-
         if (issue.Status == IssueStatus.Fixed || issue.Status == IssueStatus.Closed)
-            throw new ValidationException("Phiếu phản ánh sự cố đã kết thúc, không thể thay đổi trạng thái.");
+            throw new ValidationException("Phiếu báo hỏng này đã hoàn tất xử lý.");
 
-        if (nextStatus == issue.Status)
-            throw new ValidationException("Phiếu phản ánh đang ở trạng thái này.");
-
-        if (issue.Status == IssueStatus.Investigating && nextStatus == IssueStatus.Open)
-            throw new ValidationException("Phiếu đang xử lý không thể quay lại trạng thái Chờ xử lý.");
-
-        if ((nextStatus == IssueStatus.Fixed || nextStatus == IssueStatus.Closed) && string.IsNullOrWhiteSpace(dto.Note))
-            throw new ValidationException("Vui lòng nhập ghi chú kết quả xử lý trước khi hoàn tất hoặc không xác nhận sự cố.");
-
-        if (issue.Equipment.Status == EquipmentStatus.Decommissioned)
-            throw new ValidationException("Thiết bị đã thanh lý, không thể tiếp tục cập nhật phiếu sự cố.");
-
+        var nextStatus = ParseIssueStatus(dto.Status);
         issue.Status = nextStatus;
 
-        var actorUser = await _userRepository.GetByIdAsync(userId, ct);
-        var byName = staff?.User?.FullName ?? actorUser?.FullName ?? "Quản trị viên";
-        issue.HandledBy = staff?.Id;
+        var isAdmin = userRole.Equals("ADMIN", StringComparison.OrdinalIgnoreCase);
+        var actorName = staff?.User?.FullName;
+        if (string.IsNullOrWhiteSpace(actorName))
+        {
+            var actorUser = await _userRepository.GetByIdAsync(userId, ct);
+            actorName = !string.IsNullOrWhiteSpace(actorUser?.FullName)
+                ? (isAdmin ? $"{actorUser.FullName} (Admin)" : actorUser.FullName)
+                : (isAdmin ? "Quản trị viên (Admin)" : "Nhân viên");
+        }
+
+        if (staff != null)
+        {
+            issue.HandledBy = staff.Id;
+            issue.Handler = staff;
+        }
+
         var log = new EquipmentIssueLog
         {
             IssueId = issue.Id,
             StaffId = staff?.Id,
-            ByName = byName,
+            ByName = actorName,
             Note = dto.Note?.Trim() ?? string.Empty,
             StatusAfter = nextStatus,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            Staff = staff
         };
         await _equipmentIssueRepository.AddLogAsync(log, ct);
         if (!issue.Logs.Contains(log))
             issue.Logs.Add(log);
 
-        if (issue.Equipment.Status != EquipmentStatus.Decommissioned)
+        issue.Equipment.Status = nextStatus switch
         {
-            if (nextStatus == IssueStatus.Investigating)
-            {
-                issue.Equipment.Status = EquipmentStatus.UnderMaintenance;
-            }
-            else if (nextStatus == IssueStatus.Fixed || nextStatus == IssueStatus.Closed)
-            {
-                var hasOtherActiveIssues = await _equipmentIssueRepository.HasActiveIssuesAsync(
-                    issue.EquipmentId,
-                    issue.Id,
-                    ct);
-                if (!hasOtherActiveIssues)
-                    issue.Equipment.Status = EquipmentStatus.Operational;
-            }
-            else
-            {
-                issue.Equipment.Status = EquipmentStatus.Broken;
-            }
-        }
+            IssueStatus.Investigating => EquipmentStatus.UnderMaintenance,
+            IssueStatus.Fixed => EquipmentStatus.Operational,
+            IssueStatus.Closed => EquipmentStatus.Operational,
+            _ => EquipmentStatus.Broken
+        };
 
         Guid? notifyMemberUserId = null;
         string? notifyTitle = null;
@@ -373,12 +374,46 @@ public class EquipmentService : IEquipmentService
 
         await _unitOfWork.SaveChangesAsync(ct);
 
-        if (notifyMemberUserId.HasValue)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { notifyMemberUserId.Value }, notifyTitle, notifyContent, ct);
-        }
 
         return MapReport(issue);
+    }
+
+    private static bool IsStaffRole(string? userRole) =>
+        !string.IsNullOrWhiteSpace(userRole) &&
+        (userRole.Equals("Staff", StringComparison.OrdinalIgnoreCase) ||
+         userRole.Equals("Receptionist", StringComparison.OrdinalIgnoreCase));
+
+    private async Task<Guid?> ResolveBranchForOperatorAsync(
+        Guid? userId,
+        string? userRole,
+        Guid? requestedBranchId,
+        CancellationToken ct)
+    {
+        if (!IsStaffRole(userRole) || !userId.HasValue)
+            return requestedBranchId;
+
+        var staff = await _staffRepository.GetByUserIdWithUserAsync(userId.Value, ct);
+        if (staff == null || staff.BranchId == Guid.Empty)
+            throw new UnauthorizedAccessException("Tài khoản Lễ tân chưa được phân công chi nhánh.");
+
+        if (requestedBranchId.HasValue && requestedBranchId.Value != Guid.Empty && requestedBranchId.Value != staff.BranchId)
+            throw new UnauthorizedAccessException("Bạn chỉ có thể truy cập thiết bị và sự cố tại chi nhánh của mình.");
+
+        return staff.BranchId;
+    }
+
+    private async Task EnsureStaffMatchesEquipmentBranchAsync(
+        Guid userId,
+        string? userRole,
+        Guid equipmentBranchId,
+        CancellationToken ct)
+    {
+        if (!IsStaffRole(userRole))
+            return;
+
+        var staff = await _staffRepository.GetByUserIdWithUserAsync(userId, ct);
+        if (staff == null || staff.BranchId != equipmentBranchId)
+            throw new UnauthorizedAccessException("Bạn chỉ có thể thao tác với thiết bị tại chi nhánh của mình.");
     }
 
     private static EquipmentDto MapEquipment(Equipment e) => new(
@@ -391,28 +426,41 @@ public class EquipmentService : IEquipmentService
         SchedulingHelpers.Utc(e.CreatedAt)
     );
 
-    private static EquipmentReportDto MapReport(EquipmentIssue i) => new(
-        i.Id,
-        i.EquipmentId,
-        i.Equipment?.BranchId ?? Guid.Empty,
-        i.ReportedBy ?? i.HandledBy ?? Guid.Empty,
-        i.Description,
-        ToFrontendReportStatus(i.Status),
-        SchedulingHelpers.Utc(i.CreatedAt),
-        i.Logs
-            .OrderBy(l => l.CreatedAt)
-            .Select(l => new EquipmentReportUpdateDto(
-                SchedulingHelpers.Utc(l.CreatedAt),
-                l.StaffId ?? Guid.Empty,
-                l.Note,
-                ToFrontendReportStatus(l.StatusAfter),
-                !string.IsNullOrWhiteSpace(l.ByName)
-                    ? l.ByName
-                    : (l.Staff?.User?.FullName ?? "Nhân viên")
-            ))
-            .ToList(),
-        i.Reporter?.User?.FullName ?? i.Handler?.User?.FullName ?? "Nhân viên"
-    );
+    private static EquipmentReportDto MapReport(EquipmentIssue i)
+    {
+        var reporterUserId = i.Reporter?.UserId ?? i.Handler?.UserId;
+        var initialAdminLogName = i.Logs.OrderBy(l => l.CreatedAt).FirstOrDefault()?.ByName;
+        var reporterName = i.Reporter?.User?.FullName
+            ?? (i.Handler?.User?.FullName != null ? $"{i.Handler.User.FullName} (Lễ tân)" : null)
+            ?? initialAdminLogName;
+        var equipmentCode = i.Equipment != null
+            ? (!string.IsNullOrWhiteSpace(i.Equipment.Code) ? i.Equipment.Code : $"EQ-{i.Equipment.Id.ToString()[..6].ToUpper()}")
+            : null;
+
+        return new(
+            i.Id,
+            i.EquipmentId,
+            i.Equipment?.BranchId ?? Guid.Empty,
+            i.ReportedBy ?? i.HandledBy ?? Guid.Empty,
+            i.Description,
+            ToFrontendReportStatus(i.Status),
+            SchedulingHelpers.Utc(i.CreatedAt),
+            i.Logs
+                .OrderBy(l => l.CreatedAt)
+                .Select(l => new EquipmentReportUpdateDto(
+                    SchedulingHelpers.Utc(l.CreatedAt),
+                    l.StaffId ?? Guid.Empty,
+                    l.Note,
+                    ToFrontendReportStatus(l.StatusAfter),
+                    !string.IsNullOrWhiteSpace(l.ByName) ? l.ByName : l.Staff?.User?.FullName
+                ))
+                .ToList(),
+            reporterName,
+            reporterUserId,
+            i.Equipment?.Name,
+            equipmentCode
+        );
+    }
 
     private static string ToFrontendEquipmentStatus(EquipmentStatus s) => s switch
     {

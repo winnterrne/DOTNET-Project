@@ -33,37 +33,49 @@ public class MembersController : ApiControllerBase
         return Ok(members);
     }
 
+    /// <summary>
+    /// Lễ tân / Admin xem chi tiết hồ sơ hội viên.
+    /// GET /api/members/{id}
+    /// </summary>
     [HttpGet("{id:guid}")]
     [Authorize(Roles = "STAFF,ADMIN,TRAINER,Staff,Admin,Trainer")]
-    [ProducesResponseType(typeof(MemberDetailDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<MemberDetailDto>> GetMemberDetail(
+    [ProducesResponseType(typeof(MemberDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<MemberDto>> GetMemberById(
         Guid id,
         CancellationToken cancellationToken)
     {
-        var detail = await _authService.GetMemberDetailAsync(id, cancellationToken);
-        return Ok(detail);
+        var member = await _authService.GetMemberByIdAsync(id, cancellationToken);
+        return Ok(member);
     }
 
+    /// <summary>
+    /// Lễ tân / Admin tạo tài khoản hội viên mới tại quầy (tự động cấp mã thẻ ACTIVE).
+    /// POST /api/members
+    /// </summary>
     [HttpPost]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(MemberDto), StatusCodes.Status201Created)]
-    public async Task<ActionResult<MemberDto>> CreateMemberByStaff(
-        [FromBody] CreateMemberByStaffRequest request,
+    public async Task<ActionResult<MemberDto>> CreateMember(
+        [FromBody] CreateMemberRequest request,
         CancellationToken cancellationToken)
     {
-        var created = await _authService.CreateMemberByStaffAsync(request, cancellationToken);
+        var created = await _authService.CreateMemberAsync(request, cancellationToken);
         return StatusCode(StatusCodes.Status201Created, created);
     }
 
+    /// <summary>
+    /// Lễ tân / Admin cập nhật thông tin hội viên.
+    /// PUT /api/members/{id}
+    /// </summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(MemberDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<MemberDto>> UpdateMemberByStaff(
+    public async Task<ActionResult<MemberDto>> UpdateMember(
         Guid id,
-        [FromBody] UpdateMemberByStaffRequest request,
+        [FromBody] UpdateMemberRequest request,
         CancellationToken cancellationToken)
     {
-        var updated = await _authService.UpdateMemberByStaffAsync(id, request, cancellationToken);
+        var updated = await _authService.UpdateMemberAsync(id, request, cancellationToken);
         return Ok(updated);
     }
 }

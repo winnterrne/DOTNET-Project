@@ -210,7 +210,7 @@ function NotificationBell() {
   }, [loadNotifications, loc.pathname]);
 
   useEffect(() => {
-    if (open) loadNotifications();
+    if (open) void loadNotifications();
   }, [open, loadNotifications]);
 
   useEffect(() => {

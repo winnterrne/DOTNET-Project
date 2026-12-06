@@ -293,10 +293,6 @@ public class ClassAttendanceService : IClassAttendanceService
         _classSessionRepository.Update(session);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        foreach (var n in notifs)
-        {
-            await _realtimeNotifier.NotifyUsersAsync(new[] { n.UserId }, n.Title, n.Content, cancellationToken);
-        }
 
         var message = rejectedNames.Count > 0
             ? $"Đã lưu điểm danh ({attendedCount} có mặt, {noShowCount} vắng). {rejectedNames.Count} hội viên chưa check-in tại chi nhánh bị ghi vắng ({string.Join(", ", rejectedNames)})."
@@ -437,7 +433,6 @@ public class ClassAttendanceService : IClassAttendanceService
             cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await _realtimeNotifier.NotifyUsersAsync(new[] { entry.Member.UserId }, title, content, cancellationToken);
 
         return new StandbyPromoteResultDto
         {

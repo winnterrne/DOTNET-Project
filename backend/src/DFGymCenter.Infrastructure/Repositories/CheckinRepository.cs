@@ -88,7 +88,7 @@ public class CheckinRepository : GenericRepository<Checkin>, ICheckinRepository
                 c.Member.User.FullName.ToLower().Contains(term) ||
                 c.Member.User.Email.ToLower().Contains(term) ||
                 (c.Member.User.Phone != null && c.Member.User.Phone.Contains(term)) ||
-                (c.Card != null && c.Card.CardCode.ToLower().Contains(term)) ||
+                (c.Card != null && c.Card.CardCode.ToLower().Contains(term)) || 
                 c.Member.MemberCards.Any(mc => mc.CardCode.ToLower().Contains(term)));
         }
 

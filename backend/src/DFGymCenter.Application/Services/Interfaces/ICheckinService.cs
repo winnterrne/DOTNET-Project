@@ -8,18 +8,18 @@ public interface ICheckinService
     Task<CheckinOperationResultDto> CheckInByCardAsync(CardCheckinRequest request, CancellationToken cancellationToken = default);
     Task<CheckinOperationResultDto> CheckInManualAsync(ManualCheckinRequest request, Guid staffUserId, CancellationToken cancellationToken = default);
     Task<CheckinOperationResultDto> CheckOutByCardAsync(CardCheckoutRequest request, CancellationToken cancellationToken = default);
-    Task<CheckinOperationResultDto> CheckOutByIdAsync(Guid checkinId, Guid? staffUserId = null, CancellationToken cancellationToken = default);
-    Task<CheckinOperationResultDto> CheckOutManualAsync(ManualCheckoutRequest request, Guid? staffUserId = null, CancellationToken cancellationToken = default);
+    Task<CheckinOperationResultDto> CheckOutByIdAsync(Guid checkinId, Guid staffUserId, CancellationToken cancellationToken = default);
+    Task<CheckinOperationResultDto> CheckOutManualAsync(ManualCheckoutRequest request, Guid staffUserId, CancellationToken cancellationToken = default);
 
-    Task<IReadOnlyList<CheckinDto>> GetActiveCheckinsAsync(Guid? branchId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<CheckinDto>> GetActiveCheckinsAsync(Guid? branchId, bool includeSensitive = false, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<CheckinDto>> GetHistoryAsync(
+        Guid staffUserId,
         Guid? branchId,
         string? method,
         DateTime? date,
+        DateTime? fromDate,
+        DateTime? toDate,
         string? search,
-        DateTime? fromDate = null,
-        DateTime? toDate = null,
-        Guid? staffUserId = null,
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<CheckinDto>> GetMyHistoryAsync(Guid currentUserId, CancellationToken cancellationToken = default);
     Task<StaffDashboardDto> GetStaffDashboardAsync(Guid staffUserId, Guid? overrideBranchId = null, CancellationToken cancellationToken = default);

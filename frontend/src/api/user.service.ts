@@ -90,12 +90,32 @@ export interface CreateMemberByStaffPayload {
   gender?: string;
 }
 
+export interface CreateMemberPayload {
+  fullName: string;
+  email: string;
+  phone?: string;
+  password?: string;
+  address?: string;
+  dateOfBirth?: string;
+  gender?: string;
+}
+
 export interface UpdateMemberByStaffPayload {
   fullName: string;
   phone?: string;
   address?: string;
   dateOfBirth?: string;
   gender?: string;
+}
+
+export interface UpdateMemberPayload {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  dateOfBirth?: string | null;
+  gender?: string;
+  userStatus?: 'ACTIVE' | 'LOCKED';
 }
 
 export const userService = {
@@ -162,7 +182,25 @@ export const userService = {
     });
   },
 
+  async getMemberById(id: string): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>(`/members/${id}`);
+  },
+
+  async createMember(payload: CreateMemberPayload): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>('/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
   async updateMemberByStaff(id: string, payload: UpdateMemberByStaffPayload): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>(`/members/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateMember(id: string, payload: UpdateMemberPayload): Promise<ApiMemberDto> {
     return request<ApiMemberDto>(`/members/${id}`, {
       method: 'PUT',
       body: JSON.stringify(payload),

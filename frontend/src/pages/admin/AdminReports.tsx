@@ -5,7 +5,7 @@ import {
 } from 'recharts';
 import {
   DollarSign, Users, UserPlus, UserMinus, TrendingUp, CalendarDays,
-  Dumbbell, Building2, Activity, Download, Wrench, LogIn, RefreshCw,
+  Dumbbell, Building2, Activity, Download, Wrench, RefreshCw,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge, PageHead, StatCard, Stars, Tabs, Progress } from '../../components/ui';
@@ -80,11 +80,15 @@ export function AdminHome() {
   const churn = data?.churn ?? [];
   const curChurn = churn.at(-1) ?? { newMembers: 0, lost: 0, active: 0, rate: 0, label: '' };
   const lastChurn = churn.at(-2) ?? curChurn;
+  const totalPresent = (data?.branchPresences ?? []).reduce((a, b) => a + b.presentCount, 0);
+  const daily14Total = (data?.dailyRevenue ?? []).reduce((a, d) => a + d.total, 0);
+  const eqStatus = data?.equipmentStatus;
 
   return (
     <>
       <PageHead
         title="Dashboard quản trị"
+        desc="Bức tranh tổng thể hoạt động kinh doanh & vận hành."
         actions={
           <>
             <BranchFilter branches={branches} value={branch} onChange={setBranch} />
@@ -100,7 +104,7 @@ export function AdminHome() {
         <div className="card" style={{ padding: 24 }}>Đang tổng hợp dữ liệu dashboard...</div>
       ) : (
         <>
-          <div className="grid g4 mb16">
+          <div className="grid g3 mb16">
             <StatCard
               icon={<DollarSign size={22} />}
               label="Doanh thu tháng này"
@@ -114,9 +118,22 @@ export function AdminHome() {
               label="Hội viên đang hoạt động"
               value={data.activeMembersNow}
               color="#00d1b2"
-              sub={`Tổng ${data.totalMembers} tài khoản hội viên`}
+              sub={`Tổng ${data.totalMembers} tài khoản · Mới tháng này: +${curChurn.newMembers}`}
             />
-            <StatCard icon={<UserPlus size={22} />} label="Hội viên mới tháng này" value={curChurn.newMembers} color="#2ed47a" />
+            <StatCard
+              icon={<Activity size={22} />}
+              label="Check-in hôm nay"
+              value={data.todayCheckinCount}
+              color="#ffb020"
+              sub={`Đang tập tại chi nhánh: ${totalPresent} người`}
+            />
+            <StatCard
+              icon={<RefreshCw size={22} />}
+              label="Tỷ lệ gia hạn (Renewal)"
+              value={`${data.renewalRate}%`}
+              color="#2ed47a"
+              sub="Tỷ lệ hội viên tái tục / hết hạn"
+            />
             <StatCard
               icon={<UserMinus size={22} />}
               label={`Churn rate ${lastChurn.label}`}
@@ -124,22 +141,12 @@ export function AdminHome() {
               color="#ff5c8a"
               sub={`${lastChurn.lost}/${lastChurn.active} hội viên rời đi`}
             />
-          </div>
-
-          <div className="grid g2 mb16">
             <StatCard
-              icon={<LogIn size={22} />}
-              label="Lượt check-in hôm nay"
-              value={data.todayCheckinCount ?? 0}
+              icon={<Wrench size={22} />}
+              label="Thiết bị sẵn sàng"
+              value={`${eqStatus?.readyRate ?? 0}%`}
               color="#3fa9ff"
-              sub={`Đang tập hiện tại: ${data.branchPresences.reduce((a, b) => a + b.presentCount, 0)} người`}
-            />
-            <StatCard
-              icon={<RefreshCw size={22} />}
-              label="Tỷ lệ gia hạn gói"
-              value={`${data.renewalRate ?? 0}%`}
-              color="#ffb020"
-              sub="Hội viên tái gia hạn / giữ gói từ kỳ thứ 2"
+              sub={`${eqStatus?.operational ?? 0}/${eqStatus?.total ?? 0} hoạt động · ${eqStatus?.openIssues ?? 0} sự cố mở`}
             />
           </div>
 
@@ -214,6 +221,62 @@ export function AdminHome() {
             </div>
           </div>
 
+          <div className="grid g2 mb16">
+            <div className="card">
+              <div className="card-head">
+                <h2><TrendingUp size={18} /> Doanh thu 14 ngày gần nhất</h2>
+                <Badge color="green" plain>{fmtMoneyShort(daily14Total)}</Badge>
+              </div>
+              <div style={{ height: 240 }}>
+                <ResponsiveContainer>
+                  <BarChart data={data.dailyRevenue}>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                    <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                    <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
+                    <Tooltip formatter={tooltipMoney} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                    <Legend />
+                    <Bar dataKey="membership" name="Gói hội viên" stackId="d" fill="#7c5cff" />
+                    <Bar dataKey="pt" name="Gói PT" stackId="d" fill="#00d1b2" radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="card-head">
+                <h2><Wrench size={18} /> Tình trạng thiết bị</h2>
+                <Link to="/admin/equipment" className="btn sm ghost">Quản lý</Link>
+              </div>
+              <div className="col">
+                <div className="row between small">
+                  <span className="dim">Tỷ lệ máy hoạt động ({eqStatus?.operational ?? 0}/{eqStatus?.total ?? 0})</span>
+                  <b>{eqStatus?.readyRate ?? 0}%</b>
+                </div>
+                <Progress value={eqStatus?.readyRate ?? 0} color="#2ed47a" />
+                <div className="grid g2 mt8">
+                  <div className="list-item">
+                    <span className="grow small">Hoạt động tốt</span>
+                    <Badge color="green">{eqStatus?.operational ?? 0}</Badge>
+                  </div>
+                  <div className="list-item">
+                    <span className="grow small">Đang bảo trì</span>
+                    <Badge color="amber">{eqStatus?.underMaintenance ?? 0}</Badge>
+                  </div>
+                  <div className="list-item">
+                    <span className="grow small">Hỏng hóc</span>
+                    <Badge color="red">{eqStatus?.broken ?? 0}</Badge>
+                  </div>
+                  <div className="list-item">
+                    <span className="grow small">Sự cố chưa đóng</span>
+                    <Badge color={(eqStatus?.openIssues ?? 0) > 0 ? 'red' : 'gray'}>
+                      {eqStatus?.openIssues ?? 0}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="grid g2">
             <div className="card">
               <div className="card-head"><h2><CalendarDays size={18} /> Top lớp học (tỷ lệ lấp đầy)</h2></div>
@@ -233,10 +296,7 @@ export function AdminHome() {
             </div>
 
             <div className="card">
-              <div className="card-head">
-                <h2><DollarSign size={18} /> Giao dịch gần đây</h2>
-                <Link to="/admin/payments" className="btn ghost sm">Xem tất cả</Link>
-              </div>
+              <div className="card-head"><h2><DollarSign size={18} /> Giao dịch gần đây</h2></div>
               <div className="col">
                 {data.recentPayments.map((p) => (
                   <div className="list-item" key={p.id}>
@@ -260,7 +320,6 @@ export function AdminHome() {
 export function AdminReports() {
   const [branch, setBranch] = useState('all');
   const [months, setMonths] = useState(6);
-  const [revGranularity, setRevGranularity] = useState<'month' | 'day' | 'year'>('month');
   const [tab, setTab] = useState<'revenue' | 'members' | 'classes' | 'trainers' | 'usage'>('revenue');
   const { data, branches, loading, err } = useReportData(branch, months);
 
@@ -295,6 +354,7 @@ export function AdminReports() {
     <>
       <PageHead
         title="Báo cáo & thống kê"
+        desc="Doanh thu, biến động hội viên, hiệu suất lớp học và huấn luyện viên theo chi nhánh."
         actions={
           <>
             <BranchFilter branches={branches} value={branch} onChange={setBranch} />
@@ -328,114 +388,173 @@ export function AdminReports() {
         <div className="card" style={{ padding: 24 }}>Đang tải báo cáo thống kê...</div>
       ) : (
         <>
-          {tab === 'revenue' && (
-            <>
-              <div className="grid g3 mb16">
-                <StatCard icon={<DollarSign size={22} />} label={`Tổng doanh thu ${months} tháng`} value={fmtMoneyShort(totalRev)} color="#7c5cff" />
-                <StatCard icon={<Users size={22} />} label="Từ gói hội viên" value={fmtMoneyShort(data.revenue.reduce((a, r) => a + r.membership, 0))} color="#ff5c8a" />
-                <StatCard icon={<Dumbbell size={22} />} label="Từ gói PT" value={fmtMoneyShort(data.revenue.reduce((a, r) => a + r.pt, 0))} color="#00d1b2" />
-              </div>
-              <div className="grid g2">
-                <div className="card">
-                  <div className="card-head">
-                    <h2>Doanh thu theo loại gói</h2>
-                    <div className="chips">
-                      <button className={`chip ${revGranularity === 'day' ? 'on' : ''}`} onClick={() => setRevGranularity('day')}>14 ngày</button>
-                      <button className={`chip ${revGranularity === 'month' ? 'on' : ''}`} onClick={() => setRevGranularity('month')}>Tháng</button>
-                      <button className={`chip ${revGranularity === 'year' ? 'on' : ''}`} onClick={() => setRevGranularity('year')}>Năm</button>
+          {tab === 'revenue' && (() => {
+            const curYearRev = data.yearlyRevenue.at(-1);
+            const totalPlanRev = data.planRevenue.reduce((a, p) => a + p.revenue, 0);
+            return (
+              <>
+                <div className="grid g4 mb16">
+                  <StatCard icon={<DollarSign size={22} />} label={`Tổng doanh thu ${months} tháng`} value={fmtMoneyShort(totalRev)} color="#7c5cff" />
+                  <StatCard icon={<Users size={22} />} label="Từ gói hội viên" value={fmtMoneyShort(data.revenue.reduce((a, r) => a + r.membership, 0))} color="#ff5c8a" />
+                  <StatCard icon={<Dumbbell size={22} />} label="Từ gói PT" value={fmtMoneyShort(data.revenue.reduce((a, r) => a + r.pt, 0))} color="#00d1b2" />
+                  <StatCard
+                    icon={<TrendingUp size={22} />}
+                    label={`Doanh thu năm ${curYearRev?.label ?? ''}`}
+                    value={fmtMoneyShort(curYearRev?.total ?? 0)}
+                    color="#ffb020"
+                    sub={`HV: ${fmtMoneyShort(curYearRev?.membership ?? 0)} · PT: ${fmtMoneyShort(curYearRev?.pt ?? 0)}`}
+                  />
+                </div>
+                <div className="grid g2 mb16">
+                  <div className="card">
+                    <div className="card-head"><h2>Doanh thu theo loại gói ({months} tháng)</h2></div>
+                    <div style={{ height: 300 }}>
+                      <ResponsiveContainer>
+                        <BarChart data={data.revenue}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                          <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
+                          <Tooltip formatter={tooltipMoney} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                          <Legend />
+                          <Bar dataKey="membership" name="Gói hội viên" stackId="a" fill="#7c5cff" />
+                          <Bar dataKey="pt" name="Gói PT" stackId="a" fill="#00d1b2" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
                     </div>
                   </div>
-                  <div style={{ height: 300 }}>
-                    <ResponsiveContainer>
-                      <BarChart
-                        data={
-                          revGranularity === 'day'
-                            ? (data.dailyRevenue ?? []).map((d) => ({ label: d.label, membership: d.membership, pt: d.pt }))
-                            : revGranularity === 'year'
-                              ? (data.yearlyRevenue ?? []).map((y) => ({ label: y.year, membership: y.membership, pt: y.pt }))
-                              : data.revenue.map((r) => ({ label: r.label, membership: r.membership, pt: r.pt }))
-                        }
-                      >
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="label" axisLine={false} tickLine={false} />
-                        <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
-                        <Tooltip formatter={tooltipMoney} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
-                        <Legend />
-                        <Bar dataKey="membership" name="Gói hội viên" stackId="a" fill="#7c5cff" />
-                        <Bar dataKey="pt" name="Gói PT" stackId="a" fill="#00d1b2" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
+                  <div className="card">
+                    <div className="card-head"><h2>Doanh thu theo chi nhánh</h2></div>
+                    <div style={{ height: 300 }}>
+                      <ResponsiveContainer>
+                        <LineChart data={revenueChartData}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                          <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
+                          <Tooltip formatter={tooltipMoney} />
+                          <Legend />
+                          {branches.map((b, i) => (
+                            <Line key={b.id} type="monotone" dataKey={b.id} name={b.name} stroke={PALETTE[i % PALETTE.length]} strokeWidth={3} dot={{ r: 4 }} />
+                          ))}
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
                   </div>
                 </div>
-                <div className="card">
-                  <div className="card-head"><h2>Doanh thu theo chi nhánh</h2></div>
-                  <div style={{ height: 300 }}>
-                    <ResponsiveContainer>
-                      <LineChart data={revenueChartData}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="label" axisLine={false} tickLine={false} />
-                        <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
-                        <Tooltip formatter={tooltipMoney} />
-                        <Legend />
-                        {branches.map((b, i) => (
-                          <Line key={b.id} type="monotone" dataKey={b.id} name={b.name} stroke={PALETTE[i % PALETTE.length]} strokeWidth={3} dot={{ r: 4 }} />
-                        ))}
-                      </LineChart>
-                    </ResponsiveContainer>
+                <div className="grid g2 mb16">
+                  <div className="card">
+                    <div className="card-head"><h2>Doanh thu 14 ngày gần nhất</h2></div>
+                    <div style={{ height: 280 }}>
+                      <ResponsiveContainer>
+                        <BarChart data={data.dailyRevenue}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                          <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
+                          <Tooltip formatter={tooltipMoney} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                          <Legend />
+                          <Bar dataKey="membership" name="Gói hội viên" stackId="d" fill="#7c5cff" />
+                          <Bar dataKey="pt" name="Gói PT" stackId="d" fill="#00d1b2" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-head"><h2>Doanh thu theo năm</h2></div>
+                    <div style={{ height: 280 }}>
+                      <ResponsiveContainer>
+                        <BarChart data={data.yearlyRevenue}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                          <YAxis tickFormatter={fmtMoneyShort} axisLine={false} tickLine={false} width={55} />
+                          <Tooltip formatter={tooltipMoney} cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                          <Legend />
+                          <Bar dataKey="membership" name="Gói hội viên" stackId="y" fill="#7c5cff" />
+                          <Bar dataKey="pt" name="Gói PT" stackId="y" fill="#00d1b2" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
                   </div>
                 </div>
-              </div>
-              {data.planRevenue && data.planRevenue.length > 0 && (
-                <div className="card mt16">
-                  <div className="card-head"><h2>Doanh thu theo từng gói tập</h2></div>
-                  <div className="table-wrap">
-                    <table>
-                      <thead>
-                        <tr><th>Tên gói</th><th>Loại</th><th>Lượt bán</th><th>Doanh thu</th></tr>
-                      </thead>
-                      <tbody>
-                        {data.planRevenue.map((pr) => (
-                          <tr key={`${pr.planType}-${pr.planName}`}>
-                            <td><b>{pr.planName}</b></td>
-                            <td><Badge color={pr.planType === 'PT' ? 'blue' : 'purple'} plain>{pr.planType === 'PT' ? 'Gói PT' : 'Hội viên'}</Badge></td>
-                            <td>{pr.salesCount}</td>
-                            <td className="bold">{fmtMoney(pr.amount)}</td>
+                <div className="card mb16">
+                  <div className="card-head">
+                    <h2>Doanh thu theo gói dịch vụ</h2>
+                    <span className="small dim">Tổng lũy kế: {fmtMoney(totalPlanRev)}</span>
+                  </div>
+                  {data.planRevenue.length === 0 ? (
+                    <div className="small dim">Chưa có giao dịch hoàn tất cho bộ lọc này.</div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Tên gói</th>
+                            <th>Loại</th>
+                            <th>Số giao dịch</th>
+                            <th>Tỷ trọng</th>
+                            <th>Tổng doanh thu</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {data.planRevenue.map((p) => {
+                            const pct = totalPlanRev > 0 ? Math.round((p.revenue / totalPlanRev) * 100) : 0;
+                            return (
+                              <tr key={`${p.planType}-${p.planName}`}>
+                                <td><b>{p.planName}</b></td>
+                                <td>
+                                  <Badge color={p.planType === 'PT' ? 'purple' : 'green'}>
+                                    {p.planType === 'PT' ? 'Gói PT' : 'Hội viên'}
+                                  </Badge>
+                                </td>
+                                <td>{p.transactions}</td>
+                                <td style={{ minWidth: 140 }}>
+                                  <div className="row small">
+                                    <div className="grow"><Progress value={pct} color={p.color} /></div>
+                                    <span>{pct}%</span>
+                                  </div>
+                                </td>
+                                <td className="bold">{fmtMoney(p.revenue)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              )}
-              <div className="table-wrap mt16">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Kỳ</th>
-                      <th>Gói hội viên</th>
-                      <th>Gói PT</th>
-                      {branches.map((b) => <th key={b.id}>{b.name}</th>)}
-                      <th>Tổng</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.revenue.map((r) => (
-                      <tr key={r.key}>
-                        <td><b>{r.label}</b></td>
-                        <td>{fmtMoney(r.membership)}</td>
-                        <td>{fmtMoney(r.pt)}</td>
-                        {branches.map((b) => <td key={b.id}>{fmtMoney(r.byBranch[b.id] ?? 0)}</td>)}
-                        <td className="bold">{fmtMoney(r.membership + r.pt)}</td>
+                <div className="table-wrap mt16">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Kỳ</th>
+                        <th>Gói hội viên</th>
+                        <th>Gói PT</th>
+                        {branches.map((b) => <th key={b.id}>{b.name}</th>)}
+                        <th>Tổng</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
+                    </thead>
+                    <tbody>
+                      {data.revenue.map((r) => (
+                        <tr key={r.key}>
+                          <td><b>{r.label}</b></td>
+                          <td>{fmtMoney(r.membership)}</td>
+                          <td>{fmtMoney(r.pt)}</td>
+                          {branches.map((b) => <td key={b.id}>{fmtMoney(r.byBranch[b.id] ?? 0)}</td>)}
+                          <td className="bold">{fmtMoney(r.membership + r.pt)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            );
+          })()}
 
           {tab === 'members' && (
             <>
+              <div className="grid g3 mb16">
+                <StatCard icon={<Users size={22} />} label="Hội viên đang hoạt động" value={data.activeMembersNow} color="#00d1b2" sub={`Tổng ${data.totalMembers} tài khoản`} />
+                <StatCard icon={<RefreshCw size={22} />} label="Tỷ lệ gia hạn (Renewal rate)" value={`${data.renewalRate}%`} color="#2ed47a" sub="Hội viên đã gia hạn / hết hạn" />
+                <StatCard icon={<UserPlus size={22} />} label="Hội viên mới tháng này" value={data.churn.at(-1)?.newMembers ?? 0} color="#7c5cff" />
+              </div>
               <div className="grid g2">
                 <div className="card">
                   <div className="card-head"><h2>Hội viên mới vs rời đi</h2></div>
@@ -491,90 +610,115 @@ export function AdminReports() {
             </>
           )}
 
-          {tab === 'usage' && (
-            <>
-              <div className="grid g3 mb16">
-                <StatCard icon={<Users size={22} />} label="Gói đang hoạt động" value={data.planUsage.reduce((a, p) => a + p.value, 0)} color="#7c5cff" />
-                <StatCard icon={<Activity size={22} />} label="Lượt check-in tháng này" value={data.visits.at(-1)?.count ?? 0} color="#ffb020" />
-                <StatCard icon={<Building2 size={22} />} label="Đang tập hiện tại" value={data.branchPresences.reduce((a, b) => a + b.presentCount, 0)} color="#00d1b2" />
-              </div>
-              <div className="grid g2">
-                <div className="card">
-                  <div className="card-head"><h2>Mật độ check-in theo giờ</h2></div>
-                  <div style={{ height: 280 }}>
-                    <ResponsiveContainer>
-                      <BarChart data={data.hours}>
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                        <XAxis dataKey="hour" axisLine={false} tickLine={false} />
-                        <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={30} />
-                        <Tooltip cursor={{ fill: 'rgba(255,255,255,.04)' }} />
-                        <Bar dataKey="count" name="Lượt check-in" fill="#ffb020" radius={[6, 6, 0, 0]} />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+          {tab === 'usage' && (() => {
+            const eq = data.equipmentStatus;
+            const eqChart = [
+              { name: 'Hoạt động tốt', value: eq.operational, color: '#2ed47a' },
+              { name: 'Đang bảo trì', value: eq.underMaintenance, color: '#ffb020' },
+              { name: 'Bị hỏng', value: eq.broken, color: '#ff5c8a' },
+              { name: 'Ngừng sử dụng', value: eq.decommissioned, color: '#6b7280' },
+            ].filter((x) => x.value > 0);
+
+            return (
+              <>
+                <div className="grid g4 mb16">
+                  <StatCard icon={<Activity size={22} />} label="Check-in hôm nay" value={data.todayCheckinCount} color="#7c5cff" />
+                  <StatCard icon={<CalendarDays size={22} />} label="Check-in tháng này" value={data.visits.at(-1)?.count ?? 0} color="#ffb020" />
+                  <StatCard icon={<Building2 size={22} />} label="Đang tập hiện tại" value={data.branchPresences.reduce((a, b) => a + b.presentCount, 0)} color="#00d1b2" />
+                  <StatCard
+                    icon={<Wrench size={22} />}
+                    label="Thiết bị sẵn sàng"
+                    value={`${eq.readyRate}%`}
+                    color="#2ed47a"
+                    sub={`${eq.operational}/${eq.total} máy · ${eq.openIssues} sự cố mở`}
+                  />
                 </div>
-                <div className="card">
-                  <div className="card-head"><h2>Phân bố gói hội viên đang hoạt động</h2></div>
-                  <div style={{ height: 280 }}>
-                    <ResponsiveContainer>
-                      <PieChart>
-                        <Pie
-                          data={data.planUsage}
-                          dataKey="value"
-                          nameKey="name"
-                          outerRadius={100}
-                          innerRadius={55}
-                          paddingAngle={3}
-                          label={(e: { name?: string; value?: number }) => `${e.name}: ${e.value}`}
-                        >
-                          {data.planUsage.map((p) => <Cell key={p.name} fill={p.color} stroke="none" />)}
-                        </Pie>
-                        <Tooltip />
-                      </PieChart>
-                    </ResponsiveContainer>
+                <div className="grid g2 mb16">
+                  <div className="card">
+                    <div className="card-head"><h2>Mật độ check-in theo giờ</h2></div>
+                    <div style={{ height: 280 }}>
+                      <ResponsiveContainer>
+                        <BarChart data={data.hours}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="hour" axisLine={false} tickLine={false} />
+                          <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={30} />
+                          <Tooltip cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                          <Bar dataKey="count" name="Lượt check-in" fill="#ffb020" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
                   </div>
-                </div>
-              </div>
-              {data.equipmentStatus && data.equipmentStatus.length > 0 && (
-                <div className="card mt16">
-                  <div className="card-head">
-                    <h2><Wrench size={18} /> Tình trạng thiết bị</h2>
-                    <span className="small dim">Tổng: {data.equipmentStatus.reduce((a, x) => a + x.value, 0)} thiết bị</span>
-                  </div>
-                  <div className="grid g2">
-                    <div style={{ height: 220 }}>
+                  <div className="card">
+                    <div className="card-head"><h2>Phân bố gói hội viên đang hoạt động</h2></div>
+                    <div style={{ height: 280 }}>
                       <ResponsiveContainer>
                         <PieChart>
                           <Pie
-                            data={data.equipmentStatus}
+                            data={data.planUsage}
                             dataKey="value"
                             nameKey="name"
-                            outerRadius={85}
-                            innerRadius={45}
+                            outerRadius={100}
+                            innerRadius={55}
                             paddingAngle={3}
+                            label={(e: { name?: string; value?: number }) => `${e.name}: ${e.value}`}
                           >
-                            {data.equipmentStatus.map((eq) => <Cell key={eq.name} fill={eq.color} stroke="none" />)}
+                            {data.planUsage.map((p) => <Cell key={p.name} fill={p.color} stroke="none" />)}
                           </Pie>
                           <Tooltip />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
-                    <div className="col" style={{ justifyContent: 'center', gap: 10 }}>
-                      {data.equipmentStatus.map((eq) => (
-                        <div key={eq.name} className="row between">
-                          <span className="row" style={{ gap: 8 }}>
-                            <span style={{ width: 10, height: 10, borderRadius: 2, background: eq.color }} />
-                            <span>{eq.name}</span>
-                          </span>
-                          <b>{eq.value}</b>
-                        </div>
-                      ))}
-                    </div>
                   </div>
                 </div>
-              )}
-            </>
-          )}
+                <div className="grid g2">
+                  <div className="card">
+                    <div className="card-head"><h2>Lượt check-in theo tháng</h2></div>
+                    <div style={{ height: 260 }}>
+                      <ResponsiveContainer>
+                        <BarChart data={data.visits}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                          <YAxis allowDecimals={false} axisLine={false} tickLine={false} width={35} />
+                          <Tooltip cursor={{ fill: 'rgba(255,255,255,.04)' }} />
+                          <Bar dataKey="count" name="Lượt check-in" fill="#3fa9ff" radius={[6, 6, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                  <div className="card">
+                    <div className="card-head">
+                      <h2>Tình trạng thiết bị ({eq.total} máy)</h2>
+                      <Badge color={eq.openIssues > 0 ? 'red' : 'green'}>
+                        {eq.openIssues} sự cố mở
+                      </Badge>
+                    </div>
+                    {eqChart.length === 0 ? (
+                      <div className="small dim">Chưa có thiết bị nào trong phạm vi lọc.</div>
+                    ) : (
+                      <div className="grid g2" style={{ alignItems: 'center' }}>
+                        <div style={{ height: 220 }}>
+                          <ResponsiveContainer>
+                            <PieChart>
+                              <Pie data={eqChart} dataKey="value" nameKey="name" innerRadius={48} outerRadius={80} paddingAngle={3}>
+                                {eqChart.map((item) => <Cell key={item.name} fill={item.color} stroke="none" />)}
+                              </Pie>
+                              <Tooltip />
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div className="col">
+                          <div className="list-item"><span className="grow small">Hoạt động tốt</span><Badge color="green">{eq.operational}</Badge></div>
+                          <div className="list-item"><span className="grow small">Đang bảo trì</span><Badge color="amber">{eq.underMaintenance}</Badge></div>
+                          <div className="list-item"><span className="grow small">Hỏng hóc</span><Badge color="red">{eq.broken}</Badge></div>
+                          <div className="list-item"><span className="grow small">Ngừng sử dụng</span><Badge color="gray">{eq.decommissioned}</Badge></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
 
           {tab === 'classes' && (
             <>
