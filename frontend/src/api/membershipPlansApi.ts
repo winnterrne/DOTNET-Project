@@ -88,6 +88,8 @@ export interface ApiFreezeRequestDto {
   memberPhone?: string | null;
   planId: string;
   planName: string;
+  branchId?: string | null;
+  branchName?: string | null;
   planEndDate: string;
   maxFreezeTimes: number;
   maxFreezeDays: number;
@@ -103,6 +105,7 @@ export interface ApiFreezeRequestDto {
   handledByName?: string | null;
   createdAt: string;
   handledAt?: string | null;
+  note?: string | null;
 }
 
 export interface PurchaseMembershipPayload {
@@ -214,9 +217,12 @@ export const membershipPlansApi = {
 
   // Yêu cầu tạm ngưng gói (FreezeRequestsController)
   getMyFreezeRequests: () => request<ApiFreezeRequestDto[]>('/freeze-requests/me'),
-  getAllFreezeRequests: (status?: string) => {
-    const qs = status && status !== 'all' ? `?status=${encodeURIComponent(status)}` : '';
-    return request<ApiFreezeRequestDto[]>(`/freeze-requests${qs}`);
+  getAllFreezeRequests: (status?: string, branchId?: string) => {
+    const qs = new URLSearchParams();
+    if (status && status !== 'all') qs.set('status', status);
+    if (branchId && branchId !== 'all') qs.set('branchId', branchId);
+    const s = qs.toString();
+    return request<ApiFreezeRequestDto[]>(`/freeze-requests${s ? `?${s}` : ''}`);
   },
   createFreezeRequest: (payload: { membershipId: string; fromDate: string; days: number; reason: string }) =>
     request<ApiFreezeRequestDto>('/freeze-requests', {

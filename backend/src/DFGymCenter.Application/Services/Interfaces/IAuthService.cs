@@ -15,4 +15,7 @@ public interface IAuthService
     Task<UserDto> UpdateUserByAdminAsync(Guid targetUserId, UpdateUserAdminRequest request, CancellationToken cancellationToken = default);
     Task<UserDto> ResetUserPasswordAsync(Guid targetUserId, ResetUserPasswordRequest request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<MemberDto>> SearchMembersAsync(string? search = null, CancellationToken cancellationToken = default);
+    Task<MemberDto> GetMemberByIdAsync(Guid idOrUserId, CancellationToken cancellationToken = default);
+    Task<MemberDto> CreateMemberAsync(CreateMemberRequest request, CancellationToken cancellationToken = default);
+    Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, CancellationToken cancellationToken = default);
 }

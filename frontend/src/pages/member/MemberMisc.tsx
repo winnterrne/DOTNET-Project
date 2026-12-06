@@ -16,7 +16,7 @@ import {
   type ApiBodyRecompositionDto,
 } from '../../api/bodyMeasurementsApi';
 import { equipmentsApi } from '../../api/equipmentsApi';
-import { emitAppDataChanged } from '../../api/notificationsApi';
+import { emitAppDataChanged, subscribeRealtimeRefresh } from '../../api/notificationsApi';
 import { membershipPlansApi, type ApiMembershipDto, type ApiPaymentDto } from '../../api/membershipPlansApi';
 import { checkinsApi, type ApiCheckinDto } from '../../api/checkinsApi';
 import { userService } from '../../api/user.service';
@@ -1507,8 +1507,8 @@ export function MemberEquipment() {
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setErr('');
     try {
       const [brList, eqList, repList] = await Promise.all([
@@ -1521,19 +1521,27 @@ export function MemberEquipment() {
       setReports(repList);
       setBranch((prev) => prev || brList[0]?.id || '');
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Không thể tải dữ liệu thiết bị');
+      if (!silent) setErr(e instanceof Error ? e.message : 'Không thể tải dữ liệu thiết bị');
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [db.branches]);
 
   useEffect(() => {
-    loadData();
+    void loadData(false);
+    return subscribeRealtimeRefresh(() => {
+      void loadData(true);
+    });
   }, [loadData]);
 
   const mine = useMemo(
-    () => reports.filter((r) => !r.reporterId || r.reporterId === user?.id),
-    [reports, user?.id]
+    () =>
+      reports.filter(
+        (r) =>
+          (!!user?.memberId && r.reporterId === user.memberId) ||
+          (!!user?.id && (r.reporterUserId === user.id || r.reporterId === user.id)),
+      ),
+    [reports, user?.id, user?.memberId],
   );
 
   const eqs = useMemo(
@@ -1586,7 +1594,7 @@ export function MemberEquipment() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'mine', label: 'Phản ánh của tôi', count: mine.filter((r) => r.status !== 'resolved').length },
+          { id: 'mine', label: 'Phản ánh của tôi', count: mine.filter((r) => !['resolved', 'rejected'].includes(r.status)).length },
           { id: 'new', label: <><Wrench size={15} /> Gửi phản ánh mới</> },
         ]}
       />
@@ -1643,9 +1651,11 @@ export function MemberEquipment() {
               <div className="card" key={r.id}>
                 <div className="row between">
                   <div>
-                    <b>{e?.name ?? 'Thiết bị'}</b>
+                    <b>{r.equipmentName ?? e?.name ?? 'Thiết bị'}</b>
                     <div className="small dim">
-                      {e?.code ? `${e.code} · ` : ''}{branchName(r.branchId ?? e?.branchId)}
+                      {(r.equipmentCode ?? e?.code) ? `${r.equipmentCode ?? e?.code} · ` : ''}
+                      {branchName(r.branchId ?? e?.branchId)}
+                      {r.createdAt ? ` · gửi ${fmtDateTime(r.createdAt)}` : ''}
                     </div>
                   </div>
                   <Badge color={badgeColor}>{badgeText}</Badge>
@@ -1657,12 +1667,13 @@ export function MemberEquipment() {
                     <div className="col" style={{ gap: 8 }}>
                       {r.updates.map((u, i) => {
                         const [uText] = getReportInfo(u.status);
+                        const actorName = u.byName ?? L.userById(db, u.by)?.fullName;
                         return (
                           <div key={i} className="row small" style={{ alignItems: 'flex-start' }}>
                             <span style={{ width: 8, height: 8, borderRadius: 4, marginTop: 6, background: 'var(--primary-2)', flexShrink: 0 }} />
                             <div>
-                              <b>{uText}</b> · <span className="dim">{fmtDateTime(u.at)} {u.by ? `· ${L.userById(db, u.by)?.fullName ?? u.by}` : ''}</span>
-                              <div className="muted">{u.note}</div>
+                              <b>{uText}</b> · <span className="dim">{fmtDateTime(u.at)}{actorName ? ` · ${actorName}` : ''}</span>
+                              {u.note && <div className="muted">{u.note}</div>}
                             </div>
                           </div>
                         );

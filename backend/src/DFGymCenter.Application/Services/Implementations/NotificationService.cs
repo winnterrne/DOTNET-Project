@@ -13,18 +13,15 @@ public class NotificationService : INotificationService
     private readonly INotificationRepository _notificationRepository;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IAppDbContext _context;
-    private readonly IRealtimeNotifier _realtimeNotifier;
 
     public NotificationService(
         INotificationRepository notificationRepository,
         IUnitOfWork unitOfWork,
-        IAppDbContext context,
-        IRealtimeNotifier realtimeNotifier)
+        IAppDbContext context)
     {
         _notificationRepository = notificationRepository;
         _unitOfWork = unitOfWork;
         _context = context;
-        _realtimeNotifier = realtimeNotifier;
     }
 
     public async Task<IEnumerable<NotificationDto>> GetUserNotificationsAsync(
@@ -101,7 +98,6 @@ public class NotificationService : INotificationService
         await _notificationRepository.AddAsync(notification, ct);
         await _unitOfWork.SaveChangesAsync(ct);
 
-        await _realtimeNotifier.NotifyUsersAsync(new[] { userId }, title, content, ct);
     }
 
     public async Task SendBatchAsync(
@@ -133,7 +129,6 @@ public class NotificationService : INotificationService
         }
 
         await _unitOfWork.SaveChangesAsync(ct);
-        await _realtimeNotifier.NotifyUsersAsync(distinctUsers, title, content, ct);
     }
 
     public async Task<bool> ExistsRecentAsync(

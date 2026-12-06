@@ -257,7 +257,7 @@ public class BookingRepository : GenericRepository<Booking>, IBookingRepository
 
         var query = _context.Bookings
             .Include(b => b.ClassSession).ThenInclude(cs => cs!.GymClass)
-            .Include(b => b.Availability)
+            .Include(b => b.Availability).ThenInclude(a => a!.Trainer).ThenInclude(t => t.User)
             .Include(b => b.Membership)
             .Where(b => idList.Contains(b.MemberId) &&
                         (b.Status == BookingStatus.Pending || b.Status == BookingStatus.Confirmed));

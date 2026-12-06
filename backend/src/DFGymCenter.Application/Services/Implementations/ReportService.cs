@@ -1,5 +1,6 @@
 using DFGymCenter.Application.DTOs.Report;
 using DFGymCenter.Application.Services.Interfaces;
+using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Interfaces;
 
@@ -22,6 +23,8 @@ public class ReportService : IReportService
     private readonly IReviewRepository _reviewRepository;
     private readonly ITrainerRepository _trainerRepository;
     private readonly IBookingRepository _bookingRepository;
+    private readonly IEquipmentRepository _equipmentRepository;
+    private readonly IEquipmentIssueRepository _equipmentIssueRepository;
 
     public ReportService(
         IBranchRepository branchRepository,
@@ -33,7 +36,9 @@ public class ReportService : IReportService
         IClassSessionRepository classSessionRepository,
         IReviewRepository reviewRepository,
         ITrainerRepository trainerRepository,
-        IBookingRepository bookingRepository)
+        IBookingRepository bookingRepository,
+        IEquipmentRepository equipmentRepository,
+        IEquipmentIssueRepository equipmentIssueRepository)
     {
         _branchRepository = branchRepository;
         _paymentRepository = paymentRepository;
@@ -45,6 +50,30 @@ public class ReportService : IReportService
         _reviewRepository = reviewRepository;
         _trainerRepository = trainerRepository;
         _bookingRepository = bookingRepository;
+        _equipmentRepository = equipmentRepository;
+        _equipmentIssueRepository = equipmentIssueRepository;
+    }
+
+    private static bool IsPtPayment(Payment p) =>
+        SchedulingHelpers.IsPtPlan(p.Membership?.Plan?.PlanType) ||
+        (p.Membership?.Plan?.Name?.Contains("PT", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private static (decimal Membership, decimal Pt) SplitRevenue(IEnumerable<Payment> items)
+    {
+        var ptRev = 0m;
+        var msRev = 0m;
+        foreach (var p in items)
+        {
+            if (IsPtPayment(p))
+            {
+                ptRev += p.Amount;
+            }
+            else
+            {
+                msRev += p.Amount;
+            }
+        }
+        return (msRev, ptRev);
     }
 
     public async Task<ReportOverviewDto> GetOverviewAsync(
@@ -54,10 +83,10 @@ public class ReportService : IReportService
     {
         months = Math.Clamp(months, 1, 24);
         var now = DateTime.UtcNow;
-        var today = now.Date;
+        var todayVn = SchedulingHelpers.ToVietnamDate(now);
 
         var monthStarts = Enumerable.Range(0, months)
-            .Select(i => new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(-(months - 1 - i)))
+            .Select(i => new DateTime(todayVn.Year, todayVn.Month, 1).AddMonths(-(months - 1 - i)))
             .ToList();
 
         var branches = await _branchRepository.GetAllAsync(cancellationToken);
@@ -69,9 +98,32 @@ public class ReportService : IReportService
             : (await _memberRepository.GetAllIdsAsync(cancellationToken)).ToHashSet();
 
         bool ActiveOn(Guid memberId, DateTime date) =>
-            memberships.Any(m => m.MemberId == memberId && m.StartDate.Date <= date && date <= m.EndDate.Date);
+            memberships.Any(m =>
+                m.MemberId == memberId &&
+                (m.Status == MembershipStatus.Active ||
+                 m.Status == MembershipStatus.Frozen ||
+                 (date < todayVn && m.Status == MembershipStatus.Expired)) &&
+                m.StartDate.Date <= date &&
+                date <= m.EndDate.Date);
 
-        var activeMembersNow = memberIds.Count(id => ActiveOn(id, today));
+        var activeMembersNow = memberIds.Count(id => ActiveOn(id, todayVn));
+
+        var validGymMemberships = memberships
+            .Where(m =>
+                m.Status != MembershipStatus.Pending &&
+                m.Status != MembershipStatus.Cancelled &&
+                m.Plan != null &&
+                !SchedulingHelpers.IsPtPlan(m.Plan.PlanType))
+            .ToList();
+
+        var gymMemberGroups = validGymMemberships.GroupBy(m => m.MemberId).ToList();
+        var renewedMembersCount = gymMemberGroups.Count(g => g.Count() > 1 || g.Any(m => m.RenewedFromId.HasValue));
+        var eligibleRenewalCount = gymMemberGroups.Count(g =>
+            g.Count() > 1 ||
+            g.Any(m => m.RenewedFromId.HasValue || m.EndDate.Date < todayVn || m.Status == MembershipStatus.Expired));
+        var renewalRate = eligibleRenewalCount > 0
+            ? Math.Round((double)renewedMembersCount / eligibleRenewalCount * 100, 1)
+            : 0;
 
         var revenue = monthStarts.Select(ms =>
         {
@@ -80,15 +132,11 @@ public class ReportService : IReportService
             var label = $"T{ms.Month}/{ms.Year % 100:D2}";
             var inMonth = payments.Where(p =>
             {
-                var dt = p.PaidAt ?? p.CreatedAt;
-                return dt >= ms && dt < me;
+                var dtVn = SchedulingHelpers.ToVietnamDate(p.PaidAt ?? p.CreatedAt);
+                return dtVn >= ms && dtVn < me;
             }).ToList();
 
-            var ptRev = inMonth
-                .Where(p => SchedulingHelpers.IsPtPlan(p.Membership?.Plan?.PlanType) ||
-                            (p.Membership?.Plan?.Name?.Contains("PT", StringComparison.OrdinalIgnoreCase) ?? false))
-                .Sum(p => p.Amount);
-            var msRev = inMonth.Sum(p => p.Amount) - ptRev;
+            var (msRev, ptRev) = SplitRevenue(inMonth);
 
             var byBranch = branches.ToDictionary(
                 b => b.Id.ToString(),
@@ -98,21 +146,84 @@ public class ReportService : IReportService
             return new MonthlyRevenueDto(key, label, msRev, ptRev, byBranch);
         }).ToList();
 
+        var dailyRevenue = Enumerable.Range(0, 14)
+            .Select(i => todayVn.AddDays(-(13 - i)))
+            .Select(day =>
+            {
+                var inDay = payments.Where(p => SchedulingHelpers.ToVietnamDate(p.PaidAt ?? p.CreatedAt) == day);
+                var (msRev, ptRev) = SplitRevenue(inDay);
+                return new DailyRevenueDto(
+                    day.ToString("yyyy-MM-dd"),
+                    day.ToString("dd/MM"),
+                    msRev,
+                    ptRev,
+                    msRev + ptRev
+                );
+            })
+            .ToList();
+
+        var paymentYears = payments
+            .Select(p => SchedulingHelpers.ToVietnamDate(p.PaidAt ?? p.CreatedAt).Year)
+            .Distinct()
+            .ToHashSet();
+        paymentYears.Add(todayVn.Year);
+
+        var yearlyRevenue = paymentYears
+            .OrderBy(y => y)
+            .Select(year =>
+            {
+                var inYear = payments.Where(p => SchedulingHelpers.ToVietnamDate(p.PaidAt ?? p.CreatedAt).Year == year);
+                var (msRev, ptRev) = SplitRevenue(inYear);
+                return new YearlyRevenueDto(year, year.ToString(), msRev, ptRev, msRev + ptRev);
+            })
+            .ToList();
+
+        var planRevenue = payments
+            .GroupBy(p => new
+            {
+                Name = p.Membership?.Plan?.Name ?? "Gói khác",
+                PlanType = IsPtPayment(p) ? "PT" : "MEMBERSHIP"
+            })
+            .Select(g => new
+            {
+                g.Key.Name,
+                g.Key.PlanType,
+                Transactions = g.Count(),
+                Revenue = g.Sum(p => p.Amount)
+            })
+            .OrderByDescending(x => x.Revenue)
+            .Select((x, idx) => new PlanRevenueDto(
+                x.Name,
+                x.PlanType,
+                x.Transactions,
+                x.Revenue,
+                Palette[idx % Palette.Length]
+            ))
+            .ToList();
+
         var churn = monthStarts.Select(ms =>
         {
             var me = ms.AddMonths(1).AddDays(-1);
-            var end = me > today ? today : me;
+            var end = me > todayVn ? todayVn : me;
             var key = ms.ToString("yyyy-MM");
             var label = $"T{ms.Month}/{ms.Year % 100:D2}";
 
             var activeStart = memberIds.Where(id => ActiveOn(id, ms)).ToList();
             var lost = activeStart.Count(id =>
                 !ActiveOn(id, end) &&
-                !memberships.Any(m => m.MemberId == id && m.StartDate.Date > ms && m.StartDate.Date <= end));
+                !memberships.Any(m =>
+                    m.MemberId == id &&
+                    m.Status != MembershipStatus.Pending &&
+                    m.Status != MembershipStatus.Cancelled &&
+                    m.StartDate.Date > ms &&
+                    m.StartDate.Date <= end));
 
             var newMembers = memberIds.Count(id =>
             {
-                var first = memberships.Where(m => m.MemberId == id).OrderBy(m => m.StartDate).FirstOrDefault();
+                var first = memberships
+                    .Where(m => m.MemberId == id && m.Status != MembershipStatus.Pending && m.Status != MembershipStatus.Cancelled)
+                    .OrderBy(m => m.StartDate)
+                    .FirstOrDefault();
                 return first != null && first.StartDate.Date >= ms && first.StartDate.Date <= me;
             });
 
@@ -120,7 +231,12 @@ public class ReportService : IReportService
             return new MonthlyChurnDto(key, label, activeStart.Count, lost, newMembers, rate);
         }).ToList();
 
-        var activeMs = memberships.Where(m => m.StartDate.Date <= today && today <= m.EndDate.Date).ToList();
+        var activeMs = memberships
+            .Where(m =>
+                (m.Status == MembershipStatus.Active || m.Status == MembershipStatus.Frozen) &&
+                m.StartDate.Date <= todayVn &&
+                todayVn <= m.EndDate.Date)
+            .ToList();
         var planUsage = activeMs
             .GroupBy(m => m.Plan.Name)
             .Select((g, idx) => new PlanUsageDto(g.Key, g.Count(), Palette[idx % Palette.Length]))
@@ -140,11 +256,17 @@ public class ReportService : IReportService
             ? allCheckins.Where(c => c.BranchId == branchId.Value).ToList()
             : allCheckins.ToList();
 
+        var todayCheckinCount = filteredCheckins.Count(c => SchedulingHelpers.ToVietnamDate(c.CheckInAt) == todayVn);
+
         var visits = monthStarts.Select(ms =>
         {
             var me = ms.AddMonths(1);
             var label = $"T{ms.Month}/{ms.Year % 100:D2}";
-            return new MonthlyVisitDto(label, filteredCheckins.Count(c => c.CheckInAt >= ms && c.CheckInAt < me));
+            return new MonthlyVisitDto(label, filteredCheckins.Count(c =>
+            {
+                var dtVn = SchedulingHelpers.ToVietnamDate(c.CheckInAt);
+                return dtVn >= ms && dtVn < me;
+            }));
         }).ToList();
 
         var hours = Enumerable.Range(5, 18).Select(h => new HourlyCheckinDto(
@@ -154,11 +276,15 @@ public class ReportService : IReportService
 
         var gymClasses = await _gymClassRepository.GetAllWithBranchAsync(branchId, cancellationToken);
         var sessions = await _classSessionRepository.GetPastNonCancelledWithDetailsAsync(now, cancellationToken);
+        var branchClassIds = gymClasses.Select(c => c.Id).ToHashSet();
+        var scopedSessions = branchId.HasValue
+            ? sessions.Where(s => branchClassIds.Contains(s.ClassId)).ToList()
+            : sessions.ToList();
         var reviews = await _reviewRepository.GetAllAsync(cancellationToken);
 
         var classReports = gymClasses.Select(c =>
         {
-            var ss = sessions.Where(s => s.ClassId == c.Id).ToList();
+            var ss = scopedSessions.Where(s => s.ClassId == c.Id).ToList();
             var bks = ss.SelectMany(s => s.Bookings).ToList();
             var booked = bks.Count(b => b.Status != BookingStatus.Cancelled
                                      && b.Status != BookingStatus.Rejected
@@ -186,17 +312,17 @@ public class ReportService : IReportService
             );
         }).ToList();
 
-        var trainers = await _trainerRepository.GetAllWithDetailsAsync(branchId: null, cancellationToken);
+        var trainers = await _trainerRepository.GetAllWithDetailsAsync(branchId, cancellationToken);
         var ptBookings = await _bookingRepository.GetAllPtBookingsWithAvailabilityAsync(cancellationToken);
 
         var trainerReports = trainers.Select(t =>
         {
-            var pt = ptBookings.Where(b => b.Availability!.TrainerId == t.Id).ToList();
+            var pt = ptBookings.Where(b => b.Availability != null && b.Availability.TrainerId == t.Id).ToList();
             var done = pt.Count(b => b.Status == BookingStatus.Attended ||
                                      b.Status.ToString().Equals("Completed", StringComparison.OrdinalIgnoreCase));
             var noShow = pt.Count(b => b.Status == BookingStatus.NoShow);
             var rejected = pt.Count(b => b.Status == BookingStatus.Rejected || b.Status == BookingStatus.Cancelled);
-            var clsCount = sessions.Count(s => s.TrainerId == t.Id);
+            var clsCount = scopedSessions.Count(s => s.TrainerId == t.Id);
             var rv = reviews.Where(r => r.TrainerId == t.Id).ToList();
 
             return new TrainerReportDto(
@@ -219,18 +345,52 @@ public class ReportService : IReportService
             SchedulingHelpers.Utc(p.PaidAt ?? p.CreatedAt)
         )).ToList();
 
+        var equipments = await _equipmentRepository.GetAllByBranchAsync(branchId, cancellationToken);
+        var equipmentIssues = await _equipmentIssueRepository.GetReportsWithDetailsAsync(
+            equipmentId: null,
+            branchId: branchId,
+            cancellationToken: cancellationToken);
+
+        var totalEq = equipments.Count;
+        var operationalEq = equipments.Count(e => e.Status == EquipmentStatus.Operational);
+        var maintenanceEq = equipments.Count(e => e.Status == EquipmentStatus.UnderMaintenance);
+        var brokenEq = equipments.Count(e => e.Status == EquipmentStatus.Broken);
+        var decommissionedEq = equipments.Count(e => e.Status == EquipmentStatus.Decommissioned);
+        var openIssuesCount = equipmentIssues.Count(i =>
+            i.Status == IssueStatus.Open || i.Status == IssueStatus.Investigating);
+        var usableEq = totalEq - decommissionedEq;
+        var readyRate = usableEq > 0
+            ? Math.Round((double)operationalEq / usableEq * 100, 1)
+            : 0;
+
+        var equipmentStatus = new EquipmentStatusSummaryDto(
+            totalEq,
+            operationalEq,
+            maintenanceEq,
+            brokenEq,
+            decommissionedEq,
+            openIssuesCount,
+            readyRate
+        );
+
         return new ReportOverviewDto(
             activeMembersNow,
             memberIds.Count,
+            todayCheckinCount,
+            renewalRate,
             branchPresences,
             revenue,
+            dailyRevenue,
+            yearlyRevenue,
+            planRevenue,
             churn,
             planUsage,
             visits,
             hours,
             classReports,
             trainerReports,
-            recentPayments
+            recentPayments,
+            equipmentStatus
         );
     }
 }

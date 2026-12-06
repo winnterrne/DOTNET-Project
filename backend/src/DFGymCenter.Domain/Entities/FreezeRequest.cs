@@ -13,6 +13,8 @@ public class FreezeRequest : BaseEntity
     public string Reason { get; set; } = string.Empty;
     public FreezeRequestStatus Status { get; set; } = FreezeRequestStatus.Pending;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public DateTime? HandledAt { get; set; }
+    public string? Note { get; set; }
 
     // Navigation properties
     public Membership Membership { get; set; } = null!;

@@ -13,7 +13,7 @@ import {
 } from '../../api/membershipPlansApi';
 import { branchesApi, type BranchApiDto } from '../../api/branchesApi';
 import { ptApi, type ApiPtBalanceDto } from '../../api/ptApi';
-import { emitAppDataChanged } from '../../api/notificationsApi';
+import { emitAppDataChanged, subscribeRealtimeRefresh } from '../../api/notificationsApi';
 import { getAuthToken, isApiNetworkError } from '../../api/apiClient';
 import type { MembershipPlan, PTPlan, PaymentMethod } from '../../types';
 
@@ -79,12 +79,12 @@ export function MemberMemberships() {
   const [apiBranchPick, setApiBranchPick] = useState<ApiMembershipPlanDto | null>(null);
   const [freezeFor, setFreezeFor] = useState<string | null>(null);
 
-  const loadFromApi = useCallback(async () => {
+  const loadFromApi = useCallback(async (silent = false) => {
     if (!getAuthToken()) {
       setApiMode(false);
       return;
     }
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const [plans, branches, memberships, freezes, ptBal] = await Promise.all([
         membershipPlansApi.getAll(),
@@ -102,16 +102,19 @@ export function MemberMemberships() {
     } catch (err) {
       if (isApiNetworkError(err)) {
         setApiMode(false);
-      } else {
+      } else if (!silent) {
         toast((err as Error).message, 'error');
       }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [toast]);
 
   useEffect(() => {
-    loadFromApi();
+    void loadFromApi(false);
+    return subscribeRealtimeRefresh(() => {
+      void loadFromApi(true);
+    });
   }, [loadFromApi]);
 
   // Derived API data
@@ -271,7 +274,7 @@ export function MemberMemberships() {
         desc="Mua, gia hạn, tạm ngưng gói hội viên và quản lý gói PT 1-kèm-1."
         actions={
           apiMode ? (
-            <button className="btn sm" onClick={loadFromApi} disabled={loading}>
+            <button className="btn sm" onClick={() => void loadFromApi(false)} disabled={loading}>
               <RefreshCw size={14} className={loading ? 'spin' : ''} /> Làm mới
             </button>
           ) : undefined
@@ -609,7 +612,7 @@ export function MemberMemberships() {
             apiFreezes.length === 0 ? <Empty text="Chưa có yêu cầu freeze nào" /> : (
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Gửi lúc</th><th>Gói</th><th>Khoảng tạm ngưng</th><th>Số ngày</th><th>Lý do</th><th>Trạng thái</th><th>Người xử lý</th></tr></thead>
+                  <thead><tr><th>Gửi lúc</th><th>Gói</th><th>Khoảng tạm ngưng</th><th>Số ngày</th><th>Lý do</th><th>Trạng thái</th><th>Xử lý & Ghi chú</th></tr></thead>
                   <tbody>
                     {apiFreezes.map((f) => {
                       const badge = apiFreezeBadge(f.status);
@@ -621,7 +624,14 @@ export function MemberMemberships() {
                           <td>{f.days}</td>
                           <td className="small muted">{f.reason}</td>
                           <td><Badge color={badge[1]}>{badge[0]}</Badge></td>
-                          <td className="small">{f.handledByName || '—'}</td>
+                          <td className="small">
+                            {f.handledByName || f.handledAt ? (
+                              <>
+                                <div>{f.handledByName || 'Lễ tân'}{f.handledAt ? ` · ${fmtDateTime(f.handledAt)}` : ''}</div>
+                                {f.note && <div className="dim">Ghi chú: {f.note}</div>}
+                              </>
+                            ) : '—'}
+                          </td>
                         </tr>
                       );
                     })}
@@ -741,7 +751,7 @@ export function MemberMemberships() {
         <FreezeModal
           membershipId={freezeFor}
           apiMembership={selectedApiMembershipForFreeze}
-          onSaved={loadFromApi}
+          onSaved={() => loadFromApi(false)}
           onClose={() => setFreezeFor(null)}
         />
       )}

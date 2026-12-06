@@ -474,10 +474,11 @@ public class AppDbContextInitialiser
             // 5. Seed Thiết bị mẫu (Equipments), 3 mốc InBody & 1 FreezeRequest mẫu
             if (!await _context.Equipments.AnyAsync())
             {
+                var nowUtc = DateTime.UtcNow;
                 await _context.Equipments.AddRangeAsync(
-                    new Equipment { BranchId = firstBranch.Id, Name = "Máy chạy bộ Technogym Run #01", Type = "Cardio", Status = EquipmentStatus.Operational },
-                    new Equipment { BranchId = firstBranch.Id, Name = "Khung Squat & Deadlift Olympic #01", Type = "Strength", Status = EquipmentStatus.Operational },
-                    new Equipment { BranchId = firstBranch.Id, Name = "Giàn kéo xô Cable Crossover #02", Type = "Machine", Status = EquipmentStatus.UnderMaintenance }
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-CAD-001", Name = "Máy chạy bộ Technogym Run #01", Type = "Cardio", Status = EquipmentStatus.Operational, CreatedAt = nowUtc },
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-STR-001", Name = "Khung Squat & Deadlift Olympic #01", Type = "Strength", Status = EquipmentStatus.Operational, CreatedAt = nowUtc },
+                    new Equipment { BranchId = firstBranch.Id, Code = "EQ-MCH-002", Name = "Giàn kéo xô Cable Crossover #02", Type = "Machine", Status = EquipmentStatus.UnderMaintenance, CreatedAt = nowUtc }
                 );
             }
 

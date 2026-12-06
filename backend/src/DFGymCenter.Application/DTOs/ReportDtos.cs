@@ -3,15 +3,55 @@ namespace DFGymCenter.Application.DTOs.Report;
 public record ReportOverviewDto(
     int ActiveMembersNow,
     int TotalMembers,
+    int TodayCheckinCount,
+    double RenewalRate,
     List<BranchPresenceDto> BranchPresences,
     List<MonthlyRevenueDto> Revenue,
+    List<DailyRevenueDto> DailyRevenue,
+    List<YearlyRevenueDto> YearlyRevenue,
+    List<PlanRevenueDto> PlanRevenue,
     List<MonthlyChurnDto> Churn,
     List<PlanUsageDto> PlanUsage,
     List<MonthlyVisitDto> Visits,
     List<HourlyCheckinDto> Hours,
     List<ClassReportDto> Classes,
     List<TrainerReportDto> Trainers,
-    List<RecentPaymentDto> RecentPayments
+    List<RecentPaymentDto> RecentPayments,
+    EquipmentStatusSummaryDto EquipmentStatus
+);
+
+public record DailyRevenueDto(
+    string Key,
+    string Label,
+    decimal Membership,
+    decimal Pt,
+    decimal Total
+);
+
+public record YearlyRevenueDto(
+    int Year,
+    string Label,
+    decimal Membership,
+    decimal Pt,
+    decimal Total
+);
+
+public record PlanRevenueDto(
+    string PlanName,
+    string PlanType,
+    int Transactions,
+    decimal Revenue,
+    string Color
+);
+
+public record EquipmentStatusSummaryDto(
+    int Total,
+    int Operational,
+    int UnderMaintenance,
+    int Broken,
+    int Decommissioned,
+    int OpenIssues,
+    double ReadyRate
 );
 
 public record BranchPresenceDto(

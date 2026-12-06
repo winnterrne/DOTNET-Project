@@ -95,20 +95,39 @@ public class CheckinService : ICheckinService
         if (!card.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
         {
             var latestMs = card.Member.Memberships.OrderByDescending(m => m.EndDate).FirstOrDefault();
+            var normalizedStatus = card.Status.ToUpperInvariant();
+            var isLost = normalizedStatus == "LOST";
             return new CheckinOperationResultDto
             {
                 Allowed = false,
                 Action = "DENIED",
-                DenyCode = "CARD_LOCKED",
+                DenyCode = isLost ? "CARD_LOST" : "CARD_LOCKED",
                 MemberId = card.Member.Id,
                 MemberName = card.Member.User.FullName,
                 CardCode = card.CardCode,
-                CardStatus = card.Status.ToUpperInvariant(),
+                CardStatus = normalizedStatus,
                 PlanName = latestMs?.Plan?.Name,
                 MembershipStatus = latestMs?.Status.ToString().ToUpperInvariant(),
                 PlanEndDate = latestMs?.EndDate,
-                Message = $"Thẻ {card.CardCode} đang ở trạng thái {card.Status.ToUpperInvariant()} nên không thể quét cổng. Vui lòng liên hệ lễ tân để check-in thủ công hoặc cấp thẻ mới."
+                Message = isLost
+                    ? $"Thẻ {card.CardCode} đã được báo MẤT (LOST) và vô hiệu hóa. Vui lòng liên hệ lễ tân để check-in thủ công hoặc cấp lại thẻ mới."
+                    : $"Thẻ {card.CardCode} đang bị KHÓA ({normalizedStatus}) nên không thể quét cổng. Vui lòng liên hệ lễ tân để hỗ trợ."
             };
+        }
+
+        var recentCheckin = await _checkinRepository.GetRecentCheckinAsync(
+            card.MemberId,
+            DateTime.UtcNow.AddSeconds(-30),
+            cancellationToken);
+        if (recentCheckin != null && recentCheckin.BranchId == branch.Id)
+        {
+            var latestMs = card.Member.Memberships.OrderByDescending(m => m.EndDate).FirstOrDefault();
+            return BuildDenied(
+                card.Member,
+                card,
+                latestMs,
+                "DOUBLE_SCAN",
+                $"Thẻ {card.CardCode} vừa được quét check-in trước đó chưa đầy 30 giây. Vui lòng đợi giây lát.");
         }
 
         var method = request.Method.Equals("Card", StringComparison.OrdinalIgnoreCase)
@@ -134,13 +153,23 @@ public class CheckinService : ICheckinService
         if (string.IsNullOrWhiteSpace(reasonText))
             throw new ValidationException("Vui lòng nhập lý do check-in thủ công.");
 
-        var staff = await _staffRepository.GetByUserIdWithBranchAsync(staffUserId, cancellationToken);
-        var targetBranchId = request.BranchId ?? staff?.BranchId ?? Guid.Empty;
-        if (targetBranchId == Guid.Empty)
-            throw new ValidationException("Không xác định được chi nhánh check-in.");
+        var (operatorUser, branch) = await ValidateOperatorAndBranchAsync(
+            staffUserId,
+            request.BranchId,
+            requireBranch: true,
+            requireActiveBranch: false,
+            cancellationToken);
 
-        var branch = await _branchRepository.GetByIdAsync(targetBranchId, cancellationToken)
-            ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {targetBranchId}");
+        if (!branch!.IsActive || !branch.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = "BRANCH_INACTIVE",
+                Message = $"Chi nhánh {branch.Name} hiện đang tạm ngưng hoạt động."
+            };
+        }
 
         var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {request.MemberId}");
@@ -150,7 +179,7 @@ public class CheckinService : ICheckinService
             branch,
             card: null,
             CheckinMethod.Manual,
-            recordedByStaffId: staff?.Id,
+            recordedByStaffId: operatorUser.Staff?.Id,
             note: reasonText.Trim(),
             cancellationToken);
     }
@@ -188,16 +217,55 @@ public class CheckinService : ICheckinService
                 Message = "Hội viên chưa check-in hoặc đã check-out trước đó."
             };
         }
+        var elapsedSeconds = (DateTime.UtcNow - SchedulingHelpers.Utc(openCheckin.CheckInAt)).TotalSeconds;
+        if (elapsedSeconds < 30)
+        {
+            var remainSec = Math.Max(1, (int)Math.Ceiling(30 - elapsedSeconds));
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = "CHECKOUT_TOO_SOON",
+                MemberId = card.MemberId,
+                MemberName = card.Member.User.FullName,
+                CardCode = card.CardCode,
+                CardStatus = card.Status.ToUpperInvariant(),
+                Checkin = MapToDto(openCheckin),
+                Message = $"Vừa mới check-in tại cổng. Vui lòng chờ thêm {remainSec} giây trước khi check-out."
+            };
+        }
 
         return await CompleteCheckoutAsync(openCheckin, cancellationToken);
     }
 
     public async Task<CheckinOperationResultDto> CheckOutByIdAsync(
         Guid checkinId,
+        Guid staffUserId,
         CancellationToken cancellationToken = default)
     {
         var checkin = await _checkinRepository.GetByIdWithDetailsAsync(checkinId, cancellationToken)
             ?? throw new NotFoundException($"Không tìm thấy lượt check-in với mã: {checkinId}");
+
+        var (_, branch) = await ValidateOperatorAndBranchAsync(
+            staffUserId,
+            checkin.BranchId,
+            requireBranch: true,
+            requireActiveBranch: false,
+            cancellationToken);
+
+        if (!branch!.IsActive || !branch.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = "BRANCH_INACTIVE",
+                MemberId = checkin.MemberId,
+                MemberName = checkin.Member.User.FullName,
+                Checkin = MapToDto(checkin),
+                Message = $"Chi nhánh {branch.Name} hiện đang tạm ngưng hoạt động."
+            };
+        }
 
         if (checkin.CheckOutAt.HasValue)
         {
@@ -218,6 +286,7 @@ public class CheckinService : ICheckinService
 
     public async Task<CheckinOperationResultDto> CheckOutManualAsync(
         ManualCheckoutRequest request,
+        Guid staffUserId,
         CancellationToken cancellationToken = default)
     {
         var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(request.MemberId, cancellationToken)
@@ -237,24 +306,56 @@ public class CheckinService : ICheckinService
             };
         }
 
+        var (_, branch) = await ValidateOperatorAndBranchAsync(
+            staffUserId,
+            openCheckin.BranchId,
+            requireBranch: true,
+            requireActiveBranch: false,
+            cancellationToken);
+
+        if (!branch!.IsActive || !branch.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+        {
+            return new CheckinOperationResultDto
+            {
+                Allowed = false,
+                Action = "DENIED",
+                DenyCode = "BRANCH_INACTIVE",
+                MemberId = member.Id,
+                MemberName = member.User.FullName,
+                Checkin = MapToDto(openCheckin),
+                Message = $"Chi nhánh {branch.Name} hiện đang tạm ngưng hoạt động."
+            };
+        }
+
         return await CompleteCheckoutAsync(openCheckin, cancellationToken);
     }
 
     public async Task<IReadOnlyList<CheckinDto>> GetActiveCheckinsAsync(
         Guid? branchId,
+        bool includeSensitive = false,
         CancellationToken cancellationToken = default)
     {
         var active = await _checkinRepository.GetActiveCheckinsAsync(branchId, cancellationToken);
-        return active.Select(MapToDto).ToList();
+        return active.Select(c => MapToDto(c, includeSensitive)).ToList();
     }
 
     public async Task<IReadOnlyList<CheckinDto>> GetHistoryAsync(
+        Guid staffUserId,
         Guid? branchId,
         string? method,
         DateTime? date,
+        DateTime? fromDate,
+        DateTime? toDate,
         string? search,
         CancellationToken cancellationToken = default)
     {
+        var (_, effectiveBranch) = await ValidateOperatorAndBranchAsync(
+            staffUserId,
+            branchId,
+            requireBranch: false,
+            requireActiveBranch: true,
+            cancellationToken);
+
         CheckinMethod? parsedMethod = null;
         if (!string.IsNullOrWhiteSpace(method) && !method.Equals("all", StringComparison.OrdinalIgnoreCase))
         {
@@ -262,9 +363,17 @@ public class CheckinService : ICheckinService
                 parsedMethod = m;
         }
 
+        if (fromDate.HasValue && toDate.HasValue && fromDate.Value.Date > toDate.Value.Date)
+            throw new ValidationException("Ngày bắt đầu không được lớn hơn ngày kết thúc.");
+
         DateTime? fromUtc = null;
         DateTime? toUtc = null;
-        if (date.HasValue)
+        if (fromDate.HasValue || toDate.HasValue)
+        {
+            fromUtc = fromDate?.Date.Subtract(VietnamOffset);
+            toUtc = toDate?.Date.AddDays(1).Subtract(VietnamOffset);
+        }
+        else if (date.HasValue)
         {
             var startLocal = date.Value.Date;
             fromUtc = startLocal.Subtract(VietnamOffset);
@@ -272,7 +381,7 @@ public class CheckinService : ICheckinService
         }
 
         var list = await _checkinRepository.GetHistoryAsync(
-            branchId,
+            effectiveBranch?.Id,
             memberId: null,
             parsedMethod,
             fromUtc,
@@ -338,7 +447,7 @@ public class CheckinService : ICheckinService
             take: 500,
             cancellationToken);
 
-        var pendingFreezeCount = await _freezeRequestRepository.CountPendingAsync(cancellationToken);
+        var pendingFreezeCount = await _freezeRequestRepository.CountPendingAsync(branch.Id, cancellationToken);
         var openIssueCount = await _equipmentIssueRepository.CountOpenByBranchAsync(branch.Id, cancellationToken);
 
         return new StaffDashboardDto
@@ -661,7 +770,59 @@ public class CheckinService : ICheckinService
         PlanEndDate = membership?.EndDate
     };
 
-    private static CheckinDto MapToDto(Checkin c)
+    private async Task<(User OperatorUser, Branch? Branch)> ValidateOperatorAndBranchAsync(
+    Guid operatorUserId,
+    Guid? requestedBranchId,
+    bool requireBranch,
+    bool requireActiveBranch,
+    CancellationToken cancellationToken)
+{
+    var operatorUser = await _context.Users
+        .AsNoTracking()
+        .Include(u => u.Staff)
+        .FirstOrDefaultAsync(u => u.Id == operatorUserId, cancellationToken)
+        ?? throw new NotFoundException("Không tìm thấy tài khoản nhân sự thực hiện.");
+
+    if (operatorUser.Role != UserRole.Staff && operatorUser.Role != UserRole.Admin)
+        throw new ValidationException("Chỉ Lễ tân (Staff) hoặc Quản trị viên (Admin) mới có quyền thực hiện thao tác này.");
+
+    Guid? effectiveBranchId;
+    if (operatorUser.Role == UserRole.Staff)
+    {
+        if (operatorUser.Staff == null || operatorUser.Staff.BranchId == Guid.Empty)
+            throw new ValidationException("Tài khoản Lễ tân chưa được phân công chi nhánh làm việc.");
+
+        if (requestedBranchId.HasValue && requestedBranchId.Value != Guid.Empty && requestedBranchId.Value != operatorUser.Staff.BranchId)
+            throw new ValidationException("Lễ tân chỉ được thao tác và xem dữ liệu thuộc chi nhánh mình phụ trách.");
+
+        effectiveBranchId = operatorUser.Staff.BranchId;
+    }
+    else
+    {
+        effectiveBranchId = requestedBranchId.HasValue && requestedBranchId.Value != Guid.Empty
+            ? requestedBranchId.Value
+            : null;
+    }
+
+    if (requireBranch && !effectiveBranchId.HasValue)
+        throw new ValidationException("Không xác định được chi nhánh thực hiện.");
+
+    Branch? branch = null;
+    if (effectiveBranchId.HasValue)
+    {
+        branch = await _branchRepository.GetByIdAsync(effectiveBranchId.Value, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {effectiveBranchId.Value}");
+
+        if (requireActiveBranch && (!branch.IsActive || !branch.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase)))
+            throw new ValidationException($"Chi nhánh {branch.Name} hiện đang tạm ngưng hoạt động.");
+    }
+
+    return (operatorUser, branch);
+}
+
+    private static CheckinDto MapToDto(Checkin c) => MapToDto(c, includeSensitive: true);
+
+    private static CheckinDto MapToDto(Checkin c, bool includeSensitive)
     {
         int? durationMins = c.CheckOutAt.HasValue
             ? (int)Math.Max(1, Math.Round((c.CheckOutAt.Value - c.CheckInAt).TotalMinutes))
@@ -677,8 +838,8 @@ public class CheckinService : ICheckinService
             MemberId = c.MemberId,
             UserId = c.Member?.UserId ?? Guid.Empty,
             MemberName = c.Member?.User?.FullName ?? string.Empty,
-            MemberEmail = c.Member?.User?.Email ?? string.Empty,
-            MemberPhone = c.Member?.User?.Phone,
+            MemberEmail = includeSensitive ? (c.Member?.User?.Email ?? string.Empty) : string.Empty,
+            MemberPhone = includeSensitive ? c.Member?.User?.Phone : null,
             CardCode = activeCardCode,
             BranchId = c.BranchId,
             BranchName = c.Branch?.Name ?? string.Empty,
@@ -688,7 +849,7 @@ public class CheckinService : ICheckinService
             RecordedBy = c.RecordedBy,
             RecordedByName = c.Recorder?.User?.FullName,
             Method = c.Method.ToString(),
-            Note = c.Note,
+            Note = includeSensitive ? c.Note : null,
             CheckInAt = SchedulingHelpers.Utc(c.CheckInAt),
             CheckOutAt = SchedulingHelpers.Utc(c.CheckOutAt),
             IsAutoCheckout = c.IsAutoCheckout,

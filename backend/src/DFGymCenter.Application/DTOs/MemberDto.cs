@@ -23,3 +23,25 @@ public class MemberDto
     public DateTime? EndDate { get; set; }
     public int RemainingSessions { get; set; }
 }
+
+public class CreateMemberRequest
+{
+    public string FullName { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+    public string? Password { get; set; }
+    public string? Address { get; set; }
+    public DateTime? DateOfBirth { get; set; }
+    public string? Gender { get; set; }
+}
+
+public class UpdateMemberRequest
+{
+    public string FullName { get; set; } = string.Empty;
+    public string? Email { get; set; }
+    public string? Phone { get; set; }
+    public string? Address { get; set; }
+    public DateTime? DateOfBirth { get; set; }
+    public string? Gender { get; set; }
+    public string? UserStatus { get; set; } // ACTIVE | LOCKED
+}

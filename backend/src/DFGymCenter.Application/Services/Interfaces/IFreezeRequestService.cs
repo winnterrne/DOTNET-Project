@@ -9,7 +9,10 @@ public interface IFreezeRequestService
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<FreezeRequestDto>> GetAllFreezeRequestsAsync(
+        Guid operatorUserId,
+        string? operatorRole,
         string? status = null,
+        Guid? branchId = null,
         CancellationToken cancellationToken = default);
 
     Task<FreezeRequestDto> CreateFreezeRequestAsync(
@@ -19,6 +22,7 @@ public interface IFreezeRequestService
 
     Task<FreezeRequestDto> HandleFreezeRequestAsync(
         Guid staffUserId,
+        string? operatorRole,
         Guid freezeRequestId,
         HandleFreezeRequest request,
         CancellationToken cancellationToken = default);

@@ -104,14 +104,7 @@ public class AuthService : IAuthService
             throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
         }
 
-        var userName = !string.IsNullOrWhiteSpace(request.UserName)
-            ? request.UserName.Trim()
-            : email.Split('@')[0];
-
-        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
-        {
-            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
-        }
+        var userName = await GenerateUniqueUserNameAsync(request.UserName, email, cancellationToken);
 
         var user = new User
         {
@@ -311,14 +304,7 @@ public class AuthService : IAuthService
             }
         }
 
-        var userName = !string.IsNullOrWhiteSpace(request.UserName)
-            ? request.UserName.Trim()
-            : email.Split('@')[0];
-
-        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
-        {
-            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
-        }
+        var userName = await GenerateUniqueUserNameAsync(request.UserName, email, cancellationToken);
 
         var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password;
 
@@ -474,39 +460,174 @@ public class AuthService : IAuthService
     public async Task<IReadOnlyList<MemberDto>> SearchMembersAsync(string? search = null, CancellationToken cancellationToken = default)
     {
         var members = await _memberRepository.SearchMembersAsync(search, cancellationToken);
-        return members.Select(m =>
+        return members.Select(MapToMemberDto).ToList();
+    }
+
+    public async Task<MemberDto> GetMemberByIdAsync(Guid idOrUserId, CancellationToken cancellationToken = default)
+    {
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(idOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {idOrUserId}");
+
+        return MapToMemberDto(member);
+    }
+
+    public async Task<MemberDto> CreateMemberAsync(CreateMemberRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Họ và tên hội viên không được để trống.");
+
+        if (string.IsNullOrWhiteSpace(request.Email))
+            throw new ValidationException("Email hội viên không được để trống.");
+
+        var email = request.Email.Trim().ToLowerInvariant();
+        if (await _userRepository.EmailExistsAsync(email, cancellationToken))
+            throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
+
+        var rawPassword = string.IsNullOrWhiteSpace(request.Password) ? "123456" : request.Password.Trim();
+        if (rawPassword.Length < 6)
+            throw new ValidationException("Mật khẩu phải có ít nhất 6 ký tự.");
+
+        var userName = await GenerateUniqueUserNameAsync(null, email, cancellationToken);
+
+        var user = new User
         {
-            var latestMembership = m.Memberships
-                .OrderByDescending(ms => ms.EndDate)
-                .FirstOrDefault();
+            Email = email,
+            UserName = userName,
+            FullName = request.FullName.Trim(),
+            PasswordHash = _tokenService.HashPassword(rawPassword),
+            Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim(),
+            Role = UserRole.Member,
+            Status = UserStatus.Active,
+            CreatedAt = DateTime.UtcNow
+        };
 
-            var primaryCard = m.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
-                ?? m.MemberCards.FirstOrDefault();
+        var cardCode = await _memberRepository.GenerateNextCardCodeAsync(cancellationToken);
+        var dobUtc = request.DateOfBirth.HasValue
+            ? DateTime.SpecifyKind(request.DateOfBirth.Value.Date, DateTimeKind.Utc)
+            : (DateTime?)null;
 
-            return new MemberDto
+        var member = new Member
+        {
+            UserId = user.Id,
+            User = user,
+            Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim(),
+            DateOfBirth = dobUtc,
+            Gender = string.IsNullOrWhiteSpace(request.Gender) ? "male" : request.Gender.Trim()
+        };
+
+        var memberCard = new MemberCard
+        {
+            MemberId = member.Id,
+            CardCode = cardCode,
+            Status = "ACTIVE"
+        };
+
+        member.MemberCards.Add(memberCard);
+        user.Member = member;
+
+        await _userRepository.AddAsync(user, cancellationToken);
+        await _memberRepository.AddAsync(member, cancellationToken);
+        await _context.MemberCards.AddAsync(memberCard, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return MapToMemberDto(member);
+    }
+
+    public async Task<MemberDto> UpdateMemberAsync(Guid idOrUserId, UpdateMemberRequest request, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            throw new ValidationException("Họ và tên hội viên không được để trống.");
+
+        var member = await _memberRepository.GetByIdOrUserIdWithDetailsAsync(idOrUserId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy hội viên với mã: {idOrUserId}");
+
+        if (member.User.Role != UserRole.Member)
+            throw new ValidationException("Chỉ được chỉnh sửa tài khoản có vai trò Hội viên.");
+
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            var newEmail = request.Email.Trim().ToLowerInvariant();
+            if (!newEmail.Equals(member.User.Email, StringComparison.OrdinalIgnoreCase))
             {
-                Id = m.Id,
-                UserId = m.UserId,
-                FullName = m.User.FullName,
-                Email = m.User.Email,
-                Phone = m.User.Phone,
-                CardId = primaryCard?.Id,
-                CardCode = primaryCard?.CardCode,
-                CardStatus = primaryCard?.Status,
-                Address = m.Address,
-                DateOfBirth = m.DateOfBirth,
-                Gender = m.Gender,
-                UserStatus = m.User.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
-                CreatedAt = m.User.CreatedAt,
-                CurrentPlanName = latestMembership?.Plan?.Name,
-                MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
-                StartDate = latestMembership?.StartDate,
-                EndDate = latestMembership?.EndDate,
-                RemainingSessions = m.Memberships
-                    .Where(ms => ms.Status == MembershipStatus.Active)
-                    .Sum(ms => ms.RemainingSessions)
+                if (await _userRepository.EmailExistsAsync(newEmail, cancellationToken))
+                    throw new ValidationException("Email này đã được sử dụng trong hệ thống.");
+
+                member.User.Email = newEmail;
+            }
+        }
+
+        member.User.FullName = request.FullName.Trim();
+        member.User.Phone = string.IsNullOrWhiteSpace(request.Phone) ? null : request.Phone.Trim();
+        member.Address = string.IsNullOrWhiteSpace(request.Address) ? null : request.Address.Trim();
+        member.DateOfBirth = request.DateOfBirth.HasValue
+            ? DateTime.SpecifyKind(request.DateOfBirth.Value.Date, DateTimeKind.Utc)
+            : null;
+
+        if (!string.IsNullOrWhiteSpace(request.Gender))
+            member.Gender = request.Gender.Trim();
+
+        if (!string.IsNullOrWhiteSpace(request.UserStatus))
+        {
+            var normalized = request.UserStatus.Trim().ToUpperInvariant();
+            member.User.Status = normalized switch
+            {
+                "ACTIVE" => UserStatus.Active,
+                "LOCKED" => UserStatus.Locked,
+                _ => throw new ValidationException("Trạng thái tài khoản chỉ chấp nhận ACTIVE hoặc LOCKED.")
             };
-        }).ToList();
+        }
+
+        _userRepository.Update(member.User);
+        _memberRepository.Update(member);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return MapToMemberDto(member);
+    }
+
+    private async Task<string> GenerateUniqueUserNameAsync(string? preferredUserName, string email, CancellationToken cancellationToken)
+    {
+        var userName = !string.IsNullOrWhiteSpace(preferredUserName)
+            ? preferredUserName.Trim()
+            : email.Split('@')[0];
+
+        if (await _userRepository.UserNameExistsAsync(userName, cancellationToken))
+            userName = $"{userName}_{Guid.NewGuid().ToString("N")[..4]}";
+
+        return userName;
+    }
+
+    private static MemberDto MapToMemberDto(Member m)
+    {
+        var latestMembership = m.Memberships
+            .OrderByDescending(ms => ms.EndDate)
+            .FirstOrDefault();
+
+        var primaryCard = m.MemberCards.FirstOrDefault(c => c.Status.Equals("ACTIVE", StringComparison.OrdinalIgnoreCase))
+            ?? m.MemberCards.FirstOrDefault();
+
+        return new MemberDto
+        {
+            Id = m.Id,
+            UserId = m.UserId,
+            FullName = m.User.FullName,
+            Email = m.User.Email,
+            Phone = m.User.Phone,
+            CardId = primaryCard?.Id,
+            CardCode = primaryCard?.CardCode,
+            CardStatus = primaryCard?.Status,
+            Address = m.Address,
+            DateOfBirth = m.DateOfBirth,
+            Gender = m.Gender,
+            UserStatus = m.User.Status == UserStatus.Locked ? "LOCKED" : "ACTIVE",
+            CreatedAt = m.User.CreatedAt,
+            CurrentPlanName = latestMembership?.Plan?.Name,
+            MembershipStatus = latestMembership?.Status.ToString().ToUpperInvariant(),
+            StartDate = latestMembership?.StartDate,
+            EndDate = latestMembership?.EndDate,
+            RemainingSessions = m.Memberships
+                .Where(ms => ms.Status == MembershipStatus.Active)
+                .Sum(ms => ms.RemainingSessions)
+        };
     }
 
     private static UserDto MapToUserDto(User user)

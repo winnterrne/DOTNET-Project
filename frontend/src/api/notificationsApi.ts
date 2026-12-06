@@ -29,6 +29,33 @@ export function emitAppDataChanged() {
   emitNavCountsChanged();
 }
 
+/** Đăng ký tự động làm mới dữ liệu khi có SignalR event, focus hoặc quay lại tab. */
+export function subscribeRealtimeRefresh(
+  onRefresh: () => void,
+  events: readonly string[] = [NOTIFICATIONS_CHANGED_EVENT, NAV_COUNTS_CHANGED_EVENT],
+): () => void {
+  const handleRefresh = () => onRefresh();
+  const handleVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      onRefresh();
+    }
+  };
+
+  for (const eventName of events) {
+    window.addEventListener(eventName, handleRefresh);
+  }
+  window.addEventListener('focus', handleRefresh);
+  document.addEventListener('visibilitychange', handleVisibility);
+
+  return () => {
+    for (const eventName of events) {
+      window.removeEventListener(eventName, handleRefresh);
+    }
+    window.removeEventListener('focus', handleRefresh);
+    document.removeEventListener('visibilitychange', handleVisibility);
+  };
+}
+
 export function mapNotificationType(type?: string): Notification['type'] {
   const t = type?.toLowerCase() ?? '';
   if (
@@ -43,6 +70,7 @@ export function mapNotificationType(type?: string): Notification['type'] {
     t.includes('danger') ||
     t.includes('error') ||
     t.includes('failed') ||
+    t.includes('payment_failed') ||
     t.includes('rejected') ||
     t.includes('expired') ||
     t.includes('timeout')
@@ -52,6 +80,8 @@ export function mapNotificationType(type?: string): Notification['type'] {
   if (
     t.includes('warning') ||
     t.includes('cancelled') ||
+    t.includes('noshow') ||
+    t.includes('no_show') ||
     t.includes('waitlist_joined') ||
     t.includes('freeze_request') ||
     t.includes('expiring') ||
@@ -65,26 +95,71 @@ export function mapNotificationType(type?: string): Notification['type'] {
 
 export function resolveNotificationLink(n: NotificationApiDto, role?: Role): string | null {
   const ref = n.refType?.toLowerCase();
+  const type = n.type?.toLowerCase() ?? '';
   if (!ref) return null;
+
   if (ref.includes('equipment')) {
     if (role === 'admin') return '/admin/equipment';
     if (role === 'receptionist') return '/staff/equipment';
     return '/member/equipment';
   }
   if (ref.includes('freeze')) {
-    return role === 'receptionist' ? '/staff/freeze' : '/member/memberships';
+    if (role === 'receptionist') return '/staff/freeze';
+    if (role === 'trainer') return '/trainer/requests';
+    if (role === 'admin') return '/admin/reports';
+    return '/member/memberships';
   }
-  if (ref.includes('membership') || ref.includes('payment')) {
+  if (ref.includes('payment')) {
+    if (role === 'admin') return '/admin/reports';
+    if (role === 'receptionist') return '/staff/members';
+    if (type.includes('failed') || type.includes('error') || type.includes('danger')) {
+      return '/member/memberships';
+    }
+    return '/member/payments';
+  }
+  if (ref.includes('membership')) {
+    if (role === 'receptionist') return '/staff/members';
+    if (role === 'admin') return '/admin/plans';
     return '/member/memberships';
   }
   if (ref.includes('card')) {
-    return role === 'receptionist' ? '/staff/member-cards' : '/member/card';
+    if (role === 'receptionist') return '/staff/member-cards';
+    if (role === 'admin') return '/admin/users';
+    return '/member/card';
   }
   if (ref.includes('rule')) {
-    return '/member/rules';
+    return !role || role === 'member' ? '/member/rules' : '/rules';
   }
-  if (ref.includes('booking') || ref.includes('waitlist') || ref.includes('class') || ref.includes('session')) {
+  if (
+    ref.includes('classsession') ||
+    ref.includes('trainersessionreminder') ||
+    ref.includes('class') ||
+    ref === 'session'
+  ) {
+    if (role === 'trainer') return '/trainer/classes';
+    if (role === 'admin') return '/admin/classes';
+    if (role === 'receptionist') return '/staff';
+    return '/member/bookings';
+  }
+  if (
+    ref.includes('bookingreminder') ||
+    ref.includes('trainerbookingreminder') ||
+    ref.includes('booking') ||
+    ref.includes('waitlist')
+  ) {
     if (role === 'trainer') return '/trainer/requests';
+    if (role === 'admin') return '/admin/reports';
+    if (role === 'receptionist') return '/staff/checkin';
+    return '/member/bookings';
+  }
+  if (ref.includes('checkin')) {
+    if (role === 'receptionist') return '/staff/history';
+    if (role === 'admin') return '/admin/checkins';
+    return '/member/card';
+  }
+  if (ref.includes('review')) {
+    if (role === 'trainer') return '/trainer/reviews';
+    if (role === 'admin') return '/admin/reports';
     return '/member/bookings';
   }
   return null;

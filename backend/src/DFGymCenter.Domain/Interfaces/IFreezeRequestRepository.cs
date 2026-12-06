@@ -10,9 +10,10 @@ public interface IFreezeRequestRepository : IGenericRepository<FreezeRequest>
         CancellationToken cancellationToken = default);
     Task<IReadOnlyList<FreezeRequest>> GetAllWithDetailsAsync(
         FreezeRequestStatus? status = null,
+        Guid? branchId = null,
         CancellationToken cancellationToken = default);
     Task<FreezeRequest?> GetByIdWithFullDetailsAsync(
         Guid id,
         CancellationToken cancellationToken = default);
-    Task<int> CountPendingAsync(CancellationToken cancellationToken = default);
+    Task<int> CountPendingAsync(Guid? branchId = null, CancellationToken cancellationToken = default);
 }

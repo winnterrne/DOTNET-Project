@@ -12,16 +12,19 @@ public class EquipmentIssueRepository : GenericRepository<EquipmentIssue>, IEqui
     {
     }
 
+    private IQueryable<EquipmentIssue> QueryWithDetails() =>
+        _context.EquipmentIssues
+            .Include(i => i.Equipment)
+            .Include(i => i.Reporter).ThenInclude(m => m!.User)
+            .Include(i => i.Handler).ThenInclude(s => s!.User)
+            .Include(i => i.Logs).ThenInclude(l => l.Staff).ThenInclude(s => s!.User);
+
     public async Task<IReadOnlyList<EquipmentIssue>> GetReportsWithDetailsAsync(
         Guid? equipmentId = null,
         Guid? branchId = null,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.EquipmentIssues
-            .AsNoTracking()
-            .Include(i => i.Equipment)
-            .Include(i => i.Logs)
-            .AsQueryable();
+        var query = QueryWithDetails().AsNoTracking();
 
         if (equipmentId.HasValue)
             query = query.Where(i => i.EquipmentId == equipmentId.Value);
@@ -36,10 +39,7 @@ public class EquipmentIssueRepository : GenericRepository<EquipmentIssue>, IEqui
 
     public async Task<EquipmentIssue?> GetByIdWithDetailsAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        return await _context.EquipmentIssues
-            .Include(i => i.Equipment)
-            .Include(i => i.Reporter)
-            .Include(i => i.Logs)
+        return await QueryWithDetails()
             .FirstOrDefaultAsync(i => i.Id == id, cancellationToken);
     }
 

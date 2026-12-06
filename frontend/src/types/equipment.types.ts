@@ -17,8 +17,12 @@ export interface EquipmentReport {
   equipmentId: string;
   branchId: string;
   reporterId: string;
+  reporterName?: string | null;
+  reporterUserId?: string | null;
+  equipmentName?: string | null;
+  equipmentCode?: string | null;
   description: string;
   status: ReportStatus;
   createdAt: string;
-  updates: { at: string; by: string; note: string; status: ReportStatus }[];
+  updates: { at: string; by: string; byName?: string | null; note: string; status: ReportStatus }[];
 }

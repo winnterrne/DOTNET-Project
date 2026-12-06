@@ -1,4 +1,4 @@
-import { useMemo, useEffect, useState } from 'react';
+import { useCallback, useMemo, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AreaChart, Area, ResponsiveContainer, XAxis, YAxis, Tooltip } from 'recharts';
 import { CalendarDays, Dumbbell, QrCode, Flame, Timer, CreditCard, ArrowRight, Sparkles, Activity, AlertTriangle } from 'lucide-react';
@@ -12,6 +12,7 @@ import { bodyMeasurementsApi, type ApiBodyMeasurementDto } from '../../api/bodyM
 import { membershipPlansApi, type ApiMembershipDto } from '../../api/membershipPlansApi';
 import { bookingsApi, type ApiMyScheduleSummaryDto } from '../../api/bookingsApi';
 import { checkinsApi, type ApiCheckinDto } from '../../api/checkinsApi';
+import { subscribeRealtimeRefresh } from '../../api/notificationsApi';
 
 const EXPIRY_WARNING_DAYS = 7;
 
@@ -43,28 +44,29 @@ export function MemberHome() {
   const [apiCheckins, setApiCheckins] = useState<ApiCheckinDto[]>([]);
   const [apiMeasurements, setApiMeasurements] = useState<ApiBodyMeasurementDto[]>([]);
 
-  useEffect(() => {
-    let mounted = true;
-    Promise.allSettled([
+  const loadHomeData = useCallback(async () => {
+    const [msRes, bRes, schRes, ptRes, ckRes, mRes] = await Promise.allSettled([
       membershipPlansApi.getMyMemberships(),
       ptApi.getPtBalance(),
       bookingsApi.getMySchedule(),
       ptApi.getMyPtBookings(),
       checkinsApi.getMyHistory(),
       bodyMeasurementsApi.getMyMeasurements(),
-    ]).then(([msRes, bRes, schRes, ptRes, ckRes, mRes]) => {
-      if (!mounted) return;
-      if (msRes.status === 'fulfilled') setMemberships(msRes.value);
-      if (bRes.status === 'fulfilled') setApiBalance(bRes.value);
-      if (schRes.status === 'fulfilled') setApiSchedule(schRes.value);
-      if (ptRes.status === 'fulfilled') setApiPtBookings(ptRes.value);
-      if (ckRes.status === 'fulfilled') setApiCheckins(ckRes.value);
-      if (mRes.status === 'fulfilled') setApiMeasurements(mRes.value);
-    });
-    return () => {
-      mounted = false;
-    };
+    ]);
+    if (msRes.status === 'fulfilled') setMemberships(msRes.value);
+    if (bRes.status === 'fulfilled') setApiBalance(bRes.value);
+    if (schRes.status === 'fulfilled') setApiSchedule(schRes.value);
+    if (ptRes.status === 'fulfilled') setApiPtBookings(ptRes.value);
+    if (ckRes.status === 'fulfilled') setApiCheckins(ckRes.value);
+    if (mRes.status === 'fulfilled') setApiMeasurements(mRes.value);
   }, []);
+
+  useEffect(() => {
+    void loadHomeData();
+    return subscribeRealtimeRefresh(() => {
+      void loadHomeData();
+    });
+  }, [loadHomeData]);
 
   const gymMemberships = useMemo(
     () => memberships.filter((m) => (m.planType || 'MEMBERSHIP').toUpperCase() !== 'PT'),

@@ -39,7 +39,9 @@ export interface ApiMemberDto {
   fullName: string;
   email: string;
   phone?: string;
+  cardId?: string;
   cardCode?: string;
+  cardStatus?: string;
   address?: string;
   dateOfBirth?: string;
   gender?: string;
@@ -50,6 +52,26 @@ export interface ApiMemberDto {
   startDate?: string;
   endDate?: string;
   remainingSessions: number;
+}
+
+export interface CreateMemberPayload {
+  fullName: string;
+  email: string;
+  phone?: string;
+  password?: string;
+  address?: string;
+  dateOfBirth?: string;
+  gender?: string;
+}
+
+export interface UpdateMemberPayload {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  dateOfBirth?: string | null;
+  gender?: string;
+  userStatus?: 'ACTIVE' | 'LOCKED';
 }
 
 export const userService = {
@@ -103,5 +125,23 @@ export const userService = {
   async searchMembers(search?: string): Promise<ApiMemberDto[]> {
     const qs = search ? `?search=${encodeURIComponent(search)}` : '';
     return request<ApiMemberDto[]>(`/members${qs}`);
+  },
+
+  async getMemberById(id: string): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>(`/members/${id}`);
+  },
+
+  async createMember(payload: CreateMemberPayload): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>('/members', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async updateMember(id: string, payload: UpdateMemberPayload): Promise<ApiMemberDto> {
+    return request<ApiMemberDto>(`/members/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
   },
 };
