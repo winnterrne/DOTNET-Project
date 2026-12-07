@@ -10,5 +10,6 @@ frontend/dist
 frontend/dist-ssr
 latex
 docs
+tools
 *.log
 *.user
