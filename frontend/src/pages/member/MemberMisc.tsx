@@ -136,7 +136,8 @@ export function MemberProfile() {
 type MetricKey = 'weight' | 'bodyFat' | 'muscleMass' | 'bmi' | 'waist' | 'chest' | 'hips';
 
 interface ChartClickState {
-  activePayload?: Array<{ payload?: BodyMetric }>;
+  activeTooltipIndex?: number | string | null;
+  activeIndex?: number | string | null;
 }
 
 /* ================= Tiến độ & Chỉ số InBody ================= */
@@ -151,6 +152,37 @@ export function MemberProgress() {
   const [apiMeasurements, setApiMeasurements] = useState<ApiBodyMeasurementDto[] | null>(null);
   const [recomp, setRecomp] = useState<ApiBodyRecompositionDto | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const openMilestone = (metric?: BodyMetric) => {
+    if (!metric) return;
+    setSelectedMilestoneId(metric.id);
+    setInspectedMetric(metric);
+  };
+
+  const renderMilestoneDot =
+    (color: string, radius: number, isActive = false) =>
+    (dotProps: { cx?: number; cy?: number; payload?: BodyMetric; index?: number }) => {
+      const { cx, cy, payload, index } = dotProps;
+      if (typeof cx !== 'number' || typeof cy !== 'number' || Number.isNaN(cx) || Number.isNaN(cy)) {
+        return <g key={`empty-dot-${index ?? 0}`} />;
+      }
+      return (
+        <circle
+          key={`dot-${color}-${payload?.id ?? index ?? cx}`}
+          cx={cx}
+          cy={cy}
+          r={radius}
+          fill={color}
+          stroke={isActive ? '#ffffff' : 'var(--surface)'}
+          strokeWidth={2}
+          style={{ cursor: 'pointer' }}
+          onClick={(e) => {
+            e.stopPropagation();
+            openMilestone(payload);
+          }}
+        />
+      );
+    };
 
   const toggleChartMetric = (k: MetricKey) => {
     setSelectedMetrics((prev) => {
@@ -443,7 +475,7 @@ export function MemberProgress() {
                 })}
               </div>
 
-              <div style={{ height: 320, width: '100%', marginTop: 4 }}>
+              <div style={{ height: 320, width: '100%', marginTop: 4, cursor: 'pointer' }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart
                     data={list.map((m, idx) => ({
@@ -452,10 +484,10 @@ export function MemberProgress() {
                     }))}
                     onClick={(state: unknown) => {
                       const st = state as ChartClickState | null;
-                      const clicked = st?.activePayload?.[0]?.payload;
-                      if (clicked) {
-                        setSelectedMilestoneId(clicked.id);
-                        setInspectedMetric(clicked);
+                      const rawIdx = st?.activeTooltipIndex ?? st?.activeIndex;
+                      const idx = rawIdx == null || rawIdx === '' ? -1 : Number(rawIdx);
+                      if (Number.isInteger(idx) && idx >= 0 && idx < list.length) {
+                        openMilestone(list[idx]);
                       }
                     }}
                   >
@@ -480,47 +512,7 @@ export function MemberProgress() {
                         tick={{ fill: meta[compareKey].color, fontSize: 12, fontWeight: 700 }}
                       />
                     )}
-                    <Tooltip
-                      content={({ active, payload }) => {
-                        if (active && payload && payload.length) {
-                          const data = payload[0].payload as BodyMetric;
-                          const idx = list.findIndex((x) => x.id === data.id);
-                          return (
-                            <div
-                              className="card"
-                              style={{
-                                padding: '12px 14px',
-                                background: 'var(--surface)',
-                                border: '1px solid var(--border-strong)',
-                                boxShadow: 'var(--shadow)',
-                              }}
-                            >
-                              <div className="bold mb4" style={{ color: 'var(--primary)' }}>
-                                📅 Mốc #{idx + 1}: {fmtDate(data.date)}
-                              </div>
-                              <div className="small">
-                                Cân nặng: <b>{data.weight} kg</b> · BMI: <b>{data.bmi}</b>
-                              </div>
-                              {data.bodyFat != null && (
-                                <div className="small">
-                                  Tỷ lệ mỡ: <b>{data.bodyFat}%</b> · Cơ nạc: <b>{data.muscleMass ?? '—'} kg</b>
-                                </div>
-                              )}
-                              {(data.chest || data.waist || data.hips) && (
-                                <div className="small">
-                                  Số đo 3 vòng: <b>{data.chest ?? '—'} - {data.waist ?? '—'} - {data.hips ?? '—'} cm</b>
-                                </div>
-                              )}
-                              {data.note && <div className="small muted mt4">“{data.note}”</div>}
-                              <div className="small bold mt8" style={{ color: 'var(--primary)' }}>
-                                👉 Click để xem chi tiết &amp; so sánh mốc này
-                              </div>
-                            </div>
-                          );
-                        }
-                        return null;
-                      }}
-                    />
+                    <Tooltip active={false} />
                     <Legend />
                     <Line
                       yAxisId="left"
@@ -529,8 +521,8 @@ export function MemberProgress() {
                       name={meta[metricKey].label}
                       stroke={meta[metricKey].color}
                       strokeWidth={3}
-                      dot={{ r: 6, fill: meta[metricKey].color, strokeWidth: 2, stroke: 'var(--surface)' }}
-                      activeDot={{ r: 9, stroke: '#fff', strokeWidth: 2 }}
+                      dot={renderMilestoneDot(meta[metricKey].color, 6)}
+                      activeDot={renderMilestoneDot(meta[metricKey].color, 9, true)}
                     />
                     {selectedMetrics
                       .filter((k) => k !== metricKey)
@@ -544,7 +536,8 @@ export function MemberProgress() {
                           stroke={meta[k].color}
                           strokeWidth={2.5}
                           strokeDasharray={idx === 0 ? '5 5' : undefined}
-                          dot={{ r: 4, fill: meta[k].color, strokeWidth: 2, stroke: 'var(--surface)' }}
+                          dot={renderMilestoneDot(meta[k].color, 4)}
+                          activeDot={renderMilestoneDot(meta[k].color, 7, true)}
                         />
                       ))}
                   </LineChart>

@@ -92,12 +92,7 @@ export function Login() {
             Chưa có tài khoản? <Link to="/register" className="grad-text bold" id="go-register">Đăng ký tài khoản mới</Link>
           </p>
           <div className="divider" />
-          <div className="col" style={{ gap: 8 }}>
-            <Link to="/kiosk" className="btn ghost block" id="go-kiosk"><ScanLine size={17} /> Mở máy quét check-in (Kiosk)</Link>
-            <Link to="/admin/login" className="small muted" style={{ textAlign: 'center' }} id="go-admin-login">
-              Cổng đăng nhập Quản trị / Lễ tân / HLV →
-            </Link>
-          </div>
+          <Link to="/kiosk" className="btn ghost block" id="go-kiosk"><ScanLine size={17} /> Mở máy quét check-in (Kiosk)</Link>
         </div>
       </div>
     </div>

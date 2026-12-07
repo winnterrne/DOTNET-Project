@@ -33,9 +33,10 @@ obj/
 *.suo
 *.sln.docstates
 
-# Internal notes and defense documentation
+# Internal notes, local tools and defense documentation
 docs/
 latex/
+tools/
 
 # Antigravity & AI Agent artifacts and settings
 .agent/
