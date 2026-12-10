@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16
+    image: postgres:18
     container_name: dfgym-pg
     restart: unless-stopped
     environment:
@@ -10,7 +10,7 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - dfgym_pg_data:/var/lib/postgresql/data
+      - dfgym_pg18_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d DFGymCenterDb"]
       interval: 5s
@@ -30,8 +30,10 @@ services:
       ASPNETCORE_ENVIRONMENT: Development
       ASPNETCORE_URLS: http://+:5111
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=DFGymCenterDb;Username=postgres;Password=postgres
+      PaymentSettings__Vnpay__ReturnUrl: http://localhost:5174/payment-return
+      PaymentSettings__ZaloPay__ReturnUrl: http://localhost:5174/payment-return
     ports:
-      - "5111:5111"
+      - "5112:5111"
 
   frontend:
     build:
@@ -44,7 +46,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "5173:80"
+      - "5174:80"
 
 volumes:
-  dfgym_pg_data:
+  dfgym_pg18_data:
