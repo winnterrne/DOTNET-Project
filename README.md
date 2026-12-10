@@ -431,7 +431,7 @@ npm run build
 ```
 
 ### 2. Khởi chạy Backend (.NET API)
-Yêu cầu: .NET 10 SDK, PostgreSQL 16 (mặc định host `localhost`, port `5433`, hoặc dùng `docker compose up` ở thư mục gốc)
+Yêu cầu: .NET 10 SDK, PostgreSQL 18 (mặc định host `localhost`, port `5433`, hoặc dùng `docker compose up -d` ở thư mục gốc — Docker chạy tại Web `http://localhost:5174`, API `http://localhost:5112` để không xung đột cổng Local `5173`/`5111`)
 
 ```bash
 cd backend/src/DFGymCenter.API
