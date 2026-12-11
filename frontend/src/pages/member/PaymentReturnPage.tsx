@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { CheckCircle2, Clock, Loader2, RefreshCw, ShieldCheck, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Loader2, RefreshCw, XCircle } from 'lucide-react';
 import { membershipPlansApi, type PaymentVerificationResultDto } from '../../api/membershipPlansApi';
 import { emitAppDataChanged } from '../../api/notificationsApi';
 import { Badge } from '../../components/ui';
@@ -103,10 +103,6 @@ export function PaymentReturnPage() {
             </div>
 
             <div className="card" style={{ background: 'rgba(255,255,255,0.03)', padding: 16 }}>
-              <div className="row small mb16" style={{ gap: 8, color: '#2ed47a', alignItems: 'center' }}>
-                <ShieldCheck size={16} />
-                <b>Xác thực bên thứ 3: {result.verifiedBy}</b>
-              </div>
               <div className="kv">
                 <span>Cổng thanh toán</span>
                 <b>{result.provider}</b>

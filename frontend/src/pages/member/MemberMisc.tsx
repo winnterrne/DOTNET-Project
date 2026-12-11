@@ -970,9 +970,29 @@ function MetricModal({
       toast('Vui lòng nhập cân nặng hợp lệ (> 0 kg)', 'error');
       return;
     }
-    if (!effectiveHeight || effectiveHeight <= 0) {
-      toast('Vui lòng nhập chiều cao cho lần đo đầu tiên (> 0 cm)', 'error');
+    if ((f.height !== '' && +f.height <= 0) || !effectiveHeight || effectiveHeight <= 0) {
+      toast(
+        lastHeight
+          ? 'Vui lòng nhập chiều cao hợp lệ (> 0 cm)'
+          : 'Vui lòng nhập chiều cao cho lần đo đầu tiên (> 0 cm)',
+        'error',
+      );
       return;
+    }
+    if ((f.bodyFat !== '' && +f.bodyFat < 0) || (f.muscleMass !== '' && +f.muscleMass < 0)) {
+      toast('Tỷ lệ mỡ và khối lượng cơ không được âm', 'error');
+      return;
+    }
+    const circumferenceChecks: Array<[string, string]> = [
+      [f.chest, 'Vòng ngực'],
+      [f.waist, 'Vòng eo'],
+      [f.hips, 'Vòng mông'],
+    ];
+    for (const [val, label] of circumferenceChecks) {
+      if (val !== '' && +val <= 0) {
+        toast(`${label} phải lớn hơn 0 cm (hoặc để trống nếu chưa đo)`, 'error');
+        return;
+      }
     }
 
     try {
@@ -1025,6 +1045,28 @@ function MetricModal({
 
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
 
+  type NumericMetricField = 'weight' | 'height' | 'bodyFat' | 'muscleMass' | 'chest' | 'waist' | 'hips';
+
+  const blockNegativeKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === '-' || e.key === '+' || e.key === 'e' || e.key === 'E') {
+      e.preventDefault();
+    }
+  };
+
+  const setNonNegative = (k: NumericMetricField) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = e.target.value;
+    if (raw === '') {
+      setF((prev) => ({ ...prev, [k]: '' }));
+      return;
+    }
+    const num = Number(raw);
+    if (Number.isNaN(num) || num < 0 || raw.includes('-')) {
+      setF((prev) => ({ ...prev, [k]: '0' }));
+      return;
+    }
+    setF((prev) => ({ ...prev, [k]: raw }));
+  };
+
   return (
     <Modal
       title="Ghi nhận mốc đo cơ thể mới"
@@ -1049,11 +1091,13 @@ function MetricModal({
             <label>Cân nặng (kg) *</label>
             <input
               type="number"
+              min={0}
               step="0.1"
               className="input"
               placeholder="VD: 68.5"
               value={f.weight}
-              onChange={set('weight')}
+              onKeyDown={blockNegativeKeys}
+              onChange={setNonNegative('weight')}
               id="metric-weight"
             />
           </div>
@@ -1062,10 +1106,12 @@ function MetricModal({
             <label>Chiều cao (cm) *</label>
             <input
               type="number"
+              min={0}
               className="input"
               placeholder="VD: 172"
               value={f.height}
-              onChange={set('height')}
+              onKeyDown={blockNegativeKeys}
+              onChange={setNonNegative('height')}
               id="metric-height"
             />
           </div>
@@ -1084,11 +1130,13 @@ function MetricModal({
             <label>Tỷ lệ mỡ cơ thể (%)</label>
             <input
               type="number"
+              min={0}
               step="0.1"
               className="input"
               placeholder="VD: 18.2"
               value={f.bodyFat}
-              onChange={set('bodyFat')}
+              onKeyDown={blockNegativeKeys}
+              onChange={setNonNegative('bodyFat')}
             />
           </div>
 
@@ -1096,11 +1144,13 @@ function MetricModal({
             <label>Khối lượng cơ (kg)</label>
             <input
               type="number"
+              min={0}
               step="0.1"
               className="input"
               placeholder="VD: 31.5"
               value={f.muscleMass}
-              onChange={set('muscleMass')}
+              onKeyDown={blockNegativeKeys}
+              onChange={setNonNegative('muscleMass')}
             />
           </div>
         </div>
@@ -1109,18 +1159,27 @@ function MetricModal({
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
           <div className="small bold muted mb8">Số đo 3 vòng (cm) - Tùy chọn để theo dõi dáng</div>
           <div className="grid g3" style={{ gap: 10 }}>
-            <div className="field">
-              <label className="small">Vòng 1 - Ngực (cm)</label>
-              <input type="number" step="0.5" className="input" placeholder="VD: 95" value={f.chest} onChange={set('chest')} />
-            </div>
-            <div className="field">
-              <label className="small">Vòng 2 - Eo (cm)</label>
-              <input type="number" step="0.5" className="input" placeholder="VD: 76" value={f.waist} onChange={set('waist')} />
-            </div>
-            <div className="field">
-              <label className="small">Vòng 3 - Mông (cm)</label>
-              <input type="number" step="0.5" className="input" placeholder="VD: 94" value={f.hips} onChange={set('hips')} />
-            </div>
+            {(
+              [
+                ['chest', 'Vòng 1 - Ngực (cm)', 'VD: 95'],
+                ['waist', 'Vòng 2 - Eo (cm)', 'VD: 76'],
+                ['hips', 'Vòng 3 - Mông (cm)', 'VD: 94'],
+              ] as const
+            ).map(([key, label, placeholder]) => (
+              <div className="field" key={key}>
+                <label className="small">{label}</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  className="input"
+                  placeholder={placeholder}
+                  value={f[key]}
+                  onKeyDown={blockNegativeKeys}
+                  onChange={setNonNegative(key)}
+                />
+              </div>
+            ))}
           </div>
         </div>
 
