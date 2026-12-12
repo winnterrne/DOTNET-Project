@@ -201,17 +201,14 @@ export function AdminBranches() {
             const eqCount = eqCounts[b.id] ?? 0;
             const classCount = classCounts[b.id] ?? 0;
             return (
-              <div className="card hover" key={b.id} style={{ opacity: b.isActive ? 1 : 0.65 }}>
-                <div className="card-head">
-                  <div className="row">
-                    <Building2 size={20} color="#7c5cff" />
-                    <div>
-                      <h2>{b.name}</h2>
-                      <div className="small dim">{b.district}</div>
-                    </div>
-                  </div>
-                  <div className="row" style={{ gap: 6 }}>
-                    <Badge color={b.isActive ? 'green' : 'gray'}>{b.isActive ? 'Hoạt động' : 'Tạm đóng'}</Badge>
+              <div
+                className="card hover"
+                key={b.id}
+                style={{ opacity: b.isActive ? 1 : 0.65, display: 'flex', flexDirection: 'column', minWidth: 0 }}
+              >
+                <div className="row between wrap" style={{ gap: 8, marginBottom: 12 }}>
+                  <Badge color={b.isActive ? 'green' : 'gray'}>{b.isActive ? 'Hoạt động' : 'Tạm đóng'}</Badge>
+                  <div className="row" style={{ gap: 4, flexShrink: 0 }}>
                     <button className="btn sm ghost" onClick={() => openEdit(b)} id={`edit-branch-${b.id}`}>
                       <Edit2 size={14} /> Sửa
                     </button>
@@ -227,9 +224,23 @@ export function AdminBranches() {
                   </div>
                 </div>
 
+                <div className="row mb16" style={{ alignItems: 'flex-start', gap: 10 }}>
+                  <Building2 size={20} color="#7c5cff" style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <h2 style={{ lineHeight: 1.35, wordBreak: 'break-word' }}>{b.name}</h2>
+                    <div className="small dim">{b.district}</div>
+                  </div>
+                </div>
+
                 <div className="col small mb16" style={{ gap: 6 }}>
-                  <div className="row muted"><MapPin size={14} /> {b.address}</div>
-                  <div className="row muted"><Clock size={14} /> Giờ mở cửa: {b.operatingHours}</div>
+                  <div className="row muted" style={{ alignItems: 'flex-start', gap: 8 }}>
+                    <MapPin size={14} style={{ flexShrink: 0, marginTop: 2 }} />
+                    <span>{b.address}</span>
+                  </div>
+                  <div className="row muted" style={{ gap: 8 }}>
+                    <Clock size={14} style={{ flexShrink: 0 }} />
+                    <span>Giờ mở cửa: {b.operatingHours}</span>
+                  </div>
                   {b.phoneNumber && <div className="row muted">📞 {b.phoneNumber}</div>}
                   {b.rooms && b.rooms.length > 0 && (
                     <div className="row wrap mt4" style={{ gap: 4 }}>
@@ -240,7 +251,10 @@ export function AdminBranches() {
                   )}
                 </div>
 
-                <div className="grid g3 pt16" style={{ borderTop: '1px solid var(--border)', textAlign: 'center', paddingTop: 10 }}>
+                <div
+                  className="grid g3 pt16"
+                  style={{ borderTop: '1px solid var(--border)', textAlign: 'center', paddingTop: 10, marginTop: 'auto' }}
+                >
                   <div>
                     <div className="bold">{staffCount}</div>
                     <div className="small dim">Nhân viên</div>

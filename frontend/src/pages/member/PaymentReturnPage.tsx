@@ -6,6 +6,15 @@ import { emitAppDataChanged } from '../../api/notificationsApi';
 import { Badge } from '../../components/ui';
 import { fmtDateTime, fmtMoney } from '../../utils';
 
+function getDisplayMessage(result: PaymentVerificationResultDto): string | null {
+  if (result.success) return null;
+  if (!result.message) return null;
+  if (result.status === 'InvalidSignature' || /hmac|sandbox|\/v2\/query/i.test(result.message)) {
+    return 'Xác thực giao dịch không hợp lệ. Vui lòng thử lại hoặc liên hệ bộ phận hỗ trợ.';
+  }
+  return result.message;
+}
+
 export function PaymentReturnPage() {
   const location = useLocation();
   const navigate = useNavigate();
@@ -51,6 +60,7 @@ export function PaymentReturnPage() {
 
   const isSuccess = result?.success === true;
   const isPending = result?.status === 'Pending';
+  const displayMessage = result ? getDisplayMessage(result) : null;
 
   return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
@@ -58,9 +68,9 @@ export function PaymentReturnPage() {
         {loading ? (
           <div style={{ textAlign: 'center', padding: '32px 0' }}>
             <Loader2 size={42} color="#7c5cff" style={{ animation: 'spin 1s linear infinite', margin: '0 auto 16px' }} />
-            <h2>Đang xác thực giao dịch với bên thứ 3...</h2>
+            <h2>Đang xác nhận giao dịch...</h2>
             <p className="muted mt8">
-              Hệ thống đang đối soát chữ ký bảo mật và trạng thái thanh toán từ {vnpTxnRef ? 'VNPay Sandbox' : 'ZaloPay Sandbox'}.
+              Hệ thống đang kiểm tra trạng thái thanh toán từ {vnpTxnRef ? 'VNPay' : 'ZaloPay'}.
             </p>
           </div>
         ) : error ? (
@@ -94,7 +104,7 @@ export function PaymentReturnPage() {
                     ? 'Đang chờ xác nhận từ ZaloPay'
                     : 'Thanh toán không thành công'}
               </h2>
-              <p className="muted mt8">{result.message}</p>
+              {displayMessage && <p className="muted mt8">{displayMessage}</p>}
               <div className="mt8">
                 <Badge color={isSuccess ? 'green' : isPending ? 'amber' : 'red'}>
                   {isSuccess ? 'Đã kích hoạt gói tập' : isPending ? 'Chờ thanh toán' : 'Giao dịch thất bại'}
