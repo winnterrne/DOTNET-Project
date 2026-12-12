@@ -13,3 +13,8 @@ docs
 tools
 *.log
 *.user
+.env
+.env.*
+*.local
+.neon
+.github/modernize

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
+using DFGymCenter.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
 
 namespace DFGymCenter.Infrastructure.Services.Payments;
@@ -54,7 +55,7 @@ public class WalletPaymentStrategy : IPaymentStrategy
             if (string.IsNullOrWhiteSpace(key1))
                 throw new InvalidOperationException("Chưa cấu hình PaymentSettings:ZaloPay:Key1.");
             var createUrl = zalo["CreateUrl"] ?? "https://sb-openapi.zalopay.vn/v2/create";
-            var returnUrl = context.ReturnUrl ?? zalo["ReturnUrl"] ?? "http://localhost:5173/payment-return";
+            var returnUrl = PaymentReturnUrlResolver.Resolve(context.ReturnUrl, zalo["ReturnUrl"], _config);
             var callbackUrl = zalo["CallbackUrl"];
             var now = DateTime.UtcNow.AddHours(7);
             var transId = $"{now:yyMMdd}_{context.OrderCode}_{Random.Shared.Next(100000, 999999)}";

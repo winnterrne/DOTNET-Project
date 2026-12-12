@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs;
+using DFGymCenter.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
 
 namespace DFGymCenter.Infrastructure.Services.Payments;
@@ -50,7 +51,7 @@ public class CardPaymentStrategy : IPaymentStrategy
             throw new InvalidOperationException("Chưa cấu hình đầy đủ PaymentSettings:Vnpay (TmnCode/HashSecret).");
 
         var baseUrl = vnpSettings["BaseUrl"] ?? "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html";
-        var returnUrl = context.ReturnUrl ?? vnpSettings["ReturnUrl"] ?? "http://localhost:5173/payment-return";
+        var returnUrl = PaymentReturnUrlResolver.Resolve(context.ReturnUrl, vnpSettings["ReturnUrl"], _config);
         var txnRef = $"CARD_{context.OrderCode}_{DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
         var vnNow = DateTime.UtcNow.AddHours(7);
         var createDate = vnNow.ToString("yyyyMMddHHmmss");

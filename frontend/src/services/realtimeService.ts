@@ -8,7 +8,7 @@ let stopping = false;
 let toastHandler: ((title: string, content?: string) => void) | null = null;
 
 function resolveHubUrl(): string {
-  const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
+  const apiUrl = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
   if (apiUrl) {
     if (apiUrl.startsWith('/')) {
       return '/hubs/notifications';

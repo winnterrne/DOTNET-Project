@@ -16,8 +16,8 @@ RUN dotnet publish src/DFGymCenter.API/DFGymCenter.API.csproj -c Release -o /app
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 
-ENV ASPNETCORE_URLS=http://+:5111
+ENV PORT=5111
 EXPOSE 5111
 
 COPY --from=build /app/publish .
-ENTRYPOINT ["dotnet", "DFGymCenter.API.dll"]
+ENTRYPOINT ["sh", "-c", "export ASPNETCORE_URLS=${ASPNETCORE_URLS:-http://+:${PORT:-5111}}; exec dotnet DFGymCenter.API.dll"]

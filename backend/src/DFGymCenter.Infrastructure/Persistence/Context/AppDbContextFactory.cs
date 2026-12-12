@@ -10,8 +10,7 @@ public class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
     {
         AppContext.SetSwitch("Npgsql.EnableLegacyTimestampBehavior", true);
         var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
-        var connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__DefaultConnection")
-            ?? "Host=localhost;Port=5433;Database=DFGymCenterDb;Username=postgres;Password=postgres";
+        var connectionString = PostgresConnectionStringResolver.ResolveMigrationConnectionString();
 
         optionsBuilder.UseNpgsql(connectionString, b => b.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName));
         return new AppDbContext(optionsBuilder.Options);
