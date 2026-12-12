@@ -15,8 +15,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddInfrastructureServices(this IServiceCollection services, IConfiguration configuration)
     {
-        var connectionString = configuration.GetConnectionString("DefaultConnection")
-            ?? "Host=localhost;Port=5433;Database=DFGymCenterDb;Username=postgres;Password=postgres";
+        var connectionString = PostgresConnectionStringResolver.ResolveAppConnectionString(configuration);
 
         services.AddDbContext<AppDbContext>(options =>
             options.UseNpgsql(connectionString, b => b.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));

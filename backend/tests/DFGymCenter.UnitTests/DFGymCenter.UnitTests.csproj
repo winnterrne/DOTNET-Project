@@ -21,6 +21,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DFGymCenter.Application\DFGymCenter.Application.csproj" />
     <ProjectReference Include="..\..\src\DFGymCenter.Domain\DFGymCenter.Domain.csproj" />
+    <ProjectReference Include="..\..\src\DFGymCenter.Infrastructure\DFGymCenter.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

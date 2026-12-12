@@ -5,6 +5,7 @@ using DFGymCenter.Application.DTOs;
 using DFGymCenter.Application.Services.Interfaces;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Domain.Exceptions;
+using DFGymCenter.Infrastructure.Configuration;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,15 +18,21 @@ public class PaymentsController : ApiControllerBase
     private readonly IPaymentService _paymentService;
     private readonly IPaymentGatewayService _paymentGatewayService;
     private readonly IAppDbContext _context;
+    private readonly IConfiguration? _configuration;
+    private readonly IWebHostEnvironment? _environment;
 
     public PaymentsController(
         IPaymentService paymentService,
         IPaymentGatewayService paymentGatewayService,
-        IAppDbContext context)
+        IAppDbContext context,
+        IConfiguration? configuration = null,
+        IWebHostEnvironment? environment = null)
     {
         _paymentService = paymentService;
         _paymentGatewayService = paymentGatewayService;
         _context = context;
+        _configuration = configuration;
+        _environment = environment;
     }
 
     [HttpGet("me")]
@@ -60,6 +67,36 @@ public class PaymentsController : ApiControllerBase
     {
         var userId = GetCurrentUserId();
         if (userId == null) return Unauthorized(new { message = "Vui lòng đăng nhập." });
+
+        if (string.IsNullOrWhiteSpace(request.IpAddr))
+        {
+            var remoteIp = HttpContext.Connection.RemoteIpAddress?.ToString();
+            if (!string.IsNullOrWhiteSpace(remoteIp))
+            {
+                request.IpAddr = remoteIp == "::1" ? "127.0.0.1" : remoteIp;
+            }
+        }
+
+        var isDevelopment = _environment?.IsDevelopment() ?? false;
+        if (!string.IsNullOrWhiteSpace(request.ReturnUrl))
+        {
+            if (!CorsOriginValidator.IsOriginAllowed(request.ReturnUrl, _configuration, isDevelopment))
+            {
+                request.ReturnUrl = null;
+            }
+        }
+        else
+        {
+            var safeOrigin = CorsOriginValidator.ResolveSafeFrontendOrigin(
+                Request.Headers.Origin.FirstOrDefault(),
+                Request.Headers.Referer.FirstOrDefault(),
+                _configuration,
+                isDevelopment);
+            if (!string.IsNullOrWhiteSpace(safeOrigin))
+            {
+                request.ReturnUrl = $"{safeOrigin}/payment-return";
+            }
+        }
 
         var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
         var result = await _paymentGatewayService.ProcessPaymentAsync(request, userId.Value, role, ct);

@@ -28,6 +28,7 @@ public class ProcessPaymentRequest
     public bool MockSuccess { get; set; } = false;
     public bool UseSandbox { get; set; } = true;
     public string? IpAddr { get; set; }
+    public string? ReturnUrl { get; set; }
 }
 
 // Response trả ra cho Client

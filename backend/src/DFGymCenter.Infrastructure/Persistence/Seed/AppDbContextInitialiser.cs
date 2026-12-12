@@ -3,7 +3,9 @@ using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
 using DFGymCenter.Infrastructure.Persistence.Context;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 
 namespace DFGymCenter.Infrastructure.Persistence.Seed;
 
@@ -17,56 +19,109 @@ public class AppDbContextInitialiser
     private readonly ILogger<AppDbContextInitialiser> _logger;
     private readonly AppDbContext _context;
     private readonly ITokenService _tokenService;
+    private readonly IConfiguration? _configuration;
 
     public AppDbContextInitialiser(
         ILogger<AppDbContextInitialiser> logger,
         AppDbContext context,
-        ITokenService tokenService)
+        ITokenService tokenService,
+        IConfiguration? configuration = null)
     {
         _logger = logger;
         _context = context;
         _tokenService = tokenService;
+        _configuration = configuration;
     }
 
     public async Task InitialiseAsync()
     {
-        try
+        var migrationConnectionString = PostgresConnectionStringResolver.ResolveMigrationConnectionString(_configuration);
+        var currentConnectionString = _context.Database.GetConnectionString();
+        var useSeparateMigrationContext = !string.IsNullOrWhiteSpace(migrationConnectionString)
+            && !string.Equals(currentConnectionString, migrationConnectionString, StringComparison.Ordinal);
+
+        if (!useSeparateMigrationContext)
         {
-            _logger.LogInformation("Đang kiểm tra và khởi tạo AppDbContext (28 Entities Fluent API)...");
-
-            var migrations = _context.Database.GetMigrations();
-            if (migrations.Any())
-            {
-                await _context.Database.MigrateAsync();
-            }
-            else
-            {
-                await _context.Database.EnsureCreatedAsync();
-            }
-
-            _logger.LogInformation("Khởi tạo cấu trúc 28 bảng Database thành công.");
+            await ApplySchemaAsync(_context, allowReset: PostgresConnectionStringResolver.IsLocalHost(migrationConnectionString));
+            return;
         }
-        catch (Exception ex)
+
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql(migrationConnectionString, b => b.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+            .Options;
+
+        await using var migrationContext = new AppDbContext(options);
+        await ApplySchemaAsync(migrationContext, allowReset: PostgresConnectionStringResolver.IsLocalHost(migrationConnectionString));
+    }
+
+    private async Task ApplySchemaAsync(AppDbContext context, bool allowReset)
+    {
+        const int maxRemoteAttempts = 3;
+        var attempt = 0;
+
+        while (true)
         {
-            _logger.LogWarning(ex, "MigrateAsync gặp xung đột schema cũ, đang tự động tái tạo từ AppDbContext Fluent API...");
+            attempt++;
             try
             {
-                await _context.Database.EnsureDeletedAsync();
-                var migrations = _context.Database.GetMigrations();
-                if (migrations.Any())
+                _logger.LogInformation("Đang kiểm tra và khởi tạo AppDbContext (28 Entities Fluent API)...");
+                await MigrateOrCreateAsync(context);
+                _logger.LogInformation("Khởi tạo cấu trúc 28 bảng Database thành công.");
+                return;
+            }
+            catch (Exception ex) when (allowReset)
+            {
+                _logger.LogWarning(ex, "MigrateAsync gặp xung đột schema cũ, đang tự động tái tạo từ AppDbContext Fluent API...");
+                try
                 {
-                    await _context.Database.MigrateAsync();
+                    await context.Database.EnsureDeletedAsync();
+                    await MigrateOrCreateAsync(context);
+                    return;
                 }
-                else
+                catch (Exception innerEx)
                 {
-                    await _context.Database.EnsureCreatedAsync();
+                    _logger.LogError(innerEx, "Đã xảy ra lỗi trong quá trình khởi tạo Database.");
+                    throw;
                 }
             }
-            catch (Exception innerEx)
+            catch (Exception ex) when (!allowReset && attempt < maxRemoteAttempts && IsTransientStartupException(ex))
             {
-                _logger.LogError(innerEx, "Đã xảy ra lỗi trong quá trình khởi tạo Database.");
+                _logger.LogWarning(
+                    ex,
+                    "Kết nối PostgreSQL từ xa tạm thời thất bại (lần {Attempt}/{Max}), thử lại sau 2 giây...",
+                    attempt,
+                    maxRemoteAttempts);
+                await Task.Delay(TimeSpan.FromSeconds(2));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Đã xảy ra lỗi trong quá trình migrate Database (bỏ qua EnsureDeletedAsync trên remote host).");
                 throw;
             }
+        }
+    }
+
+    private static bool IsTransientStartupException(Exception ex)
+    {
+        if (ex is TimeoutException)
+            return true;
+
+        if (ex is NpgsqlException npgEx)
+            return npgEx.IsTransient || npgEx.InnerException is TimeoutException or System.Net.Sockets.SocketException;
+
+        return ex.InnerException != null && IsTransientStartupException(ex.InnerException);
+    }
+
+    private static async Task MigrateOrCreateAsync(AppDbContext context)
+    {
+        var migrations = context.Database.GetMigrations();
+        if (migrations.Any())
+        {
+            await context.Database.MigrateAsync();
+        }
+        else
+        {
+            await context.Database.EnsureCreatedAsync();
         }
     }
 

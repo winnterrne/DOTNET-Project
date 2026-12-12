@@ -116,7 +116,8 @@ public class PaymentGatewayService : IPaymentGatewayService
             MembershipId = membership.Id,
             OrderCode = $"MEM{membership.Id.ToString()[..6].ToUpper()}",
             UseSandbox = request.UseSandbox,
-            IpAddress = request.IpAddr
+            IpAddress = request.IpAddr,
+            ReturnUrl = request.ReturnUrl
         };
 
         var gatewayResult = await strategy.ChargeAsync(membership.Plan.Price, request.MockSuccess, context, ct);

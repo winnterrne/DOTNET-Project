@@ -1,4 +1,24 @@
-const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? '/api' : 'http://localhost:5111/api');
+export function resolveApiBaseUrl(rawApiUrl = import.meta.env.VITE_API_URL as string | undefined): string {
+  const trimmed = rawApiUrl?.trim();
+  if (!trimmed) {
+    return import.meta.env.DEV ? '/api' : 'http://localhost:5111/api';
+  }
+
+  if (trimmed.startsWith('/')) {
+    const cleaned = trimmed.replace(/\/+$/, '');
+    return cleaned || '/api';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const cleanedPath = parsed.pathname.replace(/\/+$/, '');
+    return cleanedPath ? `${parsed.origin}${cleanedPath}` : `${parsed.origin}/api`;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
+const BASE_URL = resolveApiBaseUrl();
 export const TOKEN_KEY = 'ooad_jwt_token';
 
 export function getAuthToken(): string | null {

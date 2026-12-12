@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: dfgymcenter-api
+    runtime: docker
+    plan: free
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: DOTNET_RUNNING_IN_CONTAINER
+        value: "true"
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: JwtSettings__Secret
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: PaymentSettings__LegacyHashSecret
+        sync: false
+      - key: PaymentSettings__Vnpay__TmnCode
+        sync: false
+      - key: PaymentSettings__Vnpay__HashSecret
+        sync: false
+      - key: PaymentSettings__Vnpay__ReturnUrl
+        sync: false
+      - key: PaymentSettings__ZaloPay__AppId
+        sync: false
+      - key: PaymentSettings__ZaloPay__Key1
+        sync: false
+      - key: PaymentSettings__ZaloPay__Key2
+        sync: false
+      - key: PaymentSettings__ZaloPay__ReturnUrl
+        sync: false
+      - key: PaymentSettings__ZaloPay__CallbackUrl
+        sync: false
+      - key: Gemini__ApiKey
+        sync: false
