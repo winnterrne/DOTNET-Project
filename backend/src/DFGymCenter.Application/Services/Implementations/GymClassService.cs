@@ -426,11 +426,8 @@ public class GymClassService : IGymClassService
             .OrderBy(b => b.CreatedAt)
             .ToList();
 
-        var isWithinStandbyWindow = (SchedulingHelpers.Utc(session.StartAt) - DateTime.UtcNow).TotalHours <= waitlistCutoffHours;
         var candidateWaitlist = session.WaitlistEntries
-            .Where(w =>
-                w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase) ||
-                (isWithinStandbyWindow && w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)))
+            .Where(w => w.Status.Equals("WAITING", StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(w => w.PriorityLevel)
             .ThenBy(w => w.RegisteredAt)
             .ToList();
@@ -1504,10 +1501,7 @@ public class GymClassService : IGymClassService
         var hoursUntilStart = (startAt - nowUtc).TotalHours;
         var isCancelled = s.Status.Equals("CANCELLED", StringComparison.OrdinalIgnoreCase);
         var isCompleted = s.Status.Equals("COMPLETED", StringComparison.OrdinalIgnoreCase);
-        var expiredStandbyCount = (!isCancelled && hoursUntilStart <= 0.5)
-            ? (s.WaitlistEntries?.Count(w => w.Status.Equals("EXPIRED", StringComparison.OrdinalIgnoreCase)) ?? 0)
-            : 0;
-        var displayWaitlistCount = waitingEntries.Count + expiredStandbyCount;
+        var displayWaitlistCount = waitingEntries.Count;
 
         var canJoinWaitlist = !isCancelled && !isCompleted && bookedCount >= gc.Capacity && hoursUntilStart > waitlistCutoffHours;
 

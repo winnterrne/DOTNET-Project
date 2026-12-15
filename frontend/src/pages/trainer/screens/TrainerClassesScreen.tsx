@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, MapPin, ClipboardCheck, RefreshCw, ArrowUpCircle, ArrowLeft, ArrowRight, AlertCircle, RotateCcw } from 'lucide-react';
+import { CalendarDays, MapPin, ClipboardCheck, RefreshCw, ArrowLeft, ArrowRight, AlertCircle, RotateCcw } from 'lucide-react';
 import { useApp } from '../../../store/AppContext';
 import * as L from '../../../store/logic';
 import { Avatar, Badge, Empty, Modal, PageHead } from '../../../components/ui';
@@ -249,7 +249,7 @@ export function TrainerClassesScreen() {
                 Đã điểm danh ({weekCounts.done})
               </button>
             </div>
-            <span className="small dim">Bấm vào từng lớp học để mở bảng điểm danh &amp; đôn waitlist</span>
+            <span className="small dim">Bấm vào từng lớp học để mở bảng điểm danh</span>
           </div>
         </div>
 
@@ -396,19 +396,7 @@ function AttendanceModal({
   const [detail, setDetail] = useState<ApiClassSessionDetailDto | null>(null);
   const [loading, setLoading] = useState<boolean>(apiMode);
   const [saving, setSaving] = useState<boolean>(false);
-  const [promotingId, setPromotingId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-
-  const reloadDetail = useCallback(async () => {
-    if (!apiMode) return;
-    const d = await classesApi.getSessionDetail(sessionId);
-    setDetail(d);
-    setSelectedIds(
-      d.roster
-        .filter((r) => r.bookingStatus === 'Attended' || (r.bookingStatus === 'Confirmed' && r.hasCheckedInAtBranch))
-        .map((r) => r.bookingId),
-    );
-  }, [apiMode, sessionId]);
 
   useEffect(() => {
     if (!apiMode) {
@@ -452,39 +440,19 @@ function AttendanceModal({
   if (apiMode) {
     const started = detail ? new Date(detail.startAt).getTime() <= Date.now() : false;
     const canSubmit = !!detail && started && detail.status !== 'CANCELLED';
-    const openSeats = detail ? Math.max(0, detail.capacity - detail.bookedCount) : 0;
 
-    const saveApi = async (closeAfter = true) => {
+    const saveApi = async () => {
       if (!detail) return;
       setSaving(true);
       try {
         const res = await classesApi.confirmAttendance(detail.id, { attendedBookingIds: selectedIds });
         toast(res.message, res.rejectedNotCheckedInCount > 0 ? 'warning' : 'success');
         await onSaved();
-        if (closeAfter) {
-          onClose();
-        } else {
-          await reloadDetail();
-        }
+        onClose();
       } catch (err) {
         toast((err as Error).message, 'error');
       } finally {
         setSaving(false);
-      }
-    };
-
-    const handleStandbyPromote = async (waitlistEntryId: string) => {
-      if (!detail) return;
-      setPromotingId(waitlistEntryId);
-      try {
-        const res = await classesApi.standbyPromote(detail.id, waitlistEntryId);
-        toast(res.message, 'success');
-        await onSaved();
-        await reloadDetail();
-      } catch (err) {
-        toast((err as Error).message, 'error');
-      } finally {
-        setPromotingId(null);
       }
     };
 
@@ -499,12 +467,7 @@ function AttendanceModal({
               <button className="btn" onClick={onClose}>
                 Đóng
               </button>
-              {detail.waitlist.length > 0 && (
-                <button className="btn" disabled={saving} onClick={() => saveApi(false)} id="attendance-save-stay">
-                  <ClipboardCheck size={16} /> {saving ? 'Đang lưu...' : 'Lưu & cập nhật chỗ trống'}
-                </button>
-              )}
-              <button className="btn primary" disabled={saving} onClick={() => saveApi(true)} id="attendance-save">
+              <button className="btn primary" disabled={saving} onClick={saveApi} id="attendance-save">
                 <ClipboardCheck size={16} /> {saving ? 'Đang lưu...' : 'Xác nhận danh sách tham gia'}
               </button>
             </>
@@ -585,57 +548,19 @@ function AttendanceModal({
             </div>
             {detail.waitlist.length > 0 && (
               <>
-                <div className="row between wrap mt16 mb12" style={{ gap: 8 }}>
-                  <h3>Danh sách chờ ({detail.waitlist.length})</h3>
-                  <Badge color={openSeats > 0 ? 'green' : 'amber'}>
-                    Chỗ trống hiện tại: {openSeats} / {detail.capacity}
-                  </Badge>
-                </div>
-                <div className="small dim mb12">
-                  * Theo quy định T-8h, chỉ đôn dự bị cho hội viên waitlist <b>đã check-in tại chi nhánh hôm nay</b> khi lớp còn chỗ trống (hoặc sau khi lưu vắng mặt).
-                </div>
+                <h3 className="mt16 mb12">Danh sách chờ ({detail.waitlist.length})</h3>
                 <div className="col" style={{ gap: 8 }}>
-                  {detail.waitlist.map((w) => {
-                    const canPromote = canSubmit && openSeats > 0 && w.hasCheckedInAtBranch && promotingId !== w.id;
-                    return (
-                      <div className="list-item" key={w.id}>
-                        <Badge color="amber" plain>#{w.position}</Badge>
-                        <div className="grow">
-                          <div className="row wrap" style={{ gap: 8 }}>
-                            <b>{w.memberName}</b>
-                            {w.hasCheckedInAtBranch ? (
-                              <Badge color="green">
-                                Đã check-in{w.checkInAt ? ` (${fmtTime(w.checkInAt)})` : ''}
-                              </Badge>
-                            ) : (
-                              <Badge color="gray">Chưa check-in tại CN</Badge>
-                            )}
-                          </div>
-                          <div className="small dim">
-                            {w.planName || 'Gói tập'} · ưu tiên {w.priorityLevel} · {fmtDateTime(w.registeredAt)}
-                          </div>
+                  {detail.waitlist.map((w) => (
+                    <div className="list-item" key={w.id}>
+                      <Badge color="amber" plain>#{w.position}</Badge>
+                      <div className="grow">
+                        <b>{w.memberName}</b>
+                        <div className="small dim">
+                          {w.planName || 'Gói tập'} · ưu tiên {w.priorityLevel} · {fmtDateTime(w.registeredAt)}
                         </div>
-                        <button
-                          className={`btn sm ${canPromote ? 'primary' : 'ghost'}`}
-                          disabled={!canPromote}
-                          onClick={() => handleStandbyPromote(w.id)}
-                          id={`standby-promote-${w.id}`}
-                          title={
-                            !canSubmit
-                              ? 'Chỉ đôn khi buổi học đang diễn ra'
-                              : openSeats <= 0
-                                ? 'Lớp chưa có chỗ trống (hãy lưu điểm danh Vắng mặt trước)'
-                                : !w.hasCheckedInAtBranch
-                                  ? 'Hội viên chưa check-in tại chi nhánh'
-                                  : 'Đôn hội viên dự bị này vào lớp ngay'
-                          }
-                        >
-                          <ArrowUpCircle size={14} />
-                          {promotingId === w.id ? 'Đang đôn...' : 'Đôn dự bị'}
-                        </button>
                       </div>
-                    );
-                  })}
+                    </div>
+                  ))}
                 </div>
               </>
             )}

@@ -535,7 +535,7 @@ public class AppDbContextInitialiser
                         BranchId = null,
                         CreatedBy = firstAdminId,
                         Title = "Quy định hủy lớp nhóm & danh sách chờ (T-8h / T-4h)",
-                        Content = "Hội viên cần hủy lớp trước giờ học ít nhất 4 giờ để được hoàn lượt. Danh sách chờ tự động đóng trước giờ học 8 giờ; nếu đến quầy check-in sớm, HLV có thể đôn dự bị tại lớp khi có chỗ trống.",
+                        Content = "Hội viên cần hủy lớp trước giờ học ít nhất 4 giờ để được hoàn lượt. Danh sách chờ tự động đóng trước giờ học 8 giờ nếu lớp vẫn đủ sĩ số.",
                         Category = "BOOKING",
                         IsActive = true
                     }

@@ -421,7 +421,7 @@ public class ClassBookingService : IClassBookingService
                     expiredCount++;
 
                     const string title = "Lớp đã đầy — Đóng danh sách chờ";
-                    var content = $"Rất tiếc, lớp {session.GymClass.Name} lúc {startLocalText} vẫn đủ sĩ số trước mốc {cutoffHours} giờ nên hàng chờ tự động đã đóng. Nếu bạn có mặt trực tiếp tại quầy trước giờ học, HLV vẫn có thể hỗ trợ đôn dự bị nếu có học viên vắng.";
+                    var content = $"Rất tiếc, lớp {session.GymClass.Name} lúc {startLocalText} vẫn đủ sĩ số trước mốc {cutoffHours} giờ nên danh sách chờ đã đóng.";
                     await _notificationRepository.AddAsync(
                         SchedulingHelpers.BuildNotification(
                             entry.Member.UserId,
