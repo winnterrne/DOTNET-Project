@@ -1,4 +1,4 @@
-using System.Text.Json;
+using DFGymCenter.Application.Common.Helpers;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Application.DTOs.Branch;
 using DFGymCenter.Application.Services.Interfaces;
@@ -52,7 +52,7 @@ public class BranchService : IBranchService
             OperatingHours = operatingHours,
             OpenTime = openTime,
             CloseTime = closeTime,
-            RoomsJson = SerializeRooms(dto.Rooms),
+            RoomsJson = BranchRoomsHelper.SerializeRooms(dto.Rooms),
             IsActive = true,
             Status = "ACTIVE"
         };
@@ -77,7 +77,7 @@ public class BranchService : IBranchService
         branch.OpenTime = openTime;
         branch.CloseTime = closeTime;
         if (dto.Rooms != null)
-            branch.RoomsJson = SerializeRooms(dto.Rooms);
+            branch.RoomsJson = BranchRoomsHelper.SerializeRooms(dto.Rooms);
         branch.IsActive = dto.IsActive;
         branch.Status = dto.IsActive ? "ACTIVE" : "INACTIVE";
         branch.UpdatedAt = DateTime.UtcNow;
@@ -128,7 +128,7 @@ public class BranchService : IBranchService
         branch.PhoneNumber,
         branch.OperatingHours,
         branch.IsActive,
-        ParseRooms(branch.RoomsJson)
+        BranchRoomsHelper.ParseRooms(branch.RoomsJson)
     );
 
     private static (TimeSpan Open, TimeSpan Close) ParseOperatingHours(string? raw)
@@ -144,33 +144,5 @@ public class BranchService : IBranchService
             }
         }
         return (new TimeSpan(5, 30, 0), new TimeSpan(22, 0, 0));
-    }
-
-    private static string? SerializeRooms(IReadOnlyList<string>? rooms)
-    {
-        if (rooms == null) return null;
-        var clean = rooms
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Select(r => r.Trim())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return JsonSerializer.Serialize(clean);
-    }
-
-    private static IReadOnlyList<string> ParseRooms(string? roomsJson)
-    {
-        if (string.IsNullOrWhiteSpace(roomsJson))
-            return Array.Empty<string>();
-
-        try
-        {
-            var parsed = JsonSerializer.Deserialize<List<string>>(roomsJson);
-            return parsed?.Where(r => !string.IsNullOrWhiteSpace(r)).Select(r => r.Trim()).ToList()
-                   ?? (IReadOnlyList<string>)Array.Empty<string>();
-        }
-        catch
-        {
-            return Array.Empty<string>();
-        }
     }
 }

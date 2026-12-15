@@ -250,7 +250,10 @@
                   "const staffBranchId = pm.environment.get('staffBranchId');",
                   "const b1 = (staffBranchId && arr.find(b => b.id === staffBranchId)) || arr[0];",
                   "const b2 = arr.find(b => b.id !== (b1 && b1.id)) || arr[1] || arr[0];",
-                  "if (b1) pm.environment.set('branch1Id', b1.id);",
+                  "if (b1) {",
+                  "  pm.environment.set('branch1Id', b1.id);",
+                  "  pm.environment.set('branch1Room', (b1.rooms && b1.rooms[0]) || 'Studio A');",
+                  "}",
                   "if (b2) pm.environment.set('branch2Id', b2.id);"
                 ]
               }
@@ -1901,7 +1904,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"branchId\": \"{{branch1Id}}\",\n  \"trainerId\": \"{{trainerId}}\",\n  \"name\": \"Yoga Flow TC11\",\n  \"room\": \"Studio TC11\",\n  \"capacity\": 15,\n  \"dayOfWeek\": 0,\n  \"startTime\": \"07:00\",\n  \"endTime\": \"08:00\",\n  \"generateWeeks\": 2\n}",
+              "raw": "{\n  \"branchId\": \"{{branch1Id}}\",\n  \"trainerId\": \"{{trainerId}}\",\n  \"name\": \"Yoga Flow TC11\",\n  \"room\": \"{{branch1Room}}\",\n  \"capacity\": 15,\n  \"dayOfWeek\": 0,\n  \"startTime\": \"07:00\",\n  \"endTime\": \"08:00\",\n  \"generateWeeks\": 2\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1954,7 +1957,7 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"branchId\": \"{{branch1Id}}\",\n  \"trainerId\": \"{{trainerId}}\",\n  \"name\": \"HIIT Trùng Lịch TC11\",\n  \"room\": \"Studio TC11\",\n  \"capacity\": 15,\n  \"dayOfWeek\": 0,\n  \"startTime\": \"07:00\",\n  \"endTime\": \"08:00\",\n  \"generateWeeks\": 2\n}",
+              "raw": "{\n  \"branchId\": \"{{branch1Id}}\",\n  \"trainerId\": \"{{trainerId}}\",\n  \"name\": \"HIIT Trùng Lịch TC11\",\n  \"room\": \"{{branch1Room}}\",\n  \"capacity\": 15,\n  \"dayOfWeek\": 0,\n  \"startTime\": \"07:00\",\n  \"endTime\": \"08:00\",\n  \"generateWeeks\": 2\n}",
               "options": {
                 "raw": {
                   "language": "json"

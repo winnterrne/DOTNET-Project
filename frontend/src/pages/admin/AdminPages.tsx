@@ -127,10 +127,17 @@ export function AdminBranches() {
     setSaving(true);
     setErr('');
     const operatingHours = `${openTime} - ${closeTime}`;
-    const rooms = roomsText
-      .split(',')
-      .map((r) => r.trim())
-      .filter(Boolean);
+    const seenRooms = new Set<string>();
+    const rooms: string[] = [];
+    for (const raw of roomsText.split(',')) {
+      const clean = raw.trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seenRooms.has(key)) {
+        seenRooms.add(key);
+        rooms.push(clean);
+      }
+    }
     try {
       if (editingBranch) {
         await branchesApi.update(editingBranch.id, {
@@ -314,12 +321,12 @@ export function AdminBranches() {
               </div>
             </div>
             <div className="field full">
-              <label>Các phòng chức năng (phân tách bởi dấu phẩy)</label>
+              <label>Các phòng tập / khu chức năng (phân tách bởi dấu phẩy)</label>
               <input
                 className="input"
                 value={roomsText}
                 onChange={(e) => setRoomsText(e.target.value)}
-                placeholder="VD: Studio A, Phòng Yoga, Khu PT, Boxing"
+                placeholder="VD: Studio A, Phòng Yoga, Khu PT (chọn khi tạo lớp học)"
                 id="branch-rooms"
               />
             </div>

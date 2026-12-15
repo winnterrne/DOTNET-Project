@@ -16,7 +16,7 @@ import {
   RescheduleSessionModal,
 } from './classes/AdminClassModals';
 import { AdminWeeklySessionsTab } from './classes/AdminWeeklySessionsTab';
-import { DEFAULT_ROOMS, type BranchOption, type TrainerOption } from './classes/types';
+import { type BranchOption, type TrainerOption } from './classes/types';
 
 export function AdminClassesScreen() {
   const { db, act, toast } = useApp();
@@ -61,7 +61,7 @@ export function AdminClassesScreen() {
         brs.map((b) => ({
           id: b.id,
           name: b.name,
-          rooms: (b as unknown as { rooms?: string[] }).rooms ?? DEFAULT_ROOMS,
+          rooms: (b.rooms ?? []).map((r) => r.trim()).filter(Boolean),
         })),
       );
       setApiTrainers(trs);
@@ -115,7 +115,7 @@ export function AdminClassesScreen() {
           brs.map((b) => ({
             id: b.id,
             name: b.name,
-            rooms: (b as unknown as { rooms?: string[] }).rooms ?? DEFAULT_ROOMS,
+            rooms: (b.rooms ?? []).map((r) => r.trim()).filter(Boolean),
           })),
         );
         setApiTrainers(trs);
