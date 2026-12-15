@@ -317,9 +317,57 @@ public class AppDbContextInitialiser
                 Status = "ACTIVE"
             };
 
+            var branchesByDistrict = await _context.Branches.ToListAsync();
+            Branch ResolveBranch(string keyword) =>
+                branchesByDistrict.FirstOrDefault(b => b.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                ?? firstBranch;
+
+            var additionalTrainerSeeds = new[]
+            {
+                ("lan.yoga@dfgym.vn", "hlv_ngoclan", "Nguyễn Ngọc Lan", "0918000101", "Bến Nghé", "Yoga, Pilates, Stretching", 5, "RYT-200 Yoga Alliance, STOTT Pilates"),
+                ("bao.boxing@dfgym.vn", "hlv_quocbao", "Lê Quốc Bảo", "0918000102", "Bến Nghé", "Boxing, Kickboxing, HIIT", 6, "NASM-CPT, HLV Boxing Quốc Gia"),
+                ("dat.strength@dfgym.vn", "hlv_thanhdat", "Võ Thành Đạt", "0918000103", "Bến Nghé", "Strength, Powerlifting, Tạ tự do", 7, "CSCS, ACE Personal Trainer"),
+                ("vy.cycling@dfgym.vn", "hlv_thaovy", "Trần Thảo Vy", "0918000104", "Phú Mỹ Hưng", "Cycling, Cardio, Đốt mỡ", 4, "Spinning Certified Instructor, ACE-CPT"),
+                ("long.hypertrophy@dfgym.vn", "hlv_hoanglong", "Phạm Hoàng Long", "0918000105", "Phú Mỹ Hưng", "Hypertrophy, Bodybuilding, Dinh dưỡng", 6, "ISSA-CPT, Precision Nutrition L1"),
+                ("chau.pilates@dfgym.vn", "hlv_minhchau", "Đặng Minh Châu", "0918000106", "Phú Mỹ Hưng", "Pilates, Stretching, Core", 5, "BASI Pilates, NASM-CES"),
+                ("phat.hiit@dfgym.vn", "hlv_tanphat", "Huỳnh Tấn Phát", "0918000107", "Sân Bay", "HIIT, Functional, Tabata", 4, "CrossFit Level 1, ACE-CPT"),
+                ("anh.fitness@dfgym.vn", "hlv_phuonganh", "Bùi Phương Anh", "0918000108", "Sân Bay", "Strength, Giảm mỡ, Yoga", 5, "NASM-CPT, RYT-200"),
+                ("huy.ptvip@dfgym.vn", "hlv_giahuy", "Ngô Gia Huy", "0918000109", "Landmark", "PT Private, Body Recomposition, Strength", 8, "NSCA-CPT, FMS Level 2"),
+                ("linh.pilates@dfgym.vn", "hlv_mylinh", "Trương Mỹ Linh", "0918000110", "Landmark", "Pilates, Yoga Flow, Phục hồi cơ", 5, "Polestar Pilates, RYT-200")
+            };
+
+            var extraTrainerUsers = new List<User>();
+            var extraTrainers = new List<Trainer>();
+            foreach (var (email, userName, fullName, phone, branchKey, specialty, exp, certs) in additionalTrainerSeeds)
+            {
+                var u = new User
+                {
+                    Email = email,
+                    UserName = userName,
+                    FullName = fullName,
+                    PasswordHash = defaultPasswordHash,
+                    Phone = phone,
+                    Role = UserRole.Trainer,
+                    Status = UserStatus.Active,
+                    CreatedAt = DateTime.UtcNow
+                };
+                extraTrainerUsers.Add(u);
+                extraTrainers.Add(new Trainer
+                {
+                    UserId = u.Id,
+                    BranchId = ResolveBranch(branchKey).Id,
+                    Specialty = specialty,
+                    ExperienceYears = exp,
+                    Bio = $"Huấn luyện viên chuyên môn {specialty} tại {ResolveBranch(branchKey).Name}.",
+                    Certifications = certs
+                });
+            }
+
             await _context.Users.AddRangeAsync(adminUser, staffUser, trainerUser, memberUser1, memberUser2);
+            await _context.Users.AddRangeAsync(extraTrainerUsers);
             await _context.Staff.AddAsync(staffProfile);
             await _context.Trainers.AddAsync(trainerProfile);
+            await _context.Trainers.AddRangeAsync(extraTrainers);
             await _context.Members.AddRangeAsync(member1, member2);
             await _context.MemberCards.AddRangeAsync(card1, card2);
             await _context.SaveChangesAsync();
@@ -573,7 +621,9 @@ public class AppDbContextInitialiser
 
             if (!await _context.Classes.AnyAsync())
             {
-                var trainer = await _context.Trainers.FirstOrDefaultAsync();
+                var trainer = await _context.Trainers
+                    .FirstOrDefaultAsync(t => t.BranchId == firstBranch.Id)
+                    ?? await _context.Trainers.FirstOrDefaultAsync();
                 if (trainer != null)
                 {
                     var vnNow = DateTime.UtcNow.AddHours(7);

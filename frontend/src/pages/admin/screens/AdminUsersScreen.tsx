@@ -16,6 +16,7 @@ export function AdminUsersScreen() {
   const [branches, setBranches] = useState<BranchApiDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Role | 'all'>('all');
+  const [branchFilter, setBranchFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
   const [createModal, setCreateModal] = useState<boolean>(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -42,6 +43,7 @@ export function AdminUsersScreen() {
 
   const filteredUsers = users.filter((u) => {
     if (tab !== 'all' && u.role !== tab) return false;
+    if (branchFilter !== 'all' && u.branchId !== branchFilter) return false;
     if (!search) return true;
     const term = search.toLowerCase();
     return (
@@ -95,14 +97,30 @@ export function AdminUsersScreen() {
             { id: 'admin', label: 'Quản trị viên', count: users.filter((u) => u.role === 'admin').length },
           ]}
         />
-        <div className="input-icon" style={{ minWidth: 260 }}>
-          <input
+        <div className="row wrap" style={{ gap: 8 }}>
+          <select
             className="input"
-            placeholder="Tìm theo tên, email, SĐT, mã thẻ..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            id="search-users"
-          />
+            style={{ width: 'auto', maxWidth: 250 }}
+            value={branchFilter}
+            onChange={(e) => setBranchFilter(e.target.value)}
+            id="filter-users-branch"
+          >
+            <option value="all">Tất cả chi nhánh</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+          <div className="input-icon" style={{ minWidth: 260 }}>
+            <input
+              className="input"
+              placeholder="Tìm theo tên, email, SĐT, mã thẻ..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              id="search-users"
+            />
+          </div>
         </div>
       </div>
 

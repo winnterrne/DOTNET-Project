@@ -172,12 +172,18 @@ export function AdminClassesScreen() {
       return apiTrainers.map((t) => ({
         id: t.id,
         fullName: t.fullName,
+        branchId: t.branchId,
         branchName: t.branchName || '',
       }));
     }
     return db.users
       .filter((u) => u.role === 'trainer' && !u.locked)
-      .map((u) => ({ id: u.id, fullName: u.fullName, branchName: '' }));
+      .map((u) => ({
+        id: u.id,
+        fullName: u.fullName,
+        branchId: u.branchId || u.trainer?.branchIds?.[0] || '',
+        branchName: u.branchName || '',
+      }));
   }, [apiMode, apiTrainers, db.users]);
 
   const classesList: ApiGymClassDto[] = useMemo(() => {
