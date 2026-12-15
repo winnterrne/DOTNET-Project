@@ -933,10 +933,27 @@ function resolveBranchRoom(db: DB, branchId: string, room: string): string {
   return matched;
 }
 
+function resolveBranchTrainer(db: DB, branchId: string, trainerId: string) {
+  const trainer = userById(db, trainerId);
+  if (!trainer || trainer.role !== 'trainer') {
+    fail('Vui lòng chọn huấn luyện viên phụ trách hợp lệ');
+  }
+  const branch = branchById(db, branchId) ?? fail('Không tìm thấy chi nhánh');
+  const assignedBranches = trainer.trainer?.branchIds?.length
+    ? trainer.trainer.branchIds
+    : trainer.branchId
+      ? [trainer.branchId]
+      : [];
+  if (assignedBranches.length > 0 && !assignedBranches.includes(branchId)) {
+    fail(`Huấn luyện viên ${trainer.fullName} không thuộc chi nhánh '${branch.name}'.`);
+  }
+}
+
 export function saveClass(db: DB, data: GroupClass): boolean {
   const cleanName = data.name.trim();
   if (!cleanName) fail('Tên lớp học không được để trống');
   const cleanRoom = resolveBranchRoom(db, data.branchId, data.room);
+  resolveBranchTrainer(db, data.branchId, data.trainerId);
   if (data.daysOfWeek.length === 0) fail('Vui lòng chọn ít nhất một ngày trong tuần');
   if (data.capacity <= 0) fail('Sĩ số tối đa phải lớn hơn 0');
   if (data.durationMin < 15) fail('Thời lượng lớp học tối thiểu 15 phút');
@@ -999,6 +1016,7 @@ export function rescheduleSession(db: DB, sessionId: string, date: string, time:
   const c = classById(db, s.classId)!;
   const cleanRoom = resolveBranchRoom(db, c.branchId, room);
   if (!trainerId) fail('Vui lòng chọn huấn luyện viên phụ trách');
+  resolveBranchTrainer(db, c.branchId, trainerId);
 
   const newStart = atTime(date, time);
   if (Number.isNaN(new Date(newStart).getTime()) || new Date(newStart).getTime() <= Date.now()) {

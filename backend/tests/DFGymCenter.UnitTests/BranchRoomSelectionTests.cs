@@ -318,4 +318,128 @@ public class BranchRoomSelectionTests
         Assert.Equal("Studio Panorama", gymClass.Room);
         Assert.Equal("Studio Panorama", result.Room);
     }
+
+    [Fact]
+    public async Task CreateGymClassAsync_WhenTrainerBelongsToDifferentBranch_ThrowsValidationException()
+    {
+        var branch1 = CreateBranch("Chi nhánh Bến Nghé", "Studio A", "Studio B");
+        var branch2 = CreateBranch("Chi nhánh Landmark", "Studio Panorama", "Phòng Pilates");
+        var landmarkTrainer = CreateTrainer(branch2.Id);
+
+        _branchRepo.Setup(r => r.GetByIdAsync(branch1.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(branch1);
+        _trainerRepo.Setup(r => r.GetWithDetailsAsync(landmarkTrainer.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(landmarkTrainer);
+
+        var service = CreateService();
+        var ex = await Assert.ThrowsAsync<ValidationException>(() => service.CreateGymClassAsync(new CreateGymClassRequest
+        {
+            BranchId = branch1.Id,
+            TrainerId = landmarkTrainer.Id,
+            Name = "Yoga Flow",
+            Room = "Studio A",
+            Capacity = 15,
+            DaysOfWeek = [1],
+            StartTime = "08:00",
+            DurationMinutes = 60
+        }));
+
+        Assert.Contains("không thuộc chi nhánh", ex.Message);
+        Assert.Contains("Chi nhánh Bến Nghé", ex.Message);
+    }
+
+    [Fact]
+    public async Task UpdateGymClassAsync_WhenTrainerBelongsToDifferentBranch_ThrowsValidationException()
+    {
+        var branch1 = CreateBranch("Chi nhánh Bến Nghé", "Studio A", "Studio B");
+        var branch2 = CreateBranch("Chi nhánh Landmark", "Studio Panorama", "Phòng Pilates");
+        var trainerBranch1 = CreateTrainer(branch1.Id);
+        var existingClass = new GymClass
+        {
+            BranchId = branch1.Id,
+            Branch = branch1,
+            TrainerId = trainerBranch1.Id,
+            Trainer = trainerBranch1,
+            Name = "Yoga Flow",
+            Room = "Studio A",
+            Capacity = 15,
+            DayOfWeek = 1,
+            StartTime = new TimeSpan(8, 0, 0),
+            EndTime = new TimeSpan(9, 0, 0)
+        };
+
+        _classRepo.Setup(r => r.GetByIdWithDetailsAsync(existingClass.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existingClass);
+        _branchRepo.Setup(r => r.GetByIdAsync(branch2.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(branch2);
+        _trainerRepo.Setup(r => r.GetWithDetailsAsync(trainerBranch1.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(trainerBranch1);
+
+        var service = CreateService();
+        var ex = await Assert.ThrowsAsync<ValidationException>(() => service.UpdateGymClassAsync(existingClass.Id, new UpdateGymClassRequest
+        {
+            BranchId = branch2.Id,
+            TrainerId = trainerBranch1.Id,
+            Name = "Yoga Flow",
+            Room = "Studio Panorama",
+            Capacity = 15,
+            DaysOfWeek = [1],
+            StartTime = "08:00",
+            DurationMinutes = 60
+        }));
+
+        Assert.Contains("không thuộc chi nhánh", ex.Message);
+        Assert.Contains("Chi nhánh Landmark", ex.Message);
+    }
+
+    [Fact]
+    public async Task RescheduleSessionAsync_WhenTrainerBelongsToDifferentBranch_ThrowsValidationException()
+    {
+        var branch1 = CreateBranch("Chi nhánh Landmark", "Studio Panorama", "Phòng Pilates");
+        var branch2 = CreateBranch("Chi nhánh Sân Bay", "Studio A", "Studio HIIT");
+        var trainer1 = CreateTrainer(branch1.Id);
+        var trainer2 = CreateTrainer(branch2.Id);
+        var gymClass = new GymClass
+        {
+            BranchId = branch1.Id,
+            Branch = branch1,
+            TrainerId = trainer1.Id,
+            Trainer = trainer1,
+            Name = "Pilates Core",
+            Room = "Phòng Pilates",
+            Capacity = 12
+        };
+        var futureStart = DateTime.UtcNow.AddDays(2);
+        var session = new ClassSession
+        {
+            ClassId = gymClass.Id,
+            GymClass = gymClass,
+            TrainerId = trainer1.Id,
+            Trainer = trainer1,
+            SessionDate = futureStart.Date,
+            StartAt = futureStart,
+            EndAt = futureStart.AddHours(1),
+            Status = "SCHEDULED"
+        };
+
+        _classSessionRepo.Setup(r => r.GetByIdWithDetailsAsync(session.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(session);
+        _trainerRepo.Setup(r => r.GetWithDetailsAsync(trainer2.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(trainer2);
+
+        var service = CreateService();
+        var futureDate = DateTime.UtcNow.AddHours(7).Date.AddDays(3);
+
+        var ex = await Assert.ThrowsAsync<ValidationException>(() => service.RescheduleSessionAsync(session.Id, new RescheduleSessionRequest
+        {
+            SessionDate = futureDate,
+            StartTime = "10:00",
+            DurationMinutes = 60,
+            Room = "Studio Panorama",
+            TrainerId = trainer2.Id
+        }));
+
+        Assert.Contains("không thuộc chi nhánh", ex.Message);
+        Assert.Contains("Chi nhánh Landmark", ex.Message);
+    }
 }

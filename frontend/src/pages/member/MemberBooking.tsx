@@ -391,6 +391,7 @@ export function MemberClasses() {
   const trainerOptions = useMemo(() => {
     const map = new Map<string, string>();
     for (const s of allWeekSessions) {
+      if (branch !== 'all' && s.branchId !== branch) continue;
       if (s.trainerId && s.trainerName) {
         map.set(s.trainerId, s.trainerName);
       }
@@ -398,7 +399,7 @@ export function MemberClasses() {
     return Array.from(map.entries())
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name, 'vi'));
-  }, [allWeekSessions]);
+  }, [allWeekSessions, branch]);
 
   const baseFilteredSessions = useMemo(
     () =>
@@ -577,7 +578,10 @@ export function MemberClasses() {
               className="input sm"
               style={{ width: 'auto', maxWidth: 210, fontSize: 12.5, padding: '5px 9px' }}
               value={branch}
-              onChange={(e) => setBranch(e.target.value)}
+              onChange={(e) => {
+                setBranch(e.target.value);
+                setTrainerFilter('all');
+              }}
               id="member-branch-filter"
             >
               <option value="all">Tất cả chi nhánh ({branchOptions.length})</option>
@@ -1188,27 +1192,35 @@ export function MemberPT() {
     return Array.from(set);
   }, [apiMode, apiTrainers, localTrainers]);
 
-  const filteredApiTrainers = useMemo(() => {
-    return apiTrainers.filter((t) => {
-      if (searchTrainer.trim() && !t.fullName.toLowerCase().includes(searchTrainer.toLowerCase().trim())) return false;
-      const specs = (t.specialty || '').split(',').map((s) => s.trim());
-      if (selectedSpecialty !== 'all' && !specs.includes(selectedSpecialty)) return false;
-      if (selectedBranch !== 'all' && t.branchId !== selectedBranch) return false;
-      return true;
-    });
-  }, [apiTrainers, searchTrainer, selectedSpecialty, selectedBranch]);
+  const filterApiTrainers = useCallback(
+    (branchFilterVal: string) =>
+      apiTrainers.filter((t) => {
+        if (searchTrainer.trim() && !t.fullName.toLowerCase().includes(searchTrainer.toLowerCase().trim())) return false;
+        const specs = (t.specialty || '').split(',').map((s) => s.trim());
+        if (selectedSpecialty !== 'all' && !specs.includes(selectedSpecialty)) return false;
+        if (branchFilterVal !== 'all' && t.branchId !== branchFilterVal) return false;
+        return true;
+      }),
+    [apiTrainers, searchTrainer, selectedSpecialty],
+  );
 
-  const filteredLocalTrainers = useMemo(() => {
-    return localTrainers.filter((t) => {
-      if (searchTrainer.trim() && !t.fullName.toLowerCase().includes(searchTrainer.toLowerCase().trim())) return false;
-      if (selectedSpecialty !== 'all' && !t.trainer?.specialties.includes(selectedSpecialty)) return false;
-      if (selectedBranch !== 'all' && !t.trainer?.branchIds.includes(selectedBranch)) return false;
-      return true;
-    });
-  }, [localTrainers, searchTrainer, selectedSpecialty, selectedBranch]);
+  const filterLocalTrainers = useCallback(
+    (branchFilterVal: string) =>
+      localTrainers.filter((t) => {
+        if (searchTrainer.trim() && !t.fullName.toLowerCase().includes(searchTrainer.toLowerCase().trim())) return false;
+        if (selectedSpecialty !== 'all' && !t.trainer?.specialties.includes(selectedSpecialty)) return false;
+        if (branchFilterVal !== 'all' && !t.trainer?.branchIds.includes(branchFilterVal)) return false;
+        return true;
+      }),
+    [localTrainers, searchTrainer, selectedSpecialty],
+  );
 
-  const selectedApiTrainer = apiMode ? apiTrainers.find((x) => x.id === tid) ?? null : null;
-  const selectedLocalTrainer = !apiMode ? L.userById(db, tid) : undefined;
+  const filteredApiTrainers = useMemo(() => filterApiTrainers(selectedBranch), [filterApiTrainers, selectedBranch]);
+
+  const filteredLocalTrainers = useMemo(() => filterLocalTrainers(selectedBranch), [filterLocalTrainers, selectedBranch]);
+
+  const selectedApiTrainer = apiMode ? filteredApiTrainers.find((x) => x.id === tid) ?? null : null;
+  const selectedLocalTrainer = !apiMode ? filteredLocalTrainers.find((x) => x.id === tid) : undefined;
 
   type UnifiedSlot = { id: string; startAt: string; endAt: string; branchId: string; branchName: string; isBooked: boolean };
   const rawSlots: UnifiedSlot[] = useMemo(() => {
@@ -1388,7 +1400,17 @@ export function MemberPT() {
               className="input sm"
               style={{ minWidth: 170 }}
               value={selectedBranch}
-              onChange={(e) => setSelectedBranch(e.target.value)}
+              onChange={(e) => {
+                const nextBranch = e.target.value;
+                setSelectedBranch(nextBranch);
+                setSlot(null);
+                setSelectedDate('all');
+                const matching = apiMode ? filterApiTrainers(nextBranch) : filterLocalTrainers(nextBranch);
+                if (!matching.some((t) => t.id === tid)) {
+                  setTid(matching[0]?.id ?? '');
+                }
+              }}
+              id="pt-branch-filter"
             >
               <option value="all">Tất cả cơ sở TP.HCM</option>
               {(apiMode ? apiBranches : db.branches).map((b) => (

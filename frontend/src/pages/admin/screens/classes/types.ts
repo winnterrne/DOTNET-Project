@@ -7,5 +7,6 @@ export type BranchOption = {
 export type TrainerOption = {
   id: string;
   fullName: string;
+  branchId: string;
   branchName: string;
 };

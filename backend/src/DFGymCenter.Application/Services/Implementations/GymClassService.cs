@@ -130,6 +130,7 @@ public class GymClassService : IGymClassService
         var trainer = await ResolveTrainerAsync(request.TrainerId, cancellationToken);
         if (trainer.User?.Status == UserStatus.Locked)
             throw new ValidationException("Tài khoản Huấn luyện viên đang bị khóa, không thể phân công.");
+        ValidateTrainerBelongsToBranch(trainer, branch.Id, branch.Name);
 
         var startTime = SchedulingHelpers.ParseTimeSpan(request.StartTime, "Giờ bắt đầu");
         var endTime = ResolveEndTime(startTime, request.EndTime, request.DurationMinutes);
@@ -201,6 +202,7 @@ public class GymClassService : IGymClassService
         var newTrainer = await ResolveTrainerAsync(request.TrainerId, cancellationToken);
         if (newTrainer.User?.Status == UserStatus.Locked)
             throw new ValidationException("Tài khoản Huấn luyện viên đang bị khóa.");
+        ValidateTrainerBelongsToBranch(newTrainer, branch.Id, branch.Name);
 
         var startTime = SchedulingHelpers.ParseTimeSpan(request.StartTime, "Giờ bắt đầu");
         var endTime = ResolveEndTime(startTime, request.EndTime, request.DurationMinutes);
@@ -570,6 +572,14 @@ public class GymClassService : IGymClassService
         if (targetTrainer.User?.Status == UserStatus.Locked)
             throw new ValidationException("Huấn luyện viên được chọn hiện đang bị khóa tài khoản.");
 
+        if (request.TrainerId.HasValue && request.TrainerId.Value != Guid.Empty)
+        {
+            sessionBranch ??= await _branchRepository.GetByIdAsync(session.GymClass.BranchId, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {session.GymClass.BranchId}");
+            ValidateTrainerBelongsToBranch(targetTrainer, session.GymClass.BranchId, sessionBranch.Name);
+            branchName = sessionBranch.Name;
+        }
+
         var sameClassSessions = await _classSessionRepository.GetSessionsWithDetailsAsync(
             classId: session.ClassId,
             fromUtc: newStartUtc,
@@ -777,9 +787,13 @@ public class GymClassService : IGymClassService
 
         var resolvedRoom = BranchRoomsHelper.ResolveValidBranchRoom(branch, request.Room);
 
-        var trainerExists = await _context.Trainers.AnyAsync(t => t.Id == request.TrainerId, cancellationToken);
-        if (!trainerExists)
-            throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId}");
+        var trainer = await _context.Trainers
+            .AsNoTracking()
+            .Include(t => t.User)
+            .FirstOrDefaultAsync(t => t.Id == request.TrainerId, cancellationToken)
+            ?? throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId}");
+
+        ValidateTrainerBelongsToBranch(trainer, branch.Id, branch.Name);
 
         var gymClass = new GymClass
         {
@@ -824,27 +838,45 @@ public class GymClassService : IGymClassService
             gymClass.BranchId = request.BranchId.Value;
         }
 
+        Trainer? targetTrainer = null;
         if (request.TrainerId.HasValue && request.TrainerId.Value != gymClass.TrainerId)
         {
-            var trainerExists = await _context.Trainers.AnyAsync(t => t.Id == request.TrainerId.Value, cancellationToken);
-            if (!trainerExists)
-                throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId.Value}");
+            targetTrainer = await _context.Trainers
+                .AsNoTracking()
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.Id == request.TrainerId.Value, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {request.TrainerId.Value}");
             gymClass.TrainerId = request.TrainerId.Value;
         }
 
         if (!string.IsNullOrWhiteSpace(request.Name)) gymClass.Name = request.Name.Trim();
-        if (request.BranchId.HasValue || !string.IsNullOrWhiteSpace(request.Room))
+        if (request.BranchId.HasValue || !string.IsNullOrWhiteSpace(request.Room) || request.TrainerId.HasValue)
         {
             targetBranch ??= gymClass.Branch
                 ?? await _context.Branches
                     .AsNoTracking()
                     .FirstOrDefaultAsync(b => b.Id == gymClass.BranchId, cancellationToken)
                 ?? throw new NotFoundException($"Không tìm thấy chi nhánh với mã: {gymClass.BranchId}");
+        }
 
+        if (request.BranchId.HasValue || request.TrainerId.HasValue)
+        {
+            targetTrainer ??= gymClass.Trainer
+                ?? await _context.Trainers
+                    .AsNoTracking()
+                    .Include(t => t.User)
+                    .FirstOrDefaultAsync(t => t.Id == gymClass.TrainerId, cancellationToken)
+                ?? throw new NotFoundException($"Không tìm thấy huấn luyện viên với mã: {gymClass.TrainerId}");
+
+            ValidateTrainerBelongsToBranch(targetTrainer, targetBranch!.Id, targetBranch.Name);
+        }
+
+        if (request.BranchId.HasValue || !string.IsNullOrWhiteSpace(request.Room))
+        {
             var effectiveRoom = !string.IsNullOrWhiteSpace(request.Room)
                 ? request.Room
                 : gymClass.Room;
-            gymClass.Room = BranchRoomsHelper.ResolveValidBranchRoom(targetBranch, effectiveRoom);
+            gymClass.Room = BranchRoomsHelper.ResolveValidBranchRoom(targetBranch!, effectiveRoom);
         }
         if (request.Capacity.HasValue) gymClass.Capacity = request.Capacity.Value;
         if (request.DayOfWeek.HasValue) gymClass.DayOfWeek = request.DayOfWeek.Value;
@@ -1226,6 +1258,18 @@ public class GymClassService : IGymClassService
             ?? await _trainerRepository.GetByUserIdAsync(trainerOrUserId, cancellationToken);
 
         return trainer ?? throw new NotFoundException($"Không tìm thấy Huấn luyện viên với mã: {trainerOrUserId}");
+    }
+
+    private static void ValidateTrainerBelongsToBranch(Trainer trainer, Guid branchId, string branchName)
+    {
+        if (trainer.BranchId != branchId)
+        {
+            var trainerLabel = string.IsNullOrWhiteSpace(trainer.User?.FullName)
+                ? trainer.Id.ToString()
+                : trainer.User.FullName;
+            throw new ValidationException(
+                $"Huấn luyện viên '{trainerLabel}' không thuộc chi nhánh '{branchName}'. Vui lòng chọn HLV của chi nhánh này.");
+        }
     }
 
     private static TimeSpan ResolveEndTime(TimeSpan startTime, string? endTimeStr, int? durationMinutes)

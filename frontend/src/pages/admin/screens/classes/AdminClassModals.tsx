@@ -84,6 +84,57 @@ function BranchRoomSelect({
   );
 }
 
+function BranchTrainerSelect({
+  id,
+  label,
+  value,
+  trainers,
+  legacyInvalidTrainerName,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  trainers: TrainerOption[];
+  legacyInvalidTrainerName?: string;
+  onChange: (trainerId: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        className="input"
+        value={value}
+        disabled={trainers.length === 0}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {trainers.length === 0 ? (
+          <option value="">Chi nhánh chưa có HLV nào</option>
+        ) : (
+          <>
+            {!value && <option value="">-- Chọn huấn luyện viên --</option>}
+            {trainers.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.fullName}
+              </option>
+            ))}
+          </>
+        )}
+      </select>
+      {trainers.length === 0 ? (
+        <div className="small mt4" style={{ color: 'var(--red)' }}>
+          Chi nhánh này chưa có Huấn luyện viên nào. Vui lòng thêm HLV cho chi nhánh ở mục Quản lý Tài khoản trước.
+        </div>
+      ) : legacyInvalidTrainerName ? (
+        <div className="small mt4" style={{ color: 'var(--amber, #f59e0b)' }}>
+          HLV trước đây (&quot;{legacyInvalidTrainerName}&quot;) không thuộc chi nhánh này. Vui lòng chọn lại HLV thuộc chi nhánh.
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function ClassFormModal({
   cls,
   apiMode,
@@ -105,11 +156,17 @@ export function ClassFormModal({
   const initialBranch = branches.find((b) => b.id === initialBranchId) || branches[0];
   const initialRooms = normalizeBranchRooms(initialBranch?.rooms);
   const initialMatchedRoom = findMatchingBranchRoom(initialRooms, cls?.room);
+  const initialTrainers = trainers.filter((t) => t.branchId === initialBranchId);
+  const initialTrainerMatched = cls?.trainerId
+    ? initialTrainers.some((t) => t.id === cls.trainerId)
+    : false;
 
   const [name, setName] = useState(cls?.name || '');
   const [branchId, setBranchId] = useState(initialBranchId);
   const [room, setRoom] = useState(cls ? (initialMatchedRoom ?? '') : (initialRooms[0] ?? ''));
-  const [trainerId, setTrainerId] = useState(cls?.trainerId || trainers[0]?.id || '');
+  const [trainerId, setTrainerId] = useState(
+    cls ? (initialTrainerMatched ? cls.trainerId : '') : (initialTrainers[0]?.id ?? ''),
+  );
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>(cls?.daysOfWeek?.length ? cls.daysOfWeek : [1, 3, 5]);
   const [startTime, setStartTime] = useState(cls?.startTime || '07:00');
   const [durationMin, setDurationMin] = useState(cls?.durationMinutes || 60);
@@ -123,9 +180,17 @@ export function ClassFormModal({
 
   const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];
   const branchRooms = useMemo(() => normalizeBranchRooms(selectedBranch?.rooms), [selectedBranch]);
+  const branchTrainers = useMemo(
+    () => trainers.filter((t) => t.branchId === branchId),
+    [trainers, branchId],
+  );
   const legacyInvalidRoom =
     cls && cls.branchId === branchId && cls.room && !findMatchingBranchRoom(branchRooms, cls.room)
       ? cls.room
+      : undefined;
+  const legacyInvalidTrainerName =
+    cls && cls.branchId === branchId && cls.trainerId && !branchTrainers.some((t) => t.id === cls.trainerId)
+      ? cls.trainerName || cls.trainerId
       : undefined;
 
   const handleSave = async () => {
@@ -134,8 +199,8 @@ export function ClassFormModal({
       setErrorMsg('Vui lòng nhập tên lớp học.');
       return;
     }
-    if (!branchId || !trainerId) {
-      setErrorMsg('Vui lòng chọn chi nhánh và huấn luyện viên.');
+    if (!branchId) {
+      setErrorMsg('Vui lòng chọn chi nhánh mở lớp.');
       return;
     }
     if (branchRooms.length === 0) {
@@ -145,6 +210,14 @@ export function ClassFormModal({
     const matchedRoom = findMatchingBranchRoom(branchRooms, room);
     if (!matchedRoom) {
       setErrorMsg('Vui lòng chọn một phòng tập thuộc chi nhánh đã chọn.');
+      return;
+    }
+    if (branchTrainers.length === 0) {
+      setErrorMsg('Chi nhánh này chưa có Huấn luyện viên nào. Vui lòng thêm HLV cho chi nhánh trước.');
+      return;
+    }
+    if (!branchTrainers.some((t) => t.id === trainerId)) {
+      setErrorMsg('Vui lòng chọn một Huấn luyện viên thuộc chi nhánh đã chọn.');
       return;
     }
     if (daysOfWeek.length === 0) {
@@ -265,6 +338,8 @@ export function ClassFormModal({
               setBranchId(nextBranchId);
               const nextRooms = normalizeBranchRooms(branches.find((b) => b.id === nextBranchId)?.rooms);
               setRoom(nextRooms[0] ?? '');
+              const nextTrainers = trainers.filter((t) => t.branchId === nextBranchId);
+              setTrainerId(nextTrainers[0]?.id ?? '');
             }}
             id="class-branch"
           >
@@ -283,17 +358,14 @@ export function ClassFormModal({
           legacyInvalidRoom={legacyInvalidRoom}
           onChange={setRoom}
         />
-        <div className="field">
-          <label>Huấn luyện viên phụ trách *</label>
-          <select className="input" value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
-            {trainers.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.fullName}
-                {t.branchName ? ` (${t.branchName})` : ''}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BranchTrainerSelect
+          id="class-trainer"
+          label="Huấn luyện viên phụ trách *"
+          value={trainerId}
+          trainers={branchTrainers}
+          legacyInvalidTrainerName={legacyInvalidTrainerName}
+          onChange={setTrainerId}
+        />
         <div className="field">
           <label>Giờ bắt đầu *</label>
           <input type="time" className="input" value={startTime} onChange={(e) => setStartTime(e.target.value)} />
@@ -393,14 +465,21 @@ export function RescheduleSessionModal({
   const { db, act, toast } = useApp();
   const branch = branches.find((b) => b.id === session.branchId);
   const branchRooms = useMemo(() => normalizeBranchRooms(branch?.rooms), [branch]);
+  const branchTrainers = useMemo(
+    () => trainers.filter((t) => t.branchId === session.branchId),
+    [trainers, session.branchId],
+  );
   const initialMatchedRoom = findMatchingBranchRoom(branchRooms, session.room);
   const legacyInvalidRoom =
     session.room && !initialMatchedRoom ? session.room : undefined;
+  const initialTrainerInBranch = branchTrainers.some((t) => t.id === session.trainerId);
+  const legacyInvalidTrainerName =
+    session.trainerId && !initialTrainerInBranch ? session.trainerName || session.trainerId : undefined;
 
   const [date, setDate] = useState(toDateStr(new Date(session.startAt)));
   const [time, setTime] = useState(fmtTime(session.startAt));
   const [room, setRoom] = useState(initialMatchedRoom ?? '');
-  const [trainerId, setTrainerId] = useState(session.trainerId);
+  const [trainerId, setTrainerId] = useState(initialTrainerInBranch ? session.trainerId : '');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -419,8 +498,10 @@ export function RescheduleSessionModal({
     } else if (!matchedRoom) {
       conflicts.push('Vui lòng chọn một phòng tập thuộc chi nhánh của buổi học.');
     }
-    if (!trainerId) {
-      conflicts.push('Vui lòng chọn huấn luyện viên phụ trách.');
+    if (branchTrainers.length === 0) {
+      conflicts.push('Chi nhánh này chưa có Huấn luyện viên nào.');
+    } else if (!branchTrainers.some((t) => t.id === trainerId)) {
+      conflicts.push('Vui lòng chọn huấn luyện viên thuộc chi nhánh của buổi học.');
     }
 
     const newStartIso = atTime(date, time);
@@ -484,7 +565,7 @@ export function RescheduleSessionModal({
     }
 
     return conflicts;
-  }, [date, time, room, trainerId, nowMs, allSessions, session, trainers, apiMode, db.ptBookings, branchRooms]);
+  }, [date, time, room, trainerId, nowMs, allSessions, session, trainers, apiMode, db.ptBookings, branchRooms, branchTrainers]);
 
   const handleSave = async () => {
     setErrorMsg(null);
@@ -603,16 +684,14 @@ export function RescheduleSessionModal({
           legacyInvalidRoom={legacyInvalidRoom}
           onChange={setRoom}
         />
-        <div className="field">
-          <label>Huấn luyện viên phụ trách</label>
-          <select className="input" value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
-            {trainers.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.fullName}
-              </option>
-            ))}
-          </select>
-        </div>
+        <BranchTrainerSelect
+          id="reschedule-trainer"
+          label="Huấn luyện viên phụ trách *"
+          value={trainerId}
+          trainers={branchTrainers}
+          legacyInvalidTrainerName={legacyInvalidTrainerName}
+          onChange={setTrainerId}
+        />
       </div>
       <p className="small muted mt16">
         💡 Quy định đổi lịch: Cùng một bộ môn có thể mở nhiều lớp song song, nhưng tại cùng khung giờ mỗi phòng (trong cùng chi nhánh) và mỗi HLV chỉ được phụ trách tối đa 1 lớp/ca dạy.
