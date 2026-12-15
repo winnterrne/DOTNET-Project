@@ -918,11 +918,25 @@ function clockRangesOverlap(startA: string, durA: number, startB: string, durB: 
   return sA < eB && sB < eA;
 }
 
+function resolveBranchRoom(db: DB, branchId: string, room: string): string {
+  const cleanRoom = room.trim();
+  if (!cleanRoom) fail('Phòng tập không được để trống');
+  const branch = branchById(db, branchId) ?? fail('Không tìm thấy chi nhánh');
+  const branchRooms = (branch.rooms ?? []).map((r) => r.trim()).filter(Boolean);
+  if (branchRooms.length === 0) {
+    fail(`Chi nhánh '${branch.name}' chưa cấu hình danh sách phòng tập.`);
+  }
+  const matched = branchRooms.find((r) => r.toLowerCase() === cleanRoom.toLowerCase());
+  if (!matched) {
+    fail(`Phòng '${cleanRoom}' không thuộc chi nhánh '${branch.name}'.`);
+  }
+  return matched;
+}
+
 export function saveClass(db: DB, data: GroupClass): boolean {
   const cleanName = data.name.trim();
-  const cleanRoom = data.room.trim();
   if (!cleanName) fail('Tên lớp học không được để trống');
-  if (!cleanRoom) fail('Phòng tập không được để trống');
+  const cleanRoom = resolveBranchRoom(db, data.branchId, data.room);
   if (data.daysOfWeek.length === 0) fail('Vui lòng chọn ít nhất một ngày trong tuần');
   if (data.capacity <= 0) fail('Sĩ số tối đa phải lớn hơn 0');
   if (data.durationMin < 15) fail('Thời lượng lớp học tối thiểu 15 phút');
@@ -983,8 +997,7 @@ export function rescheduleSession(db: DB, sessionId: string, date: string, time:
   const s = sessionById(db, sessionId) ?? fail('Không tìm thấy buổi học');
   if (s.status !== 'scheduled') fail('Không thể đổi lịch buổi học đã hủy hoặc đã hoàn thành');
   const c = classById(db, s.classId)!;
-  const cleanRoom = room.trim();
-  if (!cleanRoom) fail('Vui lòng nhập hoặc chọn phòng tập');
+  const cleanRoom = resolveBranchRoom(db, c.branchId, room);
   if (!trainerId) fail('Vui lòng chọn huấn luyện viên phụ trách');
 
   const newStart = atTime(date, time);

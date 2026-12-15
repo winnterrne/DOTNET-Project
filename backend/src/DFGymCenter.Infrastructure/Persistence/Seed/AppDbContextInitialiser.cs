@@ -1,3 +1,4 @@
+using DFGymCenter.Application.Common.Helpers;
 using DFGymCenter.Application.Common.Interfaces;
 using DFGymCenter.Domain.Entities;
 using DFGymCenter.Domain.Enums;
@@ -205,7 +206,10 @@ public class AppDbContextInitialiser
             await _context.SaveChangesAsync();
         }
 
-        var firstBranch = await _context.Branches.FirstAsync();
+        var firstBranch = await _context.Branches
+            .OrderBy(b => b.Name)
+            .FirstOrDefaultAsync(b => b.Name.Contains("Bến Nghé"))
+            ?? await _context.Branches.OrderBy(b => b.Name).FirstAsync();
 
         // 2. Seed Users (Admin, Staff/Lễ tân, Trainer/HLV, Members/Hội viên) — Mật khẩu mặc định: 123456
         if (!await _context.Users.AnyAsync())
@@ -573,12 +577,15 @@ public class AppDbContextInitialiser
                 if (trainer != null)
                 {
                     var vnNow = DateTime.UtcNow.AddHours(7);
+                    var branchRooms = BranchRoomsHelper.ParseRooms(firstBranch.RoomsJson);
+                    var firstRoom = branchRooms.ElementAtOrDefault(0) ?? "Studio A (Yoga/Pilates)";
+                    var secondRoom = branchRooms.ElementAtOrDefault(1) ?? firstRoom;
                     var yoga = new GymClass
                     {
                         BranchId = firstBranch.Id,
                         TrainerId = trainer.Id,
                         Name = "Vinyasa Flow Yoga",
-                        Room = "Studio A (Yoga/Pilates)",
+                        Room = firstRoom,
                         Capacity = 15,
                         DayOfWeek = (int)vnNow.AddDays(1).DayOfWeek,
                         StartTime = new TimeSpan(18, 0, 0),
@@ -589,7 +596,7 @@ public class AppDbContextInitialiser
                         BranchId = firstBranch.Id,
                         TrainerId = trainer.Id,
                         Name = "HIIT Đốt Mỡ Toàn Thân",
-                        Room = "Studio B (Boxing/HIIT)",
+                        Room = secondRoom,
                         Capacity = 12,
                         DayOfWeek = (int)vnNow.AddDays(2).DayOfWeek,
                         StartTime = new TimeSpan(19, 15, 0),

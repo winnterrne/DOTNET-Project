@@ -5,10 +5,83 @@ import { useApp } from '../../../../store/AppContext';
 import * as L from '../../../../store/logic';
 import type { GroupClass } from '../../../../types';
 import { WEEKDAYS, atTime, fmtTime, toDateStr, uid } from '../../../../utils';
-import { DEFAULT_ROOMS, type BranchOption, type TrainerOption } from './types';
+import { type BranchOption, type TrainerOption } from './types';
 
 function rangesOverlap(startAMs: number, endAMs: number, startBMs: number, endBMs: number): boolean {
   return startAMs < endBMs && startBMs < endAMs;
+}
+
+function normalizeBranchRooms(rooms?: string[]): string[] {
+  if (!rooms?.length) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of rooms) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(clean);
+    }
+  }
+  return result;
+}
+
+function findMatchingBranchRoom(rooms: string[], room?: string): string | undefined {
+  const clean = room?.trim().toLowerCase();
+  if (!clean) return undefined;
+  return rooms.find((r) => r.toLowerCase() === clean);
+}
+
+function BranchRoomSelect({
+  id,
+  label,
+  value,
+  rooms,
+  legacyInvalidRoom,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  rooms: string[];
+  legacyInvalidRoom?: string;
+  onChange: (room: string) => void;
+}) {
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        className="input"
+        value={value}
+        disabled={rooms.length === 0}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {rooms.length === 0 ? (
+          <option value="">Chi nhánh chưa có phòng tập nào</option>
+        ) : (
+          <>
+            {!value && <option value="">-- Chọn phòng tập --</option>}
+            {rooms.map((r) => (
+              <option key={r} value={r}>
+                {r}
+              </option>
+            ))}
+          </>
+        )}
+      </select>
+      {rooms.length === 0 ? (
+        <div className="small mt4" style={{ color: 'var(--red)' }}>
+          Chi nhánh này chưa cấu hình phòng tập. Vui lòng thêm phòng ở mục Quản lý Chi nhánh trước.
+        </div>
+      ) : legacyInvalidRoom ? (
+        <div className="small mt4" style={{ color: 'var(--amber, #f59e0b)' }}>
+          Phòng trước đây (&quot;{legacyInvalidRoom}&quot;) không còn thuộc chi nhánh này. Vui lòng chọn lại phòng hợp lệ.
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function ClassFormModal({
@@ -28,10 +101,15 @@ export function ClassFormModal({
 }) {
   const { act, toast } = useApp();
 
+  const initialBranchId = cls?.branchId || branches[0]?.id || '';
+  const initialBranch = branches.find((b) => b.id === initialBranchId) || branches[0];
+  const initialRooms = normalizeBranchRooms(initialBranch?.rooms);
+  const initialMatchedRoom = findMatchingBranchRoom(initialRooms, cls?.room);
+
   const [name, setName] = useState(cls?.name || '');
-  const [room, setRoom] = useState(cls?.room || branches[0]?.rooms[0] || 'Phòng Yoga');
+  const [branchId, setBranchId] = useState(initialBranchId);
+  const [room, setRoom] = useState(cls ? (initialMatchedRoom ?? '') : (initialRooms[0] ?? ''));
   const [trainerId, setTrainerId] = useState(cls?.trainerId || trainers[0]?.id || '');
-  const [branchId, setBranchId] = useState(cls?.branchId || branches[0]?.id || '');
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>(cls?.daysOfWeek?.length ? cls.daysOfWeek : [1, 3, 5]);
   const [startTime, setStartTime] = useState(cls?.startTime || '07:00');
   const [durationMin, setDurationMin] = useState(cls?.durationMinutes || 60);
@@ -44,7 +122,11 @@ export function ClassFormModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const selectedBranch = branches.find((b) => b.id === branchId) || branches[0];
-  const roomSuggestions = selectedBranch?.rooms?.length ? selectedBranch.rooms : DEFAULT_ROOMS;
+  const branchRooms = useMemo(() => normalizeBranchRooms(selectedBranch?.rooms), [selectedBranch]);
+  const legacyInvalidRoom =
+    cls && cls.branchId === branchId && cls.room && !findMatchingBranchRoom(branchRooms, cls.room)
+      ? cls.room
+      : undefined;
 
   const handleSave = async () => {
     setErrorMsg(null);
@@ -52,12 +134,17 @@ export function ClassFormModal({
       setErrorMsg('Vui lòng nhập tên lớp học.');
       return;
     }
-    if (!room.trim()) {
-      setErrorMsg('Vui lòng nhập hoặc chọn phòng tập.');
-      return;
-    }
     if (!branchId || !trainerId) {
       setErrorMsg('Vui lòng chọn chi nhánh và huấn luyện viên.');
+      return;
+    }
+    if (branchRooms.length === 0) {
+      setErrorMsg('Chi nhánh này chưa cấu hình danh sách phòng tập. Vui lòng thêm phòng tập cho chi nhánh trước.');
+      return;
+    }
+    const matchedRoom = findMatchingBranchRoom(branchRooms, room);
+    if (!matchedRoom) {
+      setErrorMsg('Vui lòng chọn một phòng tập thuộc chi nhánh đã chọn.');
       return;
     }
     if (daysOfWeek.length === 0) {
@@ -74,7 +161,7 @@ export function ClassFormModal({
           description: description.trim(),
           trainerId,
           branchId,
-          room: room.trim(),
+          room: matchedRoom,
           daysOfWeek,
           startTime,
           durationMin,
@@ -99,7 +186,7 @@ export function ClassFormModal({
           branchId,
           trainerId,
           name: name.trim(),
-          room: room.trim(),
+          room: matchedRoom,
           capacity,
           dayOfWeek: daysOfWeek[0],
           daysOfWeek,
@@ -114,7 +201,7 @@ export function ClassFormModal({
           branchId,
           trainerId,
           name: name.trim(),
-          room: room.trim(),
+          room: matchedRoom,
           capacity,
           dayOfWeek: daysOfWeek[0],
           daysOfWeek,
@@ -174,10 +261,12 @@ export function ClassFormModal({
             className="input"
             value={branchId}
             onChange={(e) => {
-              setBranchId(e.target.value);
-              const nextRooms = branches.find((b) => b.id === e.target.value)?.rooms;
-              if (nextRooms?.length && !room) setRoom(nextRooms[0]);
+              const nextBranchId = e.target.value;
+              setBranchId(nextBranchId);
+              const nextRooms = normalizeBranchRooms(branches.find((b) => b.id === nextBranchId)?.rooms);
+              setRoom(nextRooms[0] ?? '');
             }}
+            id="class-branch"
           >
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
@@ -186,21 +275,14 @@ export function ClassFormModal({
             ))}
           </select>
         </div>
-        <div className="field">
-          <label>Phòng tập *</label>
-          <input
-            className="input"
-            list="ooad-room-suggestions"
-            value={room}
-            onChange={(e) => setRoom(e.target.value)}
-            placeholder="Chọn hoặc nhập tên phòng (VD: Studio A)"
-          />
-          <datalist id="ooad-room-suggestions">
-            {roomSuggestions.map((r) => (
-              <option key={r} value={r} />
-            ))}
-          </datalist>
-        </div>
+        <BranchRoomSelect
+          id="class-room"
+          label="Phòng tập *"
+          value={room}
+          rooms={branchRooms}
+          legacyInvalidRoom={legacyInvalidRoom}
+          onChange={setRoom}
+        />
         <div className="field">
           <label>Huấn luyện viên phụ trách *</label>
           <select className="input" value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
@@ -310,11 +392,14 @@ export function RescheduleSessionModal({
 }) {
   const { db, act, toast } = useApp();
   const branch = branches.find((b) => b.id === session.branchId);
-  const roomSuggestions = branch?.rooms?.length ? branch.rooms : DEFAULT_ROOMS;
+  const branchRooms = useMemo(() => normalizeBranchRooms(branch?.rooms), [branch]);
+  const initialMatchedRoom = findMatchingBranchRoom(branchRooms, session.room);
+  const legacyInvalidRoom =
+    session.room && !initialMatchedRoom ? session.room : undefined;
 
   const [date, setDate] = useState(toDateStr(new Date(session.startAt)));
   const [time, setTime] = useState(fmtTime(session.startAt));
-  const [room, setRoom] = useState(session.room);
+  const [room, setRoom] = useState(initialMatchedRoom ?? '');
   const [trainerId, setTrainerId] = useState(session.trainerId);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [saving, setSaving] = useState(false);
@@ -323,13 +408,16 @@ export function RescheduleSessionModal({
   const liveConflicts = useMemo(() => {
     const conflicts: string[] = [];
     const cleanRoom = room.trim();
+    const matchedRoom = findMatchingBranchRoom(branchRooms, cleanRoom);
 
     if (!date || !time) {
       conflicts.push('Vui lòng chọn ngày học và giờ bắt đầu.');
       return conflicts;
     }
-    if (!cleanRoom) {
-      conflicts.push('Vui lòng nhập hoặc chọn phòng tập.');
+    if (branchRooms.length === 0) {
+      conflicts.push('Chi nhánh này chưa cấu hình danh sách phòng tập.');
+    } else if (!matchedRoom) {
+      conflicts.push('Vui lòng chọn một phòng tập thuộc chi nhánh của buổi học.');
     }
     if (!trainerId) {
       conflicts.push('Vui lòng chọn huấn luyện viên phụ trách.');
@@ -396,7 +484,7 @@ export function RescheduleSessionModal({
     }
 
     return conflicts;
-  }, [date, time, room, trainerId, nowMs, allSessions, session, trainers, apiMode, db.ptBookings]);
+  }, [date, time, room, trainerId, nowMs, allSessions, session, trainers, apiMode, db.ptBookings, branchRooms]);
 
   const handleSave = async () => {
     setErrorMsg(null);
@@ -405,7 +493,7 @@ export function RescheduleSessionModal({
       return;
     }
 
-    const cleanRoom = room.trim();
+    const cleanRoom = findMatchingBranchRoom(branchRooms, room) ?? room.trim();
 
     if (!apiMode) {
       const ok = act(
@@ -507,20 +595,14 @@ export function RescheduleSessionModal({
             }}
           />
         </div>
-        <div className="field">
-          <label>Phòng tập</label>
-          <input
-            className="input"
-            list="ooad-reschedule-rooms"
-            value={room}
-            onChange={(e) => setRoom(e.target.value)}
-          />
-          <datalist id="ooad-reschedule-rooms">
-            {roomSuggestions.map((r) => (
-              <option key={r} value={r} />
-            ))}
-          </datalist>
-        </div>
+        <BranchRoomSelect
+          id="reschedule-room"
+          label="Phòng tập *"
+          value={room}
+          rooms={branchRooms}
+          legacyInvalidRoom={legacyInvalidRoom}
+          onChange={setRoom}
+        />
         <div className="field">
           <label>Huấn luyện viên phụ trách</label>
           <select className="input" value={trainerId} onChange={(e) => setTrainerId(e.target.value)}>
