@@ -19,11 +19,4 @@ public interface IClassAttendanceService
         string currentRole,
         ConfirmAttendanceRequest request,
         CancellationToken cancellationToken = default);
-
-    Task<StandbyPromoteResultDto> StandbyPromoteWaitlistAsync(
-        Guid sessionId,
-        Guid waitlistEntryId,
-        Guid currentUserId,
-        string currentRole,
-        CancellationToken cancellationToken = default);
 }

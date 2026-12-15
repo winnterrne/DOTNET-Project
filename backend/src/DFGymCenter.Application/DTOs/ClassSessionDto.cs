@@ -110,13 +110,3 @@ public class CancelSessionRequest
 {
     public string? Reason { get; set; }
 }
-
-public class StandbyPromoteResultDto
-{
-    public Guid SessionId { get; set; }
-    public Guid WaitlistEntryId { get; set; }
-    public Guid BookingId { get; set; }
-    public Guid MemberId { get; set; }
-    public string MemberName { get; set; } = string.Empty;
-    public string Message { get; set; } = string.Empty;
-}

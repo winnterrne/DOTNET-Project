@@ -206,28 +206,6 @@ public class ClassesController : ApiControllerBase
         return Ok(result);
     }
 
-    /// <summary>
-    /// Option A (III.4): HLV đôn học viên từ danh sách chờ (Standby) vào chỗ trống / chỗ NoShow khi điểm danh.
-    /// Yêu cầu học viên hàng chờ đã check-in tại chi nhánh hôm nay.
-    /// </summary>
-    [HttpPost("sessions/{sessionId:guid}/waitlist/{waitlistEntryId:guid}/standby-promote")]
-    [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
-    [ProducesResponseType(typeof(StandbyPromoteResultDto), StatusCodes.Status200OK)]
-    public async Task<ActionResult<StandbyPromoteResultDto>> StandbyPromoteWaitlist(
-        Guid sessionId,
-        Guid waitlistEntryId,
-        CancellationToken cancellationToken)
-    {
-        var userId = GetCurrentUserId();
-        if (userId == null)
-            return Unauthorized(new { message = "Vui lòng đăng nhập với tài khoản Huấn luyện viên." });
-
-        var role = User.FindFirstValue(ClaimTypes.Role) ?? User.FindFirstValue("role") ?? "TRAINER";
-        var result = await _attendanceService.StandbyPromoteWaitlistAsync(
-            sessionId, waitlistEntryId, userId.Value, role, cancellationToken);
-        return Ok(result);
-    }
-
     [HttpPost("sessions/process-waitlist-cutoff")]
     [Authorize(Roles = "ADMIN,STAFF,TRAINER,Admin,Staff,Trainer")]
     public async Task<ActionResult> ProcessWaitlistCutoff(CancellationToken cancellationToken)
