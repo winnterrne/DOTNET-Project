@@ -88,8 +88,7 @@ public class GymClassService : IGymClassService
         return val > 0 ? val : fallback;
     }
 
-    // ================= OOAD RICH CLASS & SESSION MANAGEMENT =================
-
+    /// <summary>Lấy danh sách lớp học nhóm kèm chi nhánh, HLV và thông tin chi tiết.</summary>
     public async Task<IReadOnlyList<GymClassDetailDto>> GetAllClassDetailsAsync(
         Guid? branchId = null,
         Guid? trainerId = null,
@@ -752,8 +751,7 @@ public class GymClassService : IGymClassService
         return MapSessionDto(updated, null, cutoff);
     }
 
-    // ================= DOTNET LEGACY COMPATIBILITY METHODS =================
-
+    /// <summary>Lấy danh sách lớp học nhóm theo chi nhánh.</summary>
     public async Task<IReadOnlyList<ClassDto>> GetAllClassesAsync(Guid? branchId = null, CancellationToken cancellationToken = default)
     {
         var classes = await _classRepository.GetAllWithDetailsAsync(branchId, cancellationToken);

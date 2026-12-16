@@ -696,8 +696,6 @@ public class ClassBookingService : IClassBookingService
         };
     }
 
-    // ================= DOTNET LEGACY COMPATIBILITY METHODS =================
-
     public async Task<BookingResultDto> BookClassAsync(
         ClassBookingRequest request,
         Guid currentUserId,

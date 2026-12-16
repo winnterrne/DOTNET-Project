@@ -35,6 +35,7 @@ public class PaymentsController : ApiControllerBase
         _environment = environment;
     }
 
+    /// <summary>Lấy lịch sử giao dịch thanh toán của hội viên hiện tại.</summary>
     [HttpGet("me")]
     [Authorize]
     [ProducesResponseType(typeof(IReadOnlyList<PaymentDto>), StatusCodes.Status200OK)]
@@ -46,6 +47,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(await _paymentService.GetMyPaymentsByUserAsync(userId.Value, ct));
     }
 
+    /// <summary>Tra cứu toàn bộ giao dịch thanh toán theo chi nhánh và trạng thái (Lễ tân / Admin).</summary>
     [HttpGet]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(List<PaymentDto>), StatusCodes.Status200OK)]
@@ -57,8 +59,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(await _paymentService.GetAllPaymentsAsync(branchId, status, ct));
     }
 
-    // ================= OOAD PAYMENT GATEWAY (VNPAY & ZALOPAY SANDBOX) =================
-
+    /// <summary>Khởi tạo giao dịch thanh toán trực tuyến qua cổng VNPay hoặc ZaloPay Sandbox.</summary>
     [HttpPost("process")]
     [Authorize]
     public async Task<ActionResult<ProcessPaymentRespone>> ProcessPayment(
@@ -103,6 +104,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Xác thực chữ ký Return URL trả về từ VNPay và kích hoạt gói tập.</summary>
     [HttpGet("vnpay-return")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(PaymentVerificationResult), StatusCodes.Status200OK)]
@@ -114,6 +116,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Xác thực trạng thái đơn hàng trả về từ ZaloPay và kích hoạt gói tập.</summary>
     [HttpGet("zalopay-return")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(PaymentVerificationResult), StatusCodes.Status200OK)]
@@ -125,6 +128,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Nhận webhook IPN callback từ ZaloPay, kiểm tra HMAC-SHA256 và cập nhật thanh toán.</summary>
     [HttpPost("zalopay-callback")]
     [AllowAnonymous]
     public async Task<IActionResult> ZaloPayCallback(
@@ -138,8 +142,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(new { return_code = 0, return_message = "mac not equal or order not found" });
     }
 
-    // ================= LEGACY ENDPOINTS =================
-
+    /// <summary>Tạo giao dịch thanh toán cho gói đăng ký.</summary>
     [HttpPost("create")]
     [Authorize]
     [ProducesResponseType(typeof(CreatePaymentResultDto), StatusCodes.Status201Created)]
@@ -150,6 +153,7 @@ public class PaymentsController : ApiControllerBase
         return CreatedAtAction(nameof(GetMyPayments), result);
     }
 
+    /// <summary>Xử lý callback xác nhận thanh toán theo tham số cổng trả về.</summary>
     [HttpGet("callback")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(PaymentCallbackResultDto), StatusCodes.Status200OK)]
@@ -160,6 +164,7 @@ public class PaymentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Thực hiện thanh toán lại cho giao dịch chưa hoàn tất.</summary>
     [HttpPost("{id:guid}/retry")]
     [Authorize]
     [ProducesResponseType(typeof(CreatePaymentResultDto), StatusCodes.Status201Created)]

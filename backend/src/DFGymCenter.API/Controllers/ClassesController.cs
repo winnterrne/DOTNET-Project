@@ -23,6 +23,7 @@ public class ClassesController : ApiControllerBase
         _classBookingService = classBookingService;
     }
 
+    /// <summary>Lấy danh sách tất cả lớp học nhóm (hỗ trợ lọc theo chi nhánh, HLV).</summary>
     [HttpGet]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<GymClassDetailDto>), StatusCodes.Status200OK)]
@@ -35,6 +36,7 @@ public class ClassesController : ApiControllerBase
         return Ok(classes);
     }
 
+    /// <summary>Xem chi tiết một lớp học nhóm theo mã.</summary>
     [HttpGet("{id:guid}")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status200OK)]
@@ -44,6 +46,7 @@ public class ClassesController : ApiControllerBase
         return Ok(gymClass);
     }
 
+    /// <summary>Tạo mới lớp học nhóm định kỳ (Admin).</summary>
     [HttpPost]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status201Created)]
@@ -55,6 +58,7 @@ public class ClassesController : ApiControllerBase
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
+    /// <summary>Cập nhật thông tin lớp học nhóm (Admin).</summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymClassDetailDto), StatusCodes.Status200OK)]
@@ -67,6 +71,7 @@ public class ClassesController : ApiControllerBase
         return Ok(updated);
     }
 
+    /// <summary>Xóa lớp học nhóm và hủy các buổi học chưa diễn ra (Admin).</summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -76,6 +81,7 @@ public class ClassesController : ApiControllerBase
         return NoContent();
     }
 
+    /// <summary>Sinh tự động các buổi học tuần cho lớp học nhóm.</summary>
     [HttpPost("{id:guid}/generate-sessions")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
@@ -89,6 +95,7 @@ public class ClassesController : ApiControllerBase
         return Ok(sessions);
     }
 
+    /// <summary>Lấy danh sách các buổi học của một lớp cụ thể.</summary>
     [HttpGet("{id:guid}/sessions")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
@@ -107,6 +114,7 @@ public class ClassesController : ApiControllerBase
         return Ok(sessions);
     }
 
+    /// <summary>Tìm kiếm danh sách các buổi học nhóm theo bộ lọc chi nhánh, HLV, thời gian.</summary>
     [HttpGet("sessions")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
@@ -125,6 +133,7 @@ public class ClassesController : ApiControllerBase
         return Ok(sessions);
     }
 
+    /// <summary>Xem chi tiết một buổi học cùng danh sách học viên và hàng chờ.</summary>
     [HttpGet("sessions/{sessionId:guid}")]
     [Authorize]
     [ProducesResponseType(typeof(ClassSessionDetailDto), StatusCodes.Status200OK)]
@@ -148,6 +157,7 @@ public class ClassesController : ApiControllerBase
         return Ok(detail);
     }
 
+    /// <summary>Lấy danh sách các buổi lớp nhóm được phân công cho HLV hiện tại.</summary>
     [HttpGet("trainer/my-sessions")]
     [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
     [ProducesResponseType(typeof(IReadOnlyList<ClassSessionDto>), StatusCodes.Status200OK)]
@@ -163,6 +173,7 @@ public class ClassesController : ApiControllerBase
         return Ok(sessions);
     }
 
+    /// <summary>Dời giờ, đổi phòng hoặc đổi HLV dạy thay cho một buổi học (Admin).</summary>
     [HttpPut("sessions/{sessionId:guid}/reschedule")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(ClassSessionDto), StatusCodes.Status200OK)]
@@ -175,6 +186,7 @@ public class ClassesController : ApiControllerBase
         return Ok(updated);
     }
 
+    /// <summary>Hủy buổi học, hoàn lượt cho hội viên và gửi thông báo (Admin).</summary>
     [HttpPost("sessions/{sessionId:guid}/cancel")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(ClassSessionDto), StatusCodes.Status200OK)]
@@ -188,6 +200,7 @@ public class ClassesController : ApiControllerBase
         return Ok(updated);
     }
 
+    /// <summary>Xác nhận điểm danh Có mặt / Vắng mặt cho học viên trong buổi học.</summary>
     [HttpPost("sessions/{sessionId:guid}/attendance")]
     [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
     [ProducesResponseType(typeof(ConfirmAttendanceResultDto), StatusCodes.Status200OK)]
@@ -206,6 +219,7 @@ public class ClassesController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Chốt và hết hạn các lượt chờ vượt mốc cutoff trước giờ học.</summary>
     [HttpPost("sessions/process-waitlist-cutoff")]
     [Authorize(Roles = "ADMIN,STAFF,TRAINER,Admin,Staff,Trainer")]
     public async Task<ActionResult> ProcessWaitlistCutoff(CancellationToken cancellationToken)

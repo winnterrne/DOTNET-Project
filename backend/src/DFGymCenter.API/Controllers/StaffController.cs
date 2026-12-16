@@ -16,6 +16,7 @@ public class StaffController : ApiControllerBase
         _checkinService = checkinService;
     }
 
+    /// <summary>Lấy số liệu Dashboard vận hành quầy lễ tân (khách đang có mặt, lượt check-in, thiết bị).</summary>
     [HttpGet("dashboard")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(StaffDashboardDto), StatusCodes.Status200OK)]

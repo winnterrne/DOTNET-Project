@@ -16,6 +16,7 @@ public class BodyMeasurementsController : ApiControllerBase
         _measurementService = measurementService;
     }
 
+    /// <summary>Lấy danh sách các mốc đo cơ thể của hội viên hiện tại.</summary>
     [HttpGet("me")]
     [Authorize]
     public async Task<ActionResult<IEnumerable<BodyMeasurementDto>>> GetMyMeasurements(CancellationToken cancellationToken)
@@ -27,6 +28,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Phân tích xu hướng Body Recomposition (giảm mỡ, tăng cơ) từ các mốc đo.</summary>
     [HttpGet("recomposition")]
     [Authorize]
     [ProducesResponseType(typeof(BodyRecompositionDto), StatusCodes.Status200OK)]
@@ -39,6 +41,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return Ok(analysis);
     }
 
+    /// <summary>Tạo mới một mốc đo chỉ số cơ thể và tự động tính BMI.</summary>
     [HttpPost]
     [Authorize]
     public async Task<ActionResult<BodyMeasurementDto>> CreateMeasurement(
@@ -52,6 +55,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return Ok(created);
     }
 
+    /// <summary>Xóa một mốc đo cơ thể (bảo vệ mốc khởi điểm IsInitial).</summary>
     [HttpDelete("{id:guid}")]
     [Authorize]
     public async Task<IActionResult> DeleteMeasurement(Guid id, CancellationToken cancellationToken)
@@ -63,6 +67,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return NoContent();
     }
 
+    /// <summary>Lấy danh mục các loại chỉ số đo cơ thể đang kích hoạt.</summary>
     [HttpGet("metric-types")]
     [AllowAnonymous]
     public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetMetricTypes(
@@ -73,6 +78,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Thêm mới một loại chỉ số đo mở rộng (Admin).</summary>
     [HttpPost("metric-types")]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<MetricTypeDto>> CreateMetricType(
@@ -83,6 +89,7 @@ public class BodyMeasurementsController : ApiControllerBase
         return Ok(created);
     }
 
+    /// <summary>Cập nhật thông tin loại chỉ số đo mở rộng (Admin).</summary>
     [HttpPut("metric-types/{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<MetricTypeDto>> UpdateMetricType(

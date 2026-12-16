@@ -16,6 +16,7 @@ public class FreezeRequestsController : ApiControllerBase
         _freezeRequestService = freezeRequestService;
     }
 
+    /// <summary>Lấy danh sách yêu cầu bảo lưu gói tập của hội viên hiện tại.</summary>
     [HttpGet("me")]
     [Authorize]
     [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
@@ -28,6 +29,7 @@ public class FreezeRequestsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Lấy danh sách tất cả yêu cầu bảo lưu để Lễ tân / Admin xét duyệt.</summary>
     [HttpGet]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(IReadOnlyList<FreezeRequestDto>), StatusCodes.Status200OK)]
@@ -44,6 +46,7 @@ public class FreezeRequestsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Tạo mới yêu cầu tạm ngưng gói tập (Freeze).</summary>
     [HttpPost]
     [Authorize]
     [ProducesResponseType(typeof(FreezeRequestDto), StatusCodes.Status201Created)]
@@ -58,6 +61,7 @@ public class FreezeRequestsController : ApiControllerBase
         return StatusCode(StatusCodes.Status201Created, created);
     }
 
+    /// <summary>Duyệt hoặc từ chối yêu cầu bảo lưu gói tập.</summary>
     [HttpPost("{id:guid}/handle")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(FreezeRequestDto), StatusCodes.Status200OK)]

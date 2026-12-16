@@ -17,6 +17,7 @@ public class GymRulesController : ApiControllerBase
         _ruleService = ruleService;
     }
 
+    /// <summary>Lấy danh sách nội quy phòng tập (lọc theo chi nhánh nếu có).</summary>
     [HttpGet]
     [AllowAnonymous]
     [ProducesResponseType(typeof(List<GymRuleDto>), StatusCodes.Status200OK)]
@@ -29,6 +30,7 @@ public class GymRulesController : ApiControllerBase
         return Ok(await _ruleService.GetRulesAsync(branchId, canSeeInactive, ct));
     }
 
+    /// <summary>Thêm mới nội quy phòng tập và gửi thông báo tới phạm vi áp dụng (Admin).</summary>
     [HttpPost]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymRuleDto), StatusCodes.Status201Created)]
@@ -42,6 +44,7 @@ public class GymRulesController : ApiControllerBase
         return CreatedAtAction(nameof(GetRules), new { id = created.Id }, created);
     }
 
+    /// <summary>Cập nhật nội dung hoặc phạm vi nội quy phòng tập (Admin).</summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(GymRuleDto), StatusCodes.Status200OK)]
@@ -50,6 +53,7 @@ public class GymRulesController : ApiControllerBase
         return Ok(await _ruleService.UpdateAsync(id, dto, ct));
     }
 
+    /// <summary>Xóa nội quy phòng tập (Admin).</summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

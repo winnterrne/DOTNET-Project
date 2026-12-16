@@ -16,6 +16,7 @@ public class BookingsController : ApiControllerBase
         _classBookingService = classBookingService;
     }
 
+    /// <summary>Lấy tổng hợp lịch tập sắp tới và hàng chờ của hội viên.</summary>
     [HttpGet("me")]
     [Authorize]
     [ProducesResponseType(typeof(MyScheduleSummaryDto), StatusCodes.Status200OK)]
@@ -29,6 +30,7 @@ public class BookingsController : ApiControllerBase
         return Ok(summary);
     }
 
+    /// <summary>Lấy danh sách đặt lớp học nhóm của hội viên hiện tại.</summary>
     [HttpGet("classes")]
     [Authorize]
     [ProducesResponseType(typeof(IReadOnlyList<BookingDto>), StatusCodes.Status200OK)]
@@ -42,6 +44,7 @@ public class BookingsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Đăng ký tham gia buổi lớp học nhóm hoặc vào hàng chờ khi lớp đầy.</summary>
     [HttpPost("classes")]
     [Authorize(Roles = "MEMBER,ADMIN,Member,Admin")]
     [ProducesResponseType(typeof(RegisterClassResponseDto), StatusCodes.Status200OK)]
@@ -58,6 +61,7 @@ public class BookingsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Hủy đặt lớp học nhóm và tự động đôn người đầu hàng chờ.</summary>
     [HttpPost("classes/{bookingId:guid}/cancel")]
     [Authorize(Roles = "MEMBER,ADMIN,Member,Admin")]
     [ProducesResponseType(typeof(CancelBookingResultDto), StatusCodes.Status200OK)]
@@ -73,6 +77,7 @@ public class BookingsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Rời khỏi danh sách chờ của buổi lớp học nhóm.</summary>
     [HttpPost("waitlist/{waitlistEntryId:guid}/cancel")]
     [Authorize(Roles = "MEMBER,ADMIN,Member,Admin")]
     public async Task<IActionResult> CancelWaitlistEntry(
@@ -87,6 +92,7 @@ public class BookingsController : ApiControllerBase
         return Ok(new { message = "Đã rời khỏi danh sách chờ." });
     }
 
+    /// <summary>Gửi đánh giá 1--5 sao sau khi hoàn thành buổi tập.</summary>
     [HttpPost("{bookingId:guid}/review")]
     [Authorize(Roles = "MEMBER,ADMIN,Member,Admin")]
     [ProducesResponseType(typeof(BookingReviewDto), StatusCodes.Status201Created)]
@@ -103,7 +109,7 @@ public class BookingsController : ApiControllerBase
         return StatusCode(StatusCodes.Status201Created, review);
     }
 
-    // Legacy compatibility routes
+    /// <summary>Đặt lớp học nhóm theo mã buổi học (tự động xếp hàng chờ nếu đầy).</summary>
     [HttpPost("class")]
     [Authorize(Roles = "MEMBER,STAFF,ADMIN,Member,Staff,Admin")]
     [ProducesResponseType(typeof(BookingResultDto), StatusCodes.Status200OK)]
@@ -117,6 +123,7 @@ public class BookingsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Hủy lịch đặt lớp nhóm hoặc lịch PT 1-kèm-1 theo mã đặt lịch.</summary>
     [HttpDelete("{id:guid}")]
     [Authorize]
     [ProducesResponseType(typeof(CancelBookingResultDto), StatusCodes.Status200OK)]
@@ -129,6 +136,7 @@ public class BookingsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Lấy thời khóa biểu tổng hợp (lớp nhóm, PT và hàng chờ) theo khoảng ngày.</summary>
     [HttpGet("my-schedules")]
     [Authorize]
     [ProducesResponseType(typeof(IReadOnlyList<MyScheduleItemDto>), StatusCodes.Status200OK)]
