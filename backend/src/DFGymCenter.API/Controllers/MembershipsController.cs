@@ -24,6 +24,7 @@ public class MembershipsController : ApiControllerBase
         _context = context;
     }
 
+    /// <summary>Lấy danh sách các gói hội viên / gói PT của người dùng hiện tại.</summary>
     [HttpGet("me")]
     [ProducesResponseType(typeof(IReadOnlyList<MembershipDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<MembershipDto>>> GetMyMemberships(CancellationToken cancellationToken)
@@ -35,6 +36,7 @@ public class MembershipsController : ApiControllerBase
         return Ok(list);
     }
 
+    /// <summary>Mua mới hoặc gia hạn nối tiếp gói tập kèm xử lý thanh toán.</summary>
     [HttpPost("purchase")]
     public async Task<ActionResult> Purchase(
         [FromBody] PurchaseMembershipRequest request,
@@ -59,6 +61,7 @@ public class MembershipsController : ApiControllerBase
         });
     }
 
+    /// <summary>Thực hiện thanh toán lại cho gói tập đang chờ thanh toán.</summary>
     [HttpPost("{id:guid}/retry-payment")]
     public async Task<ActionResult> RetryPayment(
         Guid id,
@@ -82,7 +85,7 @@ public class MembershipsController : ApiControllerBase
         });
     }
 
-    // Legacy endpoints kept for compatibility
+    /// <summary>Đăng ký mua mới một gói hội viên.</summary>
     [HttpPost]
     [ProducesResponseType(typeof(MembershipDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<MembershipDto>> BuyMembership([FromBody] BuyMembershipDto dto, CancellationToken ct)
@@ -92,6 +95,7 @@ public class MembershipsController : ApiControllerBase
         return CreatedAtAction(nameof(GetMyMemberships), result);
     }
 
+    /// <summary>Gia hạn gói hội viên hiện có.</summary>
     [HttpPost("renew")]
     [ProducesResponseType(typeof(MembershipDto), StatusCodes.Status201Created)]
     public async Task<ActionResult<MembershipDto>> RenewMembership([FromBody] RenewMembershipDto dto, CancellationToken ct)

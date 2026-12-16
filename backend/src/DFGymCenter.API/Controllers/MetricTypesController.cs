@@ -16,6 +16,7 @@ public class MetricTypesController : ApiControllerBase
         _measurementService = measurementService;
     }
 
+    /// <summary>Lấy danh sách loại chỉ số đo cơ thể.</summary>
     [HttpGet]
     [AllowAnonymous]
     public async Task<ActionResult<IEnumerable<MetricTypeDto>>> GetAll(
@@ -25,6 +26,7 @@ public class MetricTypesController : ApiControllerBase
         return Ok(await _measurementService.GetMetricTypesAsync(includeInactive, cancellationToken));
     }
 
+    /// <summary>Tạo mới loại chỉ số đo cơ thể (Admin).</summary>
     [HttpPost]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<MetricTypeDto>> Create(
@@ -34,6 +36,7 @@ public class MetricTypesController : ApiControllerBase
         return Ok(await _measurementService.CreateMetricTypeAsync(request, cancellationToken));
     }
 
+    /// <summary>Cập nhật loại chỉ số đo cơ thể (Admin).</summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<MetricTypeDto>> Update(

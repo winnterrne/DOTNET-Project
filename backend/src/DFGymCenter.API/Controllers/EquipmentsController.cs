@@ -16,6 +16,7 @@ public class EquipmentsController : ApiControllerBase
         _equipmentService = equipmentService;
     }
 
+    /// <summary>Lấy danh sách thiết bị (lọc theo chi nhánh nếu có).</summary>
     [HttpGet]
     [Authorize]
     public async Task<ActionResult<IEnumerable<EquipmentDto>>> GetAll(
@@ -27,6 +28,7 @@ public class EquipmentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Xem chi tiết thông tin một thiết bị theo mã.</summary>
     [HttpGet("{id:guid}")]
     [Authorize]
     public async Task<ActionResult<EquipmentDto>> GetById(Guid id, CancellationToken ct)
@@ -36,6 +38,7 @@ public class EquipmentsController : ApiControllerBase
         return result == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(result);
     }
 
+    /// <summary>Thêm mới thiết bị tập luyện vào chi nhánh (Admin).</summary>
     [HttpPost]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<EquipmentDto>> Create(
@@ -46,6 +49,7 @@ public class EquipmentsController : ApiControllerBase
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
+    /// <summary>Cập nhật thông tin thiết bị (Admin).</summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<ActionResult<EquipmentDto>> Update(
@@ -61,6 +65,7 @@ public class EquipmentsController : ApiControllerBase
         return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
     }
 
+    /// <summary>Xóa hoặc ngừng sử dụng thiết bị (Admin).</summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken ct)
@@ -73,6 +78,7 @@ public class EquipmentsController : ApiControllerBase
         return deleted ? NoContent() : NotFound(new { message = "Không tìm thấy thiết bị." });
     }
 
+    /// <summary>Chuyển đổi trạng thái vận hành của thiết bị.</summary>
     [HttpPatch("{id:guid}/status")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     public async Task<ActionResult<EquipmentDto>> UpdateStatus(
@@ -88,6 +94,7 @@ public class EquipmentsController : ApiControllerBase
         return updated == null ? NotFound(new { message = "Không tìm thấy thiết bị." }) : Ok(updated);
     }
 
+    /// <summary>Lấy danh sách phiếu phản ánh sự cố thiết bị.</summary>
     [HttpGet("reports")]
     [Authorize]
     public async Task<ActionResult<IEnumerable<EquipmentReportDto>>> GetReports(
@@ -100,6 +107,7 @@ public class EquipmentsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Gửi phiếu phản ánh sự cố thiết bị mới.</summary>
     [HttpPost("reports")]
     [Authorize]
     public async Task<ActionResult<EquipmentReportDto>> CreateReport(
@@ -114,6 +122,7 @@ public class EquipmentsController : ApiControllerBase
         return StatusCode(StatusCodes.Status201Created, created);
     }
 
+    /// <summary>Cập nhật trạng thái xử lý và nhật ký khắc phục sự cố thiết bị.</summary>
     [HttpPatch("reports/{id:guid}/status")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     public async Task<ActionResult<EquipmentReportDto>> UpdateReportStatus(

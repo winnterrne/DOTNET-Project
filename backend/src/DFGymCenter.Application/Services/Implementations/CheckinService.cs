@@ -558,8 +558,6 @@ public class CheckinService : ICheckinService
         return closedCount;
     }
 
-    // ================= DOTNET LEGACY COMPATIBILITY METHODS =================
-
     public async Task<CheckinDto> ScanAsync(CheckinScanRequest request, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.CardCode))

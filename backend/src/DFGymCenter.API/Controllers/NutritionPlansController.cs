@@ -17,6 +17,7 @@ public class NutritionPlansController : ApiControllerBase
         _nutritionService = nutritionService;
     }
 
+    /// <summary>Lấy ngữ cảnh chỉ số InBody gần nhất phục vụ gợi ý dinh dưỡng AI.</summary>
     [HttpGet("context")]
     public async Task<ActionResult<NutritionContextDto>> GetContext(CancellationToken cancellationToken)
     {
@@ -27,6 +28,7 @@ public class NutritionPlansController : ApiControllerBase
         return Ok(ctx);
     }
 
+    /// <summary>Xem lịch sử các thực đơn dinh dưỡng AI đã tạo của hội viên.</summary>
     [HttpGet("me")]
     public async Task<ActionResult<IReadOnlyList<NutritionPlanDto>>> GetMyPlans(CancellationToken cancellationToken)
     {
@@ -37,6 +39,7 @@ public class NutritionPlansController : ApiControllerBase
         return Ok(plans);
     }
 
+    /// <summary>Tính BMR/TDEE/Macros và sinh thực đơn 5 bữa bằng Gemini AI hoặc công thức dự phòng.</summary>
     [HttpPost("generate")]
     public async Task<ActionResult<NutritionPlanDto>> Generate(
         [FromBody] GenerateNutritionRequest request,

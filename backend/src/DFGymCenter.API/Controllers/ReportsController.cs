@@ -15,6 +15,7 @@ public class ReportsController : ApiControllerBase
         _reportService = reportService;
     }
 
+    /// <summary>Tổng hợp báo cáo doanh thu, hội viên, churn rate, lớp học, HLV và check-in cho Admin.</summary>
     [HttpGet("overview")]
     [ProducesResponseType(typeof(ReportOverviewDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<ReportOverviewDto>> GetOverview(

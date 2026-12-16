@@ -16,8 +16,7 @@ public class CheckinsController : ApiControllerBase
         _checkinService = checkinService;
     }
 
-    // ================= OOAD KIOSK & RECEPTIONIST ENDPOINTS =================
-
+    /// <summary>Check-in bằng mã thẻ hoặc QR code tại quầy / Kiosk.</summary>
     [HttpPost("card")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -28,6 +27,7 @@ public class CheckinsController : ApiControllerBase
         var result = await _checkinService.CheckInByCardAsync(request, cancellationToken);
         return Ok(result);
     }
+    /// <summary>Check-out bằng mã thẻ hoặc QR code tại quầy / Kiosk.</summary>
     [HttpPost("card/checkout")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -39,6 +39,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Check-in thủ công cho hội viên kèm lý do (Lễ tân / Admin).</summary>
     [HttpPost("manual")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -54,6 +55,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Check-out thủ công theo thông tin hội viên (Lễ tân / Admin).</summary>
     [HttpPost("manual/checkout")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -69,6 +71,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Check-out một lượt đang hoạt động theo mã check-in.</summary>
     [HttpPost("{id:guid}/checkout")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(CheckinOperationResultDto), StatusCodes.Status200OK)]
@@ -84,6 +87,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Lấy danh sách hội viên đang có mặt tại chi nhánh.</summary>
     [HttpGet("active")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<CheckinDto>), StatusCodes.Status200OK)]
@@ -100,6 +104,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(active);
     }
 
+    /// <summary>Tra cứu lịch sử check-in / check-out theo bộ lọc (Lễ tân / Admin).</summary>
     [HttpGet]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     [ProducesResponseType(typeof(IReadOnlyList<CheckinDto>), StatusCodes.Status200OK)]
@@ -121,6 +126,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(history);
     }
 
+    /// <summary>Xem lịch sử check-in / check-out của hội viên hiện tại.</summary>
     [HttpGet("me")]
     [Authorize]
     [ProducesResponseType(typeof(IReadOnlyList<CheckinDto>), StatusCodes.Status200OK)]
@@ -134,6 +140,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(history);
     }
 
+    /// <summary>Chạy tự động check-out các lượt đã quá giờ đóng cửa chi nhánh.</summary>
     [HttpPost("auto-checkout")]
     [Authorize(Roles = "STAFF,ADMIN,Staff,Admin")]
     public async Task<ActionResult> RunAutoCheckout(CancellationToken cancellationToken)
@@ -146,8 +153,7 @@ public class CheckinsController : ApiControllerBase
         });
     }
 
-    // ================= DOTNET LEGACY COMPATIBILITY ENDPOINTS =================
-
+    /// <summary>Quét mã thẻ tự động phân biệt thao tác check-in hoặc check-out.</summary>
     [HttpPost("scan")]
     [AllowAnonymous]
     public async Task<IActionResult> Scan([FromBody] CheckinScanRequest request, CancellationToken cancellationToken)
@@ -156,6 +162,7 @@ public class CheckinsController : ApiControllerBase
         return Ok(result);
     }
 
+    /// <summary>Đếm số lượng hội viên đang có mặt hiện tại ở một chi nhánh.</summary>
     [HttpGet("occupancy/{branchId:guid}")]
     [AllowAnonymous]
     public async Task<IActionResult> GetOccupancyAsync(Guid branchId, CancellationToken cancellationToken)

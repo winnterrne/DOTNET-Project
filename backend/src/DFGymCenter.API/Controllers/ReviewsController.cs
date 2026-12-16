@@ -16,6 +16,7 @@ public class ReviewsController : ApiControllerBase
         _reviewService = reviewService;
     }
 
+    /// <summary>Xem thống kê điểm sao và các đánh giá của một huấn luyện viên.</summary>
     [HttpGet("trainers/{id:guid}")]
     [HttpGet("trainer/{id:guid}")]
     [AllowAnonymous]
@@ -25,6 +26,7 @@ public class ReviewsController : ApiControllerBase
         return Ok(summary);
     }
 
+    /// <summary>Xem thống kê điểm sao và các đánh giá của một lớp học nhóm.</summary>
     [HttpGet("classes/{id:guid}")]
     [HttpGet("class/{id:guid}")]
     [AllowAnonymous]
@@ -34,6 +36,7 @@ public class ReviewsController : ApiControllerBase
         return Ok(summary);
     }
 
+    /// <summary>Xem phản hồi đánh giá từ học viên dành cho huấn luyện viên đang đăng nhập.</summary>
     [HttpGet("me")]
     [Authorize(Roles = "TRAINER,ADMIN,Trainer,Admin")]
     public async Task<ActionResult<TrainerReviewSummaryDto>> GetMyReviews(CancellationToken cancellationToken)
@@ -45,6 +48,7 @@ public class ReviewsController : ApiControllerBase
         return Ok(summary);
     }
 
+    /// <summary>Gửi đánh giá 1--5 sao và nhận xét cho buổi tập.</summary>
     [HttpPost]
     [Authorize]
     public async Task<ActionResult<ReviewDto>> SubmitReview([FromBody] CreateReviewRequest request, CancellationToken cancellationToken)

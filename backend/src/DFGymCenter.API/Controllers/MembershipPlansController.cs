@@ -17,6 +17,7 @@ public class MembershipPlansController : ApiControllerBase
         _planService = planService;
     }
 
+    /// <summary>Lấy danh sách tất cả gói hội viên và gói PT.</summary>
     [HttpGet]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<MembershipPlanDto>), StatusCodes.Status200OK)]
@@ -28,6 +29,7 @@ public class MembershipPlansController : ApiControllerBase
         return Ok(plans);
     }
 
+    /// <summary>Lấy danh sách các gói PT 1-kèm-1.</summary>
     [HttpGet("pt")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(IReadOnlyList<MembershipPlanDto>), StatusCodes.Status200OK)]
@@ -37,6 +39,7 @@ public class MembershipPlansController : ApiControllerBase
         return Ok(plans);
     }
 
+    /// <summary>Xem chi tiết thông tin một gói tập theo mã.</summary>
     [HttpGet("{id:guid}")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(MembershipPlanDto), StatusCodes.Status200OK)]
@@ -47,6 +50,7 @@ public class MembershipPlansController : ApiControllerBase
         return Ok(plan);
     }
 
+    /// <summary>Tạo mới gói hội viên hoặc gói PT (Admin).</summary>
     [HttpPost]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(MembershipPlanDto), StatusCodes.Status201Created)]
@@ -58,6 +62,7 @@ public class MembershipPlansController : ApiControllerBase
         return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
     }
 
+    /// <summary>Cập nhật thông tin và quyền lợi của gói tập (Admin).</summary>
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(typeof(MembershipPlanDto), StatusCodes.Status200OK)]
@@ -70,6 +75,7 @@ public class MembershipPlansController : ApiControllerBase
         return Ok(updated);
     }
 
+    /// <summary>Xóa hoặc ngừng kinh doanh gói tập (Admin).</summary>
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "ADMIN,Admin")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

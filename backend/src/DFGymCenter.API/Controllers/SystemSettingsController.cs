@@ -18,6 +18,7 @@ public class SystemSettingsController : ApiControllerBase
         _settingService = settingService;
     }
 
+    /// <summary>Lấy danh sách 11 tham số cấu hình quy tắc vận hành hệ thống (Admin).</summary>
     [HttpGet]
     [ProducesResponseType(typeof(List<SystemSettingDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<List<SystemSettingDto>>> GetSettings([FromQuery] Guid? branchId, CancellationToken ct)
@@ -25,6 +26,7 @@ public class SystemSettingsController : ApiControllerBase
         return Ok(await _settingService.GetAllSettingsAsync(branchId, ct));
     }
 
+    /// <summary>Cập nhật giá trị các tham số vận hành hệ thống (Admin).</summary>
     [HttpPut]
     [ProducesResponseType(typeof(List<SystemSettingDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<List<SystemSettingDto>>> UpdateSettings([FromBody] UpdateSystemSettingsDto dto, CancellationToken ct)
